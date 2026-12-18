@@ -1,0 +1,301 @@
+// In-browser stand-in for the backend, used by the published prototype.
+// It holds a small sample store and understands simple SELECTs on its tables.
+import type { Cell, ColumnInfo, ConstraintMeta, IndexMeta, ObjectInfo, ResultSet, TableDetails, ValueKind } from './types';
+
+type Table = { schema: string; name: string; kind: string; comment: string | null; cols: [string, string, ValueKind][]; rows: Cell[][]; pk: string[] };
+
+function rnd(seed: number) {
+  let s = seed;
+  return () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+}
+
+const first = ['Ana', 'Bruno', 'Carla', 'Diego', 'Elisa', 'Fábio', 'Gabriela', 'Heitor', 'Isabela', 'João', 'Larissa', 'Marcelo', 'Natália', 'Otávio', 'Paula', 'Rafael', 'Sofia', 'Tiago', 'Vitória', 'Yuri'];
+const last = ['Silva', 'Souza', 'Oliveira', 'Pereira', 'Lima', 'Carvalho', 'Ribeiro', 'Almeida', 'Costa', 'Gomes', 'Martins', 'Araújo'];
+const cities = ['São Paulo', 'Rio de Janeiro', 'Belo Horizonte', 'Curitiba', 'Porto Alegre', 'Recife', 'Salvador', 'Fortaleza', 'Goiânia', 'Florianópolis'];
+const products = ['Café especial 500 g', 'Moedor manual', 'Prensa francesa', 'Chaleira bico de ganso', 'Filtro de papel 100 un', 'Xícara de cerâmica', 'Balança de precisão', 'Garrafa térmica 1 L', 'Coador de pano', 'Kit degustação'];
+
+function pad(n: number, w = 2) {
+  return String(n).padStart(w, '0');
+}
+
+function build(): Table[] {
+  const r = rnd(7);
+  const clientes: Cell[][] = [];
+  for (let i = 1; i <= 1200; i++) {
+    const n = `${first[Math.floor(r() * first.length)]} ${last[Math.floor(r() * last.length)]}`;
+    const d = new Date(Date.UTC(2023, 0, 1) + Math.floor(r() * 1000) * 86400000 + Math.floor(r() * 86400) * 1000);
+    clientes.push([
+      i,
+      n,
+      i % 17 === 0 ? null : `${n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(' ', '.')}${i}@exemplo.com.br`,
+      cities[Math.floor(r() * cities.length)],
+      `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}-03`,
+      r() > 0.15,
+      JSON.stringify({ newsletter: r() > 0.5, tema: r() > 0.6 ? 'escuro' : 'claro' }),
+    ]);
+  }
+  const produtos: Cell[][] = products.map((p, i) => [i + 1, `SKU-${pad(i + 1, 5)}`, p, (Math.round((20 + r() * 480) * 100) / 100).toFixed(2), Math.floor(r() * 400), i % 4 === 0 ? null : `{${Math.floor(r() * 30)},${Math.floor(r() * 20)},${Math.floor(r() * 10)}}`]);
+  const status = ['novo', 'pago', 'enviado', 'cancelado'];
+  const pedidos: Cell[][] = [];
+  for (let i = 1; i <= 8000; i++) {
+    const d = new Date(Date.UTC(2026, 0, 1) + i * 17 * 60000);
+    pedidos.push([
+      i,
+      1 + Math.floor(r() * 1200),
+      status[Math.floor(r() * 4)],
+      (Math.round(r() * 120000) / 100).toFixed(2),
+      `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:00`,
+      `${Math.floor(r() * 10)} days ${pad(Math.floor(r() * 24))}:00:00`,
+    ]);
+  }
+  const resumo: Cell[][] = cities.map((c) => [c, clientes.filter((x) => x[3] === c).length, (r() * 900000).toFixed(2)]);
+  return [
+    { schema: 'loja', name: 'clientes', kind: 'table', comment: 'Clientes cadastrados', pk: ['id'], rows: clientes, cols: [['id', 'int8', 'number'], ['nome', 'text', 'text'], ['email', 'citext', 'text'], ['cidade', 'varchar', 'text'], ['criado_em', 'timestamptz', 'date'], ['ativo', 'bool', 'bool'], ['preferencias', 'jsonb', 'json']] },
+    { schema: 'loja', name: 'pedidos', kind: 'table', comment: null, pk: ['id'], rows: pedidos, cols: [['id', 'int8', 'number'], ['cliente_id', 'int8', 'number'], ['status', 'status_pedido', 'text'], ['total', 'numeric', 'number'], ['feito_em', 'timestamp', 'date'], ['prazo', 'interval', 'date']] },
+    { schema: 'loja', name: 'produtos', kind: 'table', comment: 'Catálogo', pk: ['id'], rows: produtos, cols: [['id', 'int4', 'number'], ['sku', 'varchar', 'text'], ['nome', 'text', 'text'], ['preco', 'numeric', 'number'], ['estoque', 'int4', 'number'], ['dimensoes', '_int4', 'array']] },
+    { schema: 'loja', name: 'vendas_por_cidade', kind: 'view', comment: null, pk: [], rows: resumo, cols: [['cidade', 'varchar', 'text'], ['clientes', 'int8', 'number'], ['receita', 'numeric', 'number']] },
+  ];
+}
+
+let tables: Table[] | null = null;
+const T = () => (tables ??= build());
+
+const connections = [
+  { id: 'demo-pg', name: 'Loja · produção', driver: 'postgres', host: 'db.loja.internal', port: 5432, database: 'loja', user: 'leitura', password: null, savePassword: true, hasPassword: true, sslMode: 'require', file: null, color: '#e8452c', readOnly: true },
+  { id: 'demo-my', name: 'Analytics', driver: 'mysql', host: '10.0.4.12', port: 3306, database: 'analytics', user: 'albert', password: null, savePassword: true, hasPassword: true, sslMode: null, file: null, color: '#4fc1c6', readOnly: false },
+  { id: 'demo-lite', name: 'notas.sqlite', driver: 'sqlite', host: '', port: null, database: '', user: '', password: null, savePassword: false, sslMode: null, file: '~/Documentos/notas.sqlite', color: null, readOnly: false },
+];
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function details(name: string): TableDetails {
+  const t = T().find((x) => x.name === name)!;
+  const columns = t.cols.map(([n, ty], i) => ({
+    name: n,
+    position: i + 1,
+    dataType: ty === 'int8' ? 'bigint' : ty === 'int4' ? 'integer' : ty === 'bool' ? 'boolean' : ty === 'timestamptz' ? 'timestamp with time zone' : ty === '_int4' ? 'integer[]' : ty === 'numeric' ? 'numeric(12,2)' : ty,
+    nullable: !t.pk.includes(n) && n !== 'nome',
+    default: n === 'id' ? null : n === 'criado_em' ? 'now()' : n === 'ativo' ? 'true' : null,
+    comment: n === 'email' ? 'E-mail sem diferenciar maiúsculas' : null,
+    primaryKey: t.pk.includes(n),
+    extra: n === 'id' && t.kind === 'table' ? 'GENERATED ALWAYS AS IDENTITY' : null,
+  }));
+  const constraints: ConstraintMeta[] = t.pk.length
+    ? [{ name: `${name}_pkey`, kind: 'primary', columns: t.pk, refSchema: null, refTable: null, refColumns: [], onUpdate: null, onDelete: null, definition: `PRIMARY KEY (${t.pk.join(', ')})` }]
+    : [];
+  if (name === 'pedidos')
+    constraints.push({ name: 'pedidos_cliente_id_fkey', kind: 'foreign', columns: ['cliente_id'], refSchema: 'loja', refTable: 'clientes', refColumns: ['id'], onUpdate: 'NO ACTION', onDelete: 'CASCADE', definition: 'FOREIGN KEY (cliente_id) REFERENCES loja.clientes(id) ON DELETE CASCADE' });
+  const indexes: IndexMeta[] = t.pk.length ? [{ name: `${name}_pkey`, columns: t.pk, unique: true, primary: true, method: 'btree', definition: `CREATE UNIQUE INDEX ${name}_pkey ON loja.${name} USING btree (id)` }] : [];
+  if (name === 'pedidos') indexes.push({ name: 'pedidos_cliente_idx', columns: ['cliente_id', 'feito_em DESC'], unique: false, primary: false, method: 'btree', definition: 'CREATE INDEX pedidos_cliente_idx ON loja.pedidos USING btree (cliente_id, feito_em DESC)' });
+  const ddl =
+    t.kind === 'view'
+      ? `CREATE OR REPLACE VIEW loja.${name} AS\n SELECT c.cidade,\n    count(DISTINCT c.id) AS clientes,\n    sum(p.total) AS receita\n   FROM loja.clientes c\n     LEFT JOIN loja.pedidos p ON p.cliente_id = c.id\n  GROUP BY c.cidade;`
+      : `CREATE TABLE loja.${name} (\n${columns
+          .map((c) => `    ${c.name} ${c.dataType}${c.extra ? ' ' + c.extra : ''}${c.default ? ' DEFAULT ' + c.default : ''}${c.nullable ? '' : ' NOT NULL'}`)
+          .concat(constraints.map((c) => `    CONSTRAINT ${c.name} ${c.definition}`))
+          .join(',\n')}\n);\n${indexes.filter((i) => !i.primary).map((i) => i.definition + ';').join('\n')}`;
+  return { schema: 'loja', name, kind: t.kind, comment: t.comment, columns, indexes, constraints, ddl, rowEstimate: t.kind === 'view' ? null : t.rows.length, sizeBytes: t.rows.length * 180 + 16384 };
+}
+
+function cmp(a: Cell, b: Cell) {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  const na = Number(a), nb = Number(b);
+  if (!isNaN(na) && !isNaN(nb)) return na - nb;
+  return String(a).localeCompare(String(b), 'pt-BR');
+}
+
+function runOne(sql: string, limit: number, offset: number): Omit<ResultSet, 'start' | 'end' | 'statement'> {
+  const started = performance.now();
+  const base = { rows: [] as Cell[][], columns: [] as ColumnInfo[], rowsAffected: null as number | null, truncated: false, offset, durationMs: 0, error: null as ResultSet['error'], isQuery: false };
+  const s = sql.replace(/--.*$/gm, '').trim().replace(/;$/, '');
+  const kw = s.split(/\s+/)[0]?.toUpperCase();
+  if (kw && ['INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER', 'TRUNCATE'].includes(kw)) {
+    return { ...base, error: { message: 'Conexão somente leitura: este comando altera dados ou estrutura e não foi executado.' } };
+  }
+  const from = /\bfrom\s+(?:"?loja"?\.)?"?(\w+)"?/i.exec(s);
+  const t = from && T().find((x) => x.name === from[1].toLowerCase());
+  if (!t) {
+    const sel = /^select\s+(.+?)$/is.exec(s);
+    if (sel && !from) {
+      const exprs = sel[1].split(',').map((x) => x.trim());
+      const vals = exprs.map((e) => {
+        if (/^now\(\)$/i.test(e)) return new Date().toISOString().replace('T', ' ').slice(0, 19) + '-03';
+        if (/^version\(\)$/i.test(e)) return 'PostgreSQL 16.6 on x86_64-pc-linux-musl';
+        if (/^[\d+\-*/ ().]+$/.test(e)) {
+          try {
+            return Function(`return (${e})`)() as number;
+          } catch {
+            return e;
+          }
+        }
+        return e.replace(/^'(.*)'$/, '$1');
+      });
+      return { ...base, isQuery: true, columns: exprs.map((e) => ({ name: /^\w+\(\)$/.test(e) ? e.replace('()', '') : '?column?', typeName: 'text', kind: typeof vals[0] === 'number' ? 'number' : 'text' })), rows: [vals], durationMs: 0.4 };
+    }
+    return { ...base, error: { message: from ? `relation "${from[1]}" does not exist` : 'No protótipo, só consultas simples às tabelas de exemplo funcionam.', code: from ? '42P01' : null, hint: 'Tabelas de exemplo: loja.clientes, loja.pedidos, loja.produtos e loja.vendas_por_cidade.' } };
+  }
+  let rows = t.rows;
+  const cols = t.cols.map(([name, typeName, kind]) => ({ name, typeName, kind }));
+  const where = /\bwhere\s+(\w+)\s*(=|>|<|>=|<=|<>|!=|ilike|like)\s*('?[^']*'?|[\w.]+)/i.exec(s);
+  if (where) {
+    const ci = cols.findIndex((c) => c.name === where[1].toLowerCase());
+    const op = where[2].toLowerCase();
+    const raw = where[3].replace(/^'|'$/g, '');
+    if (ci >= 0) {
+      const re = new RegExp('^' + raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.') + '$', op === 'ilike' ? 'i' : '');
+      rows = rows.filter((r) => {
+        const v = r[ci];
+        if (op === 'like' || op === 'ilike') return v !== null && re.test(String(v));
+        const c = cmp(v, raw === 'true' ? true : raw === 'false' ? false : raw);
+        return op === '=' ? c === 0 : op === '>' ? c > 0 : op === '<' ? c < 0 : op === '>=' ? c >= 0 : op === '<=' ? c <= 0 : c !== 0;
+      });
+    }
+  }
+  if (/^select\s+count\(\*\)/i.test(s)) {
+    return { ...base, isQuery: true, columns: [{ name: 'count', typeName: 'int8', kind: 'number' }], rows: [[rows.length]], durationMs: 1.2 + rows.length / 4000 };
+  }
+  const order = /\border\s+by\s+(\w+)(\s+desc)?/i.exec(s);
+  if (order) {
+    const ci = cols.findIndex((c) => c.name === order[1].toLowerCase());
+    if (ci >= 0) rows = [...rows].sort((a, b) => cmp(a[ci], b[ci]) * (order[2] ? -1 : 1));
+  }
+  const lim = /\blimit\s+(\d+)/i.exec(s);
+  if (lim) rows = rows.slice(0, Number(lim[1]));
+  let projected = cols;
+  const sel = /^select\s+(.+?)\s+from/is.exec(s);
+  if (sel && sel[1].trim() !== '*') {
+    const want = sel[1].split(',').map((x) => x.trim().toLowerCase());
+    const idx = want.map((w) => cols.findIndex((c) => c.name === w)).filter((i) => i >= 0);
+    if (idx.length) {
+      projected = idx.map((i) => cols[i]);
+      rows = rows.map((r) => idx.map((i) => r[i]));
+    }
+  }
+  const page = rows.slice(offset, offset + limit);
+  return { ...base, isQuery: true, columns: projected, rows: page, truncated: rows.length > offset + limit, durationMs: 2 + Math.random() * 9 + page.length / 300 };
+}
+
+// A small version of the Rust splitter: semicolons and blank lines end a
+// statement, except inside quotes and comments.
+function split(sql: string) {
+  const out: { text: string; start: number; end: number }[] = [];
+  const push = (a: number, b: number) => {
+    const raw = sql.slice(a, b);
+    const lead = raw.length - raw.trimStart().length;
+    const text = raw.trim();
+    if (text && text.replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').trim()) out.push({ text, start: a + lead, end: a + lead + text.length });
+  };
+  let start = 0;
+  let i = 0;
+  let lineHasContent = false;
+  while (i < sql.length) {
+    const c = sql[i];
+    const n = sql[i + 1];
+    if (c === "'" || c === '"' || c === '`') {
+      const close = sql.indexOf(c, i + 1);
+      i = close < 0 ? sql.length : close + 1;
+      lineHasContent = true;
+      continue;
+    }
+    if (c === '-' && n === '-') {
+      const nl = sql.indexOf('\n', i);
+      i = nl < 0 ? sql.length : nl;
+      lineHasContent = true;
+      continue;
+    }
+    if (c === '/' && n === '*') {
+      const close = sql.indexOf('*/', i + 2);
+      i = close < 0 ? sql.length : close + 2;
+      lineHasContent = true;
+      continue;
+    }
+    if (c === ';') {
+      push(start, i);
+      start = i + 1;
+    } else if (c === '\n') {
+      if (!lineHasContent && sql.slice(start, i).trim()) {
+        push(start, i);
+        start = i + 1;
+      }
+      lineHasContent = false;
+    } else if (!/\s/.test(c)) {
+      lineHasContent = true;
+    }
+    i++;
+  }
+  push(start, sql.length);
+  return out;
+}
+
+export async function demoRpc(method: string, p: Record<string, any>): Promise<unknown> {
+  switch (method) {
+    case 'listConnections':
+      return connections;
+    case 'saveConnection':
+      return { ...p, id: p.id || `demo-${Date.now()}` };
+    case 'deleteConnection':
+    case 'disconnect':
+    case 'closeSession':
+    case 'cancel':
+      return null;
+    case 'testConnection':
+    case 'connect': {
+      await wait(350);
+      const c = connections.find((x) => x.id === p.id) ?? connections[0];
+      return { dialect: c.driver, version: c.driver === 'postgres' ? 'PostgreSQL 16.6' : c.driver === 'mysql' ? '8.4.3' : 'SQLite 3.46.0', database: c.database || 'main', user: c.user };
+    }
+    case 'schemas':
+      await wait(120);
+      if (p.id === 'demo-pg')
+        return [
+          { name: 'loja', system: false, comment: 'Loja de exemplo' },
+          { name: 'public', system: false, comment: 'standard public schema' },
+          { name: 'information_schema', system: true, comment: null },
+          { name: 'pg_catalog', system: true, comment: null },
+        ];
+      if (p.id === 'demo-my') return [{ name: 'analytics', system: false, comment: null }, { name: 'mysql', system: true, comment: null }];
+      return [{ name: 'main', system: false, comment: null }];
+    case 'objects': {
+      await wait(160);
+      if (p.schema !== 'loja') return [];
+      const objs: ObjectInfo[] = T().map((t) => ({ name: t.name, kind: t.kind, comment: t.comment, rowEstimate: t.kind === 'view' ? null : t.rows.length, detail: null }));
+      objs.push({ name: 'vendas_por_dia', kind: 'matview', comment: null, rowEstimate: 365, detail: null });
+      objs.push({ name: 'total_cliente', kind: 'function', comment: null, rowEstimate: null, detail: 'p_cliente bigint' });
+      objs.push({ name: 'cancelar_pedido', kind: 'procedure', comment: null, rowEstimate: null, detail: 'p_id bigint' });
+      objs.push({ name: 'numero_nota', kind: 'sequence', comment: null, rowEstimate: null, detail: null });
+      return objs;
+    }
+    case 'table':
+      await wait(140);
+      if (!T().find((x) => x.name === p.name)) {
+        return { schema: p.schema, name: p.name, kind: 'function', comment: null, columns: [], indexes: [], constraints: [], ddl: `CREATE OR REPLACE FUNCTION loja.${p.name}(p_cliente bigint)\n RETURNS numeric\n LANGUAGE sql\n STABLE\nAS $function$\n  SELECT coalesce(sum(total), 0) FROM loja.pedidos WHERE cliente_id = p_cliente;\n$function$;`, rowEstimate: null, sizeBytes: null };
+      }
+      return details(p.name);
+    case 'completion': {
+      const m: Record<string, string[]> = {};
+      for (const t of T()) m[t.name] = t.cols.map((c) => c[0]);
+      return m;
+    }
+    case 'split':
+      return split(p.sql);
+    case 'query': {
+      const stmts = p.mode === 'exact' ? [{ text: p.sql, start: 0, end: p.sql.length }] : split(p.sql);
+      let chosen = stmts;
+      if (p.mode === 'current') {
+        const at = stmts.find((s) => p.cursor >= s.start && p.cursor <= s.end) ?? [...stmts].reverse().find((s) => s.start <= p.cursor) ?? stmts[0];
+        chosen = at ? [at] : [];
+      }
+      const results: ResultSet[] = [];
+      for (const st of chosen) {
+        const r = runOne(st.text, p.limit ?? 1000, p.offset ?? 0);
+        await wait(Math.min(600, 80 + r.durationMs * 6));
+        results.push({ ...r, statement: st.text, start: st.start + (p.base ?? 0), end: st.end + (p.base ?? 0) });
+        if (r.error && !p.continueOnError) break;
+      }
+      return { results };
+    }
+  }
+  throw new Error(`método desconhecido: ${method}`);
+}

@@ -1,0 +1,476 @@
+<script lang="ts">
+  import { app } from '../lib/state.svelte';
+  import { rpc, isTauri, isDemo } from '../lib/api';
+  import type { ConnectionConfig, Dialect, ServerInfo } from '../lib/types';
+  import Icon from './Icon.svelte';
+
+  let { config }: { config: Partial<ConnectionConfig> | null } = $props();
+
+  const COLORS = ['#6273f2', '#4fc1c6', '#f7e463', '#ef5a3c', '#5ccf8e', '#c084fc', '#f59e0b', null];
+  const DEFAULT_PORT: Record<Dialect, number | null> = { postgres: 5432, mysql: 3306, sqlite: null };
+  const DRIVERS: { id: Dialect; label: string; hint: string }[] = [
+    { id: 'postgres', label: 'PostgreSQL', hint: 'Também Supabase, Neon, RDS, Cloud SQL' },
+    { id: 'mysql', label: 'MySQL', hint: 'Também MariaDB, PlanetScale, Aurora' },
+    { id: 'sqlite', label: 'SQLite', hint: 'Um arquivo .db no seu computador' },
+  ];
+  const SSL = [
+    ['prefer', 'Preferir'],
+    ['disable', 'Desligado'],
+    ['require', 'Exigir'],
+    ['verify-full', 'Exigir e verificar o certificado'],
+  ];
+
+  // svelte-ignore state_referenced_locally
+  const initial = config;
+  let form = $state<ConnectionConfig>({
+    id: initial?.id ?? '',
+    name: initial?.name ?? '',
+    driver: initial?.driver ?? 'postgres',
+    host: initial?.host ?? 'localhost',
+    port: initial?.port ?? DEFAULT_PORT[initial?.driver ?? 'postgres'],
+    database: initial?.database ?? '',
+    user: initial?.user ?? '',
+    password: '',
+    savePassword: initial?.savePassword ?? false,
+    sslMode: initial?.sslMode ?? 'prefer',
+    file: initial?.file ?? '',
+    color: initial?.color ?? COLORS[0],
+    readOnly: initial?.readOnly ?? false,
+  });
+  const editing = !!initial?.id;
+  const hadPassword = !!initial?.hasPassword;
+
+  let url = $state('');
+  let testing = $state(false);
+  let saving = $state(false);
+  let test = $state<{ ok: boolean; text: string } | null>(null);
+  let firstInput: HTMLInputElement | undefined = $state();
+
+  $effect(() => {
+    firstInput?.focus();
+  });
+
+  function setDriver(d: Dialect) {
+    if (form.port === DEFAULT_PORT[form.driver] || form.port == null) form.port = DEFAULT_PORT[d];
+    form.driver = d;
+    test = null;
+  }
+
+  // postgres://user:pass@host:5432/db?sslmode=require
+  function pasteUrl() {
+    try {
+      const u = new URL(url.trim());
+      const scheme = u.protocol.replace(':', '');
+      const d: Dialect | null = /^postgres(ql)?$/.test(scheme) ? 'postgres' : /^(mysql|mariadb)$/.test(scheme) ? 'mysql' : scheme === 'sqlite' ? 'sqlite' : null;
+      if (!d) throw new Error();
+      setDriver(d);
+      if (d === 'sqlite') {
+        form.file = decodeURIComponent(u.pathname);
+      } else {
+        form.host = u.hostname;
+        form.port = u.port ? Number(u.port) : DEFAULT_PORT[d];
+        form.user = decodeURIComponent(u.username);
+        if (u.password) form.password = decodeURIComponent(u.password);
+        form.database = decodeURIComponent(u.pathname.replace(/^\//, ''));
+        const ssl = u.searchParams.get('sslmode');
+        if (ssl) form.sslMode = ssl;
+      }
+      if (!form.name) form.name = d === 'sqlite' ? (form.file?.split(/[\\/]/).pop() ?? '') : form.database || form.host;
+      url = '';
+      test = null;
+    } catch {
+      test = { ok: false, text: 'Não reconheci esse endereço. Use algo como postgres://usuario@servidor:5432/banco' };
+    }
+  }
+
+  function payload(): Partial<ConnectionConfig> {
+    const p: Partial<ConnectionConfig> = { ...form, password: form.password || null };
+    if (!p.name?.trim()) p.name = form.driver === 'sqlite' ? (form.file?.split(/[\\/]/).pop() ?? 'SQLite') : `${form.database || form.host}`;
+    if (!p.id) delete p.id;
+    return p;
+  }
+
+  async function runTest() {
+    testing = true;
+    test = null;
+    try {
+      const info = await rpc<ServerInfo>('testConnection', payload() as Record<string, unknown>);
+      test = { ok: true, text: `Conectou. ${info.version}` };
+    } catch (e) {
+      test = { ok: false, text: String((e as Error).message ?? e) };
+    } finally {
+      testing = false;
+    }
+  }
+
+  async function save(connect: boolean) {
+    saving = true;
+    try {
+      const saved = await app.saveConnection(payload());
+      app.dialog = null;
+      if (connect) await app.connect(saved.id, form.password || undefined);
+    } catch (e) {
+      test = { ok: false, text: String((e as Error).message ?? e) };
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function browse() {
+    if (!isTauri) return;
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const f = await open({ multiple: false, filters: [{ name: 'SQLite', extensions: ['db', 'sqlite', 'sqlite3', 'db3'] }, { name: 'Todos', extensions: ['*'] }] });
+    if (typeof f === 'string') {
+      form.file = f;
+      if (!form.name) form.name = f.split(/[\\/]/).pop() ?? '';
+    }
+  }
+
+  function close() {
+    app.dialog = null;
+  }
+  function onkey(e: KeyboardEvent) {
+    if (e.key === 'Escape') close();
+  }
+</script>
+
+<svelte:window onkeydown={onkey} />
+
+<div class="backdrop" role="presentation" onclick={close}></div>
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="cdtitle">
+  <header>
+    <h2 id="cdtitle">{editing ? 'Editar conexão' : 'Nova conexão'}</h2>
+    <button class="btn icon ghost" aria-label="Fechar" onclick={close}><Icon name="close" /></button>
+  </header>
+
+  <form
+    onsubmit={(e) => {
+      e.preventDefault();
+      void save(true);
+    }}
+  >
+    <div class="drivers" role="radiogroup" aria-label="Banco de dados">
+      {#each DRIVERS as d (d.id)}
+        <button type="button" role="radio" aria-checked={form.driver === d.id} class:on={form.driver === d.id} onclick={() => setDriver(d.id)}>
+          <span class="dname">{d.label}</span>
+          <span class="dhint">{d.hint}</span>
+        </button>
+      {/each}
+    </div>
+
+    {#if !editing}
+      <div class="urlrow">
+        <input class="input mono" placeholder={form.driver === 'mysql' ? 'mysql://usuario@servidor:3306/banco' : form.driver === 'sqlite' ? 'sqlite:///caminho/arquivo.db' : 'postgres://usuario@servidor:5432/banco'} bind:value={url} onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), pasteUrl())} aria-label="Endereço de conexão" />
+        <button type="button" class="btn" disabled={!url.trim()} onclick={pasteUrl}>Preencher</button>
+      </div>
+      <p class="or"><span>ou preencha os campos</span></p>
+    {/if}
+
+    <div class="grid">
+      <label class="full">
+        <span>Nome</span>
+        <input class="input" bind:this={firstInput} bind:value={form.name} placeholder="Produção, Local, Relatórios…" />
+      </label>
+
+      {#if form.driver === 'sqlite'}
+        <label class="full">
+          <span>Arquivo</span>
+          <div class="row">
+            <input class="input mono" bind:value={form.file} placeholder="/home/voce/dados/app.db" required />
+            {#if isTauri}<button type="button" class="btn" onclick={browse}>Escolher…</button>{/if}
+          </div>
+        </label>
+      {:else}
+        <label class="host">
+          <span>Servidor</span>
+          <input class="input mono" bind:value={form.host} required />
+        </label>
+        <label class="port">
+          <span>Porta</span>
+          <input class="input mono" type="number" bind:value={form.port} min="1" max="65535" />
+        </label>
+        <label>
+          <span>Banco</span>
+          <input class="input mono" bind:value={form.database} placeholder={form.driver === 'postgres' ? 'postgres' : 'opcional'} />
+        </label>
+        <label>
+          <span>Usuário</span>
+          <input class="input mono" bind:value={form.user} autocomplete="off" />
+        </label>
+        <label class="full">
+          <span>Senha</span>
+          <input class="input mono" type="password" bind:value={form.password} autocomplete="new-password" placeholder={hadPassword ? 'Deixe em branco para manter a salva' : ''} />
+        </label>
+        <label class="check full">
+          <input type="checkbox" bind:checked={form.savePassword} />
+          <span>Lembrar a senha neste computador<small>{form.savePassword ? 'Fica gravada no arquivo de conexões, visível só para o seu usuário.' : 'Você digita a senha a cada vez que abrir o programa.'}</small></span>
+        </label>
+        <label class="full">
+          <span>SSL</span>
+          <select class="input" bind:value={form.sslMode}>
+            {#each SSL as [v, l] (v)}<option value={v}>{l}</option>{/each}
+          </select>
+        </label>
+      {/if}
+
+      <div class="full colors">
+        <span>Cor</span>
+        <div class="swatches">
+          {#each COLORS as c (c)}
+            <button type="button" class="sw" class:on={form.color === c} style:--c={c ?? 'transparent'} aria-label={c ?? 'Sem cor'} onclick={() => (form.color = c)}>{#if !c}<Icon name="close" size={11} />{/if}</button>
+          {/each}
+        </div>
+      </div>
+
+      <label class="check full">
+        <input type="checkbox" bind:checked={form.readOnly} />
+        <span>Somente leitura<small>Bloqueia INSERT, UPDATE, DELETE e alterações de estrutura. Bom para produção.</small></span>
+      </label>
+    </div>
+
+    {#if test}
+      <div class="test" class:ok={test.ok}><Icon name={test.ok ? 'info' : 'warn'} size={15} />{test.text}</div>
+    {/if}
+    {#if isDemo}<p class="demo">Este protótipo usa dados de exemplo, então o teste e o salvamento são simulados.</p>{/if}
+
+    <footer>
+      <button type="button" class="btn ghost" disabled={testing} onclick={runTest}><Icon name="plug" size={14} />{testing ? 'Testando…' : 'Testar'}</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" disabled={saving} onclick={() => save(false)}>Salvar</button>
+      <button type="submit" class="btn primary" disabled={saving}>Salvar e conectar</button>
+    </footer>
+  </form>
+</div>
+
+<style>
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(4, 8, 24, 0.55);
+    backdrop-filter: blur(2px);
+    z-index: 40;
+    animation: fade 0.15s ease-out;
+  }
+  .dialog {
+    position: fixed;
+    z-index: 41;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(560px, calc(100vw - 24px));
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    animation: pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -48%) scale(0.98);
+    }
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 18px 6px 22px;
+  }
+  h2 {
+    margin: 0;
+    font: 600 18px var(--display);
+  }
+  form {
+    padding: 8px 22px 18px;
+  }
+  .drivers {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .drivers button {
+    all: unset;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    cursor: pointer;
+    display: grid;
+    gap: 3px;
+    background: var(--panel-2);
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .drivers button:hover {
+    border-color: var(--faint);
+  }
+  .drivers button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .drivers button.on {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .dname {
+    font-weight: 600;
+    font-size: 13.5px;
+  }
+  .dhint {
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.3;
+  }
+  .urlrow {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .urlrow input {
+    flex: 1;
+  }
+  .or {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 0 4px;
+    color: var(--faint);
+    font-size: 11.5px;
+  }
+  .or::before,
+  .or::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 12px;
+    margin-top: 12px;
+  }
+  .full {
+    grid-column: 1 / -1;
+  }
+  .grid > label:not(.check),
+  .colors {
+    display: grid;
+    gap: 5px;
+  }
+  .grid > label > span:first-child,
+  .colors > span {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .host {
+    grid-column: 1;
+  }
+  .row {
+    display: flex;
+    gap: 8px;
+  }
+  .row input {
+    flex: 1;
+  }
+  .check {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .check input {
+    margin-top: 3px;
+    accent-color: var(--accent);
+    width: 15px;
+    height: 15px;
+  }
+  .check small {
+    display: block;
+    color: var(--muted);
+    font-size: 11.5px;
+    margin-top: 1px;
+  }
+  .swatches {
+    display: flex;
+    gap: 8px;
+  }
+  .sw {
+    all: unset;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--c);
+    border: 1px solid var(--line);
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    color: var(--faint);
+    transition: transform 0.1s;
+  }
+  .sw:hover {
+    transform: scale(1.1);
+  }
+  .sw:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .sw.on {
+    box-shadow:
+      0 0 0 2px var(--panel),
+      0 0 0 4px var(--ink-2);
+  }
+  .test {
+    margin-top: 14px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    font-size: 12.5px;
+    color: var(--red);
+    background: color-mix(in srgb, var(--red) 9%, transparent);
+    word-break: break-word;
+  }
+  .test :global(svg) {
+    flex: none;
+    margin-top: 1px;
+  }
+  .test.ok {
+    color: var(--green);
+    background: color-mix(in srgb, var(--green) 10%, transparent);
+  }
+  .demo {
+    margin: 12px 0 0;
+    font-size: 11.5px;
+    color: var(--faint);
+  }
+  footer {
+    display: flex;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .grow {
+    flex: 1;
+  }
+  .mono {
+    font-family: var(--mono);
+  }
+  @media (max-width: 520px) {
+    .drivers {
+      grid-template-columns: 1fr;
+    }
+    .grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

@@ -1,0 +1,20 @@
+# Bancos de teste: docker compose -f dev/docker-compose.yml up -d --wait
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: sonda, POSTGRES_USER: sonda, POSTGRES_DB: loja }
+    ports: ["55432:5432"]
+    volumes: ["./fixtures/postgres.sql:/docker-entrypoint-initdb.d/01.sql:ro"]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "sonda", "-d", "loja"], interval: 2s, retries: 60 }
+  postgres12:
+    image: postgres:12-alpine
+    environment: { POSTGRES_PASSWORD: sonda, POSTGRES_USER: sonda, POSTGRES_DB: loja }
+    ports: ["55433:5432"]
+    volumes: ["./fixtures/postgres12.sql:/docker-entrypoint-initdb.d/01.sql:ro"]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "sonda", "-d", "loja"], interval: 2s, retries: 60 }
+  mysql:
+    image: mysql:8.4
+    environment: { MYSQL_ROOT_PASSWORD: sonda, MYSQL_USER: sonda, MYSQL_PASSWORD: sonda, MYSQL_DATABASE: loja }
+    ports: ["53306:3306"]
+    volumes: ["./fixtures/mysql.sql:/docker-entrypoint-initdb.d/01.sql:ro"]
+    healthcheck: { test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-usonda", "-psonda"], interval: 2s, retries: 90 }

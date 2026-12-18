@@ -1,0 +1,96 @@
+//! Sonda web mode: serves the same interface as the desktop app in a browser,
+//! backed by the same core. Listens on 127.0.0.1 only.
+//!
+//!   sonda-server [--port 7878] [--dist path/to/frontend/dist] [--store connections.json]
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use sonda_core::Service;
+use tower_http::services::{ServeDir, ServeFile};
+
+type App = Arc<Service>;
+
+fn arg(name: &str) -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+/// Rejects requests whose Host or Origin is not local (DNS rebinding and
+/// cross-site requests from other pages open in the browser).
+fn local_only(headers: &HeaderMap) -> Result<(), Response> {
+    let ok = |v: &str| {
+        let host = v.trim_start_matches("http://").trim_start_matches("https://");
+        let host = host.split('/').next().unwrap_or("");
+        let name = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
+        matches!(name, "localhost" | "127.0.0.1" | "[::1]")
+    };
+    let host_ok = headers.get(header::HOST).and_then(|h| h.to_str().ok()).map(ok).unwrap_or(false);
+    let origin_ok = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()).map(ok).unwrap_or(true);
+    let json_ok = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .map(|c| c.starts_with("application/json"))
+        .unwrap_or(false);
+    if host_ok && origin_ok && json_ok {
+        Ok(())
+    } else {
+        Err((StatusCode::FORBIDDEN, "forbidden").into_response())
+    }
+}
+
+async fn rpc(State(app): State<App>, Path(method): Path<String>, headers: HeaderMap, Json(params): Json<Value>) -> Response {
+    if let Err(r) = local_only(&headers) {
+        return r;
+    }
+    match app.call(&method, params).await {
+        Ok(v) => Json(json!({ "ok": true, "result": v })).into_response(),
+        Err(e) => Json(json!({ "ok": false, "error": format!("{e:#}") })).into_response(),
+    }
+}
+
+async fn export(State(app): State<App>, headers: HeaderMap, Json(params): Json<Value>) -> Response {
+    if let Err(r) = local_only(&headers) {
+        return r;
+    }
+    let id = params["id"].as_str().unwrap_or_default().to_string();
+    let sql = params["sql"].as_str().unwrap_or_default().to_string();
+    let schema = params["schema"].as_str().map(str::to_string);
+    let mut buf: Vec<u8> = Vec::new();
+    match app.export_csv(&id, &sql, schema.as_deref(), &mut buf).await {
+        Ok(_) => Response::builder()
+            .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
+            .header(header::CONTENT_DISPOSITION, "attachment; filename=\"resultado.csv\"")
+            .body(Body::from(buf))
+            .unwrap(),
+        Err(e) => (StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let port: u16 = arg("--port").and_then(|p| p.parse().ok()).unwrap_or(7878);
+    let dist = arg("--dist").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("frontend/dist"));
+    let store = arg("--store").map(PathBuf::from);
+    let app: App = Arc::new(Service::new(store));
+
+    let static_files = ServeDir::new(&dist).fallback(ServeFile::new(dist.join("index.html")));
+    let router = Router::new()
+        .route("/api/rpc/{method}", post(rpc))
+        .route("/api/export", post(export))
+        .fallback_service(static_files)
+        .with_state(app);
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = tokio::net::TcpListener::bind(addr).await.expect("porta em uso");
+    println!("Sonda em http://{addr}");
+    axum::serve(listener, router).await.unwrap();
+}
