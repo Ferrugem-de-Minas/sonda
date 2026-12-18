@@ -2188,3 +2188,236 @@ async fn an_empty_answer_still_has_its_columns() {
     assert_eq!(r["isQuery"], json!(true));
     assert_eq!(r["columns"][0]["name"], json!("id"));
 }
+
+// ------------------------------------------------------------------ search
+
+async fn search_text(db: &Db, schema: &str, table: &str, text: &str) -> Value {
+    db.call(
+        "searchTable",
+        json!({ "schema": schema, "table": table, "text": text }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn search_finds_names_and_text_on_every_database() {
+    if !enabled() {
+        return;
+    }
+    let rows = "(1, 'Ação Especial', 42, '{\"k\":\"agulha\"}'), (2, 'desconto 50%_off', 7, '{}'), (3, 'desconto 50 ab', 8, '{}')";
+    // PostgreSQL, in its own schema.
+    let pg = Db::pg(55432, false).await;
+    pg.run("drop schema if exists busca_t cascade", no_schema())
+        .await;
+    for sql in [
+        "create schema busca_t".to_string(),
+        "create table busca_t.notas_busca (id int primary key, texto text, valor numeric, extra jsonb)".into(),
+        format!("insert into busca_t.notas_busca values {rows}"),
+    ] {
+        let r = pg.run(&sql, no_schema()).await;
+        assert!(r[0]["error"].is_null(), "{sql}: {}", r[0]["error"]);
+    }
+    let names = pg.call("searchNames", json!({ "text": "notas_bus" })).await;
+    let hits = names["hits"].as_array().unwrap();
+    assert!(
+        hits.iter().any(|h| h["schema"] == "busca_t"
+            && h["name"] == "notas_busca"
+            && h["column"].is_null()),
+        "{names}"
+    );
+    let names = pg
+        .call(
+            "searchNames",
+            json!({ "text": "TEXT*", "schemas": ["busca_t"] }),
+        )
+        .await;
+    assert_eq!(names["hits"][0]["column"], json!("texto"), "{names}");
+    let h = search_text(&pg, "busca_t", "notas_busca", "especial").await;
+    assert_eq!(h["count"], json!(1), "{h}");
+    assert_eq!(h["columns"], json!(["texto", "extra"]));
+    assert_eq!(
+        search_text(&pg, "busca_t", "notas_busca", "50%_").await["count"],
+        json!(1)
+    );
+    assert_eq!(
+        search_text(&pg, "busca_t", "notas_busca", "AGULHA").await["count"],
+        json!(1)
+    );
+    assert_eq!(
+        search_text(&pg, "busca_t", "notas_busca", "42").await["count"],
+        json!(1)
+    );
+    // The filter opens the table on the same rows.
+    let f = search_text(&pg, "busca_t", "notas_busca", "desconto").await;
+    let got = pg
+        .rows(
+            &format!(
+                "select id from busca_t.notas_busca where {} order by id",
+                f["filter"].as_str().unwrap()
+            ),
+            no_schema(),
+        )
+        .await;
+    assert_eq!(got, vec![vec![json!(2)], vec![json!(3)]]);
+    pg.run("drop schema busca_t cascade", no_schema()).await;
+
+    // MySQL.
+    let my = Db::mysql().await;
+    my.run("drop table if exists notas_busca", no_schema())
+        .await;
+    my.run("create table notas_busca (id int primary key, texto varchar(60), valor decimal(10,2), extra json)", no_schema()).await;
+    let r = my
+        .run(
+            &format!("insert into notas_busca values {rows}"),
+            no_schema(),
+        )
+        .await;
+    assert!(r[0]["error"].is_null(), "{}", r[0]["error"]);
+    // The default collation ignores accents, so "acao" finds "Ação".
+    assert_eq!(
+        search_text(&my, "loja", "notas_busca", "acao").await["count"],
+        json!(1)
+    );
+    assert_eq!(
+        search_text(&my, "loja", "notas_busca", "ESPECIAL").await["count"],
+        json!(1)
+    );
+    assert_eq!(
+        search_text(&my, "loja", "notas_busca", "50%_").await["count"],
+        json!(1)
+    );
+    assert_eq!(
+        search_text(&my, "loja", "notas_busca", "agulha").await["count"],
+        json!(1)
+    );
+    assert_eq!(
+        search_text(&my, "loja", "notas_busca", "42").await["count"],
+        json!(1)
+    );
+    let names = my
+        .call("searchNames", json!({ "text": "notas_busca" }))
+        .await;
+    assert!(
+        names["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["name"] == "notas_busca"),
+        "{names}"
+    );
+    my.run("drop table notas_busca", no_schema()).await;
+
+    // ClickHouse.
+    let ch = Db::clickhouse(false).await;
+    ch.run("drop table if exists loja.notas_busca", no_schema())
+        .await;
+    ch.run("create table loja.notas_busca (id UInt32, texto LowCardinality(String), tags Array(String), valor Float64) engine = MergeTree order by id", no_schema()).await;
+    ch.run("insert into loja.notas_busca values (1, 'Ação Especial', ['agulha'], 42), (2, 'desconto 50%_off', [], 7)", no_schema()).await;
+    assert_eq!(
+        search_text(&ch, "loja", "notas_busca", "especial").await["count"],
+        json!(1)
+    );
+    assert_eq!(
+        search_text(&ch, "loja", "notas_busca", "agulha").await["count"],
+        json!(1)
+    );
+    assert_eq!(
+        search_text(&ch, "loja", "notas_busca", "50%_").await["count"],
+        json!(1)
+    );
+    assert_eq!(
+        search_text(&ch, "loja", "notas_busca", "42").await["count"],
+        json!(1)
+    );
+    let none = search_text(&ch, "loja", "notas_busca", "zzz").await;
+    assert_eq!(none["count"], json!(0));
+    assert!(none["error"].is_null(), "{none}");
+    ch.run("drop table loja.notas_busca", no_schema()).await;
+}
+
+#[tokio::test]
+async fn the_tree_lists_triggers_events_and_extensions() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    pg.run("drop schema if exists arvore_t cascade", no_schema())
+        .await;
+    for sql in [
+        "create schema arvore_t",
+        "create table arvore_t.t (id int primary key, n int)",
+        "create function arvore_t.f() returns trigger language plpgsql as $$ begin new.n := 1; return new; end $$",
+        "create trigger tr_t before insert or update on arvore_t.t for each row execute function arvore_t.f()",
+        "create extension if not exists pg_trgm with schema arvore_t",
+    ] {
+        let r = pg.run(sql, no_schema()).await;
+        assert!(r[0]["error"].is_null(), "{sql}: {}", r[0]["error"]);
+    }
+    let objs = pg.call("objects", json!({ "schema": "arvore_t" })).await;
+    let find = |kind: &str, name: &str| {
+        objs.as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == kind && o["name"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{kind} {name} em {objs}"))
+    };
+    assert_eq!(
+        find("trigger", "tr_t")["detail"],
+        json!("BEFORE INSERT OR UPDATE ON t")
+    );
+    assert!(find("extension", "pg_trgm")["detail"].is_string());
+    let d = pg
+        .call("table", json!({ "schema": "arvore_t", "name": "tr_t" }))
+        .await;
+    assert_eq!(d["kind"], json!("trigger"));
+    assert!(
+        d["ddl"]
+            .as_str()
+            .unwrap()
+            .starts_with("CREATE TRIGGER tr_t BEFORE INSERT OR UPDATE ON arvore_t.t"),
+        "{d}"
+    );
+    let d = pg
+        .call("table", json!({ "schema": "arvore_t", "name": "pg_trgm" }))
+        .await;
+    assert_eq!(d["kind"], json!("extension"));
+    assert!(
+        d["ddl"]
+            .as_str()
+            .unwrap()
+            .contains("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA arvore_t"),
+        "{d}"
+    );
+    // The backup writes the trigger once.
+    let (_, script) = dump_text(&pg, json!({ "schema": "arvore_t" })).await;
+    assert_eq!(script.matches("CREATE TRIGGER").count(), 1, "{script}");
+    pg.run("drop schema arvore_t cascade", no_schema()).await;
+
+    let my = Db::mysql().await;
+    my.run("drop event if exists ev_arvore", no_schema()).await;
+    let r = my
+        .run("create event ev_arvore on schedule every 1 day disable comment 'limpeza' do delete from pedidos where 1 = 0", no_schema())
+        .await;
+    assert!(r[0]["error"].is_null(), "{}", r[0]["error"]);
+    let objs = my.call("objects", json!({ "schema": "loja" })).await;
+    let ev = objs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["kind"] == "event")
+        .cloned()
+        .unwrap_or_else(|| panic!("{objs}"));
+    assert_eq!(ev["name"], json!("ev_arvore"));
+    assert_eq!(ev["detail"], json!("a cada 1 dia, desligado"));
+    assert_eq!(ev["comment"], json!("limpeza"));
+    let d = my
+        .call("table", json!({ "schema": "loja", "name": "ev_arvore" }))
+        .await;
+    assert_eq!(d["kind"], json!("event"));
+    assert!(
+        d["ddl"].as_str().unwrap().contains("EVENT `ev_arvore`"),
+        "{d}"
+    );
+    my.run("drop event ev_arvore", no_schema()).await;
+}

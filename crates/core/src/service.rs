@@ -170,6 +170,34 @@ pub struct ExportArg {
 }
 
 #[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchNamesArg {
+    pub id: String,
+    pub text: String,
+    /// Empty means every schema.
+    #[serde(default)]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub schemas: Vec<String>,
+    /// Look in the system schemas too.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub system: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchTableArg {
+    pub id: String,
+    pub schema: String,
+    pub table: String,
+    pub text: String,
+    /// Count up to this many rows (1000 when left out).
+    pub limit: Option<usize>,
+}
+
+#[derive(Deserialize, TS)]
 #[ts(export, optional_fields = nullable)]
 #[serde(rename_all = "camelCase")]
 pub struct UserArg {
@@ -947,6 +975,14 @@ rpc_methods! {
     "serverStats" => |s, a: IdArg| -> crate::admin::ServerStats {
         let open = s.pool(&a.id).await?;
         crate::admin::server_stats(&open.pool).await.map_err(plain_error)?
+    }
+    "searchNames" => |s, a: SearchNamesArg| -> crate::search::NameResult {
+        let open = s.pool(&a.id).await?;
+        crate::search::names(&open.pool, &a.text, &a.schemas, a.system).await.map_err(plain_error)?
+    }
+    "searchTable" => |s, a: SearchTableArg| -> crate::search::DataHit {
+        let open = s.pool(&a.id).await?;
+        crate::search::in_table(&open.pool, &a.schema, &a.table, &a.text, a.limit.unwrap_or(1000)).await
     }
     "users" => |s, a: IdArg| -> crate::admin::UserList {
         let open = s.pool(&a.id).await?;

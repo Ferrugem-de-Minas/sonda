@@ -430,6 +430,28 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
         notes: [],
       };
     }
+    case 'searchNames': {
+      await wait(180);
+      const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const q = fold(String(p.text ?? ''));
+      const hits: { schema: string; name: string; kind: string; column: string | null; detail: string | null }[] = [];
+      for (const t of T()) {
+        if (fold(t.name).includes(q)) hits.push({ schema: 'loja', name: t.name, kind: t.kind, column: null, detail: null });
+        for (const [c] of t.cols) if (fold(c).includes(q)) hits.push({ schema: 'loja', name: t.name, kind: t.kind, column: c, detail: null });
+      }
+      return { hits, truncated: false, schemas: 2, errors: [] };
+    }
+    case 'searchTable': {
+      await wait(120 + Math.random() * 200);
+      const t = T().find((x) => x.name === p.table);
+      if (!t) return { table: p.table, count: 0, capped: false, columns: [], filter: '', skipped: null, error: 'Tabela não encontrada' };
+      const q = String(p.text ?? '').toLowerCase();
+      const cols = t.cols.filter(([, , k]) => k === 'text' || k === 'json').map(([c]) => c);
+      const idx = cols.map((c) => t.cols.findIndex(([n]) => n === c));
+      const count = t.rows.filter((r) => idx.some((i) => r[i] !== null && String(r[i]).toLowerCase().includes(q))).length;
+      const lit = q.replace(/'/g, "''");
+      return { table: t.name, count, capped: false, columns: cols, filter: cols.map((c) => `${c}::text ILIKE '%${lit}%'`).join(' OR '), skipped: cols.length ? null : 'sem colunas de texto', error: null };
+    }
     case 'users':
       return {
         users: [

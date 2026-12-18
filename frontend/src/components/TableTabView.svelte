@@ -14,7 +14,7 @@
 
   const conn = $derived(app.conn(tab.connId));
   const d = $derived(tab.details);
-  const isRoutine = $derived(['function', 'procedure', 'trigger', 'sequence'].includes(tab.objKind));
+  const isRoutine = $derived(['function', 'procedure', 'trigger', 'sequence', 'event', 'extension'].includes(tab.objKind));
   const KIND: Record<string, string> = {
     table: 'Tabela',
     partitioned: 'Tabela particionada',

@@ -25,6 +25,17 @@
   const keyOf = (u: DbUser) => (u.host ? `${u.name}@${u.host}` : u.name);
   const current = $derived(list?.users.find((u) => keyOf(u) === selected) ?? null);
 
+  // Opened from an account in the tree.
+  $effect(() => {
+    const p = tab.pick;
+    if (!p || !list) return;
+    if (list.users.some((u) => keyOf(u) === p)) {
+      selected = p;
+      filter = '';
+    }
+    tab.pick = null;
+  });
+
   async function load() {
     error = null;
     try {

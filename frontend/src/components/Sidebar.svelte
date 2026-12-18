@@ -2,6 +2,7 @@
   import { app, formatCount, quoteIdent } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
   import type { ObjectInfo, SavedConnection } from '../lib/types';
+  import type { DbUser } from '../lib/generated/DbUser';
   import Icon from './Icon.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
 
@@ -15,6 +16,8 @@
     { kinds: ['procedure'], label: 'Procedimentos', icon: 'procedure' },
     { kinds: ['sequence'], label: 'Sequências', icon: 'sequence' },
     { kinds: ['trigger'], label: 'Triggers', icon: 'trigger' },
+    { kinds: ['event'], label: 'Eventos agendados', icon: 'event' },
+    { kinds: ['extension'], label: 'Extensões', icon: 'extension' },
     { kinds: ['system'], label: 'Tabelas do sistema', icon: 'table' },
   ];
   const DRIVER: Record<string, string> = { postgres: 'PG', mysql: 'MY', sqlite: 'SQ', clickhouse: 'CH' };
@@ -50,7 +53,28 @@
     if (app.expanded[key] && hasColumns(o.kind)) void app.tableDetails(connId, schema, o.name).catch(() => {});
   }
 
+  // Accounts of the server, read when their node opens.
+  let accounts = $state<Record<string, DbUser[] | 'loading' | { error: string }>>({});
+  async function loadAccounts(connId: string, force = false) {
+    if (!force && Array.isArray(accounts[connId])) return;
+    accounts[connId] = 'loading';
+    try {
+      const list = await rpc('users', { id: connId });
+      accounts[connId] = list.users;
+    } catch (e) {
+      accounts[connId] = { error: String((e as Error).message ?? e) };
+    }
+  }
+  function toggleAccounts(connId: string) {
+    const key = `a:${connId}`;
+    toggle(key);
+    if (app.expanded[key]) void loadAccounts(connId);
+  }
+  const accountKey = (u: DbUser) => (u.host ? `${u.name}@${u.host}` : u.name);
+
   const hasColumns = (k: string) => ['table', 'partitioned', 'view', 'matview', 'foreign', 'system', 'dictionary'].includes(k);
+  /** Objects whose detail is a description (when it fires, a version), not an argument list. */
+  const isNote = (k: string) => ['trigger', 'event', 'extension'].includes(k);
 
   function objectsOf(connId: string, schema: string) {
     const v = app.objects[`${connId}|${schema}`];
@@ -182,6 +206,7 @@
       y: e.clientY,
       items: [
         { label: 'Novo editor SQL', icon: 'sql', hint: 'Ctrl T', action: () => app.newSqlTab(c.id) },
+        ...(on ? [{ label: 'Buscar no banco…', icon: 'search', hint: 'Ctrl Shift F', action: () => app.openSearch(c.id) }] : []),
         on ? { label: 'Desconectar', icon: 'unplug', action: () => app.disconnect(c.id) } : { label: 'Conectar', icon: 'plug', action: () => clickConnection(c) },
         on ? { label: 'Atualizar', icon: 'refresh', action: () => app.loadSchemas(c.id) } : '-',
         ...(on ? [{ label: 'Administração', icon: 'gear', action: () => app.openAdmin(c.id) }] : []),
@@ -284,6 +309,7 @@
       y: e.clientY,
       items: [
         { label: 'Novo editor SQL neste esquema', icon: 'sql', action: () => app.newSqlTab(c.id, '', schema) },
+        { label: 'Buscar texto nas tabelas…', icon: 'search', action: () => app.openSearch(c.id, schema, 'data') },
         { label: 'Diagrama de tabelas', icon: 'diagram', action: () => app.openDiagram(c.id, schema) },
         ...(c.readOnly ? [] : [{ label: 'Nova tabela…', icon: 'table', action: () => app.openDesign(c.id, schema, null) }]),
         ...(c.readOnly ? [] : [{ label: 'Importar CSV para nova tabela…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
@@ -380,11 +406,11 @@
                           onclick={() => clickObject(c.id, s.name, o)}
                           ondblclick={() => app.openTable(c.id, s.name, o.name, o.kind)}
                           oncontextmenu={(e) => objectMenu(e, c, s.name, o)}
-                          title={[o.name + (o.detail ? `(${o.detail})` : ''), o.comment].filter(Boolean).join('\n')}
+                          title={[o.name + (o.detail ? (isNote(o.kind) ? ` · ${o.detail}` : `(${o.detail})`) : ''), o.comment].filter(Boolean).join('\n')}
                         >
                           <span class="chev" class:open={oOpen} class:hide={!hasColumns(o.kind)}><Icon name="chevron" size={12} /></span>
                           <span class="ico k-{o.kind}"><Icon name={o.kind === 'system' ? 'table' : o.kind} size={15} /></span>
-                          <span class="name">{o.name}{#if o.detail}<span class="args">({o.detail})</span>{/if}</span>
+                          <span class="name">{o.name}{#if o.detail && isNote(o.kind)}<span class="note">{o.detail}</span>{:else if o.detail}<span class="args">({o.detail})</span>{/if}</span>
                           {#if o.rowEstimate}<span class="count" title="Linhas (estimativa)">{formatCount(o.rowEstimate)}</span>{/if}
                         </button>
                       </div>
@@ -410,6 +436,37 @@
             {/if}
           {/if}
         {/each}
+        {#if c.driver !== 'sqlite' && app.schemas[c.id]}
+          {@const ak = `a:${c.id}`}
+          {@const aOpen = !!app.expanded[ak]}
+          {@const acc = accounts[c.id]}
+          <div class="node lvl1" role="treeitem" aria-selected="false" aria-expanded={aOpen}>
+            <button class="row" onclick={() => toggleAccounts(c.id)} oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY, items: [{ label: 'Abrir contas e permissões', icon: 'users', action: () => app.openAdmin(c.id, 'usuarios') }, { label: 'Atualizar', icon: 'refresh', action: () => loadAccounts(c.id, true) }] }; }}>
+              <span class="chev" class:open={aOpen}><Icon name="chevron" size={12} /></span>
+              <span class="ico acc"><Icon name="users" size={15} /></span>
+              <span class="name">Contas</span>
+              {#if Array.isArray(acc)}<span class="count">{acc.length}</span>{/if}
+            </button>
+          </div>
+          {#if aOpen}
+            {#if acc === 'loading'}
+              <div class="hint lvl2"><span class="spin"></span>Carregando</div>
+            {:else if acc && !Array.isArray(acc)}
+              <div class="hint lvl2 err">{acc.error}</div>
+            {:else if Array.isArray(acc)}
+              {#each acc.filter((u) => !filter || u.name.toLowerCase().includes(filter)) as u (accountKey(u))}
+                <div class="node lvl2" role="treeitem" aria-selected="false">
+                  <button class="row" onclick={() => app.openAdmin(c.id, 'usuarios', null, accountKey(u))} title={[accountKey(u), u.superuser ? 'superusuário' : '', u.canLogin ? '' : 'papel (não entra)', ...u.flags].filter(Boolean).join('\n')}>
+                    <span class="chev hide"><Icon name="chevron" size={12} /></span>
+                    <span class="ico" class:acc={u.canLogin}><Icon name={u.canLogin ? 'user' : 'users'} size={14} /></span>
+                    <span class="name">{u.name}{#if u.host}<span class="args">@{u.host}</span>{/if}</span>
+                    {#if u.current}<span class="tag">você</span>{:else if u.superuser}<span class="tag">super</span>{/if}
+                  </button>
+                </div>
+              {/each}
+            {/if}
+          {/if}
+        {/if}
         {#if (app.schemas[c.id] ?? []).some((s) => s.system)}
           <button class="sys lvl1" onclick={() => (app.showSystem = !app.showSystem)}>{app.showSystem ? 'Ocultar' : 'Mostrar'} esquemas do sistema</button>
         {/if}
@@ -495,6 +552,7 @@
     all: unset;
     box-sizing: border-box;
     flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -568,8 +626,15 @@
   .d-clickhouse { background: #a8911c; }
   .name {
     flex: 1;
+    min-width: 0;
     overflow: hidden;
+    white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .note {
+    margin-left: 6px;
+    font-size: 11.5px;
+    color: var(--faint);
   }
   .args {
     color: var(--faint);
@@ -603,6 +668,9 @@
   .k-view, .k-matview { color: #8f9cff; }
   .k-function, .k-procedure { color: var(--yellow); }
   .k-sequence, .k-trigger { color: #e7a6ff; }
+  .k-event { color: var(--teal); }
+  .k-extension { color: var(--green); }
+  .ico.acc { color: var(--ink-2); }
   .col {
     gap: 6px;
     height: 24px;

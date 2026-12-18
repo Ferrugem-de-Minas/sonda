@@ -407,6 +407,38 @@ async fn my_objects(p: &sqlx::MySqlPool, schema: &str) -> Result<Vec<ObjectInfo>
             detail: my_str(r, 1),
         });
     }
+    // Scheduled events (DBeaver: MySQLEvent). Reading them may need the
+    // EVENT privilege; without it the list is just empty.
+    let rows = sqlx::query(
+        "SELECT CAST(EVENT_NAME AS CHAR), CAST(EVENT_TYPE AS CHAR), CAST(INTERVAL_VALUE AS CHAR), CAST(INTERVAL_FIELD AS CHAR),
+                CAST(EXECUTE_AT AS CHAR), CAST(STATUS AS CHAR), CAST(EVENT_COMMENT AS CHAR)
+         FROM information_schema.EVENTS WHERE EVENT_SCHEMA=? ORDER BY EVENT_NAME",
+    )
+    .bind(schema)
+    .fetch_all(p)
+    .await
+    .unwrap_or_default();
+    for r in &rows {
+        let when = if my_str(r, 1).as_deref() == Some("RECURRING") {
+            let n = my_str(r, 2).unwrap_or_default();
+            let unit = my_str(r, 3).unwrap_or_default();
+            format!("a cada {n} {}", interval_unit(&unit, n.trim() == "1"))
+        } else {
+            format!("em {}", my_str(r, 4).unwrap_or_default())
+        };
+        let off = my_str(r, 5).is_some_and(|s| s != "ENABLED");
+        out.push(ObjectInfo {
+            name: my_str(r, 0).unwrap_or_default(),
+            kind: "event".into(),
+            comment: my_str(r, 6).filter(|c| !c.is_empty()),
+            row_estimate: None,
+            detail: Some(if off {
+                format!("{when}, desligado")
+            } else {
+                when
+            }),
+        });
+    }
     Ok(out)
 }
 
@@ -596,9 +628,21 @@ async fn my_routine_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Re
         quote_ident(schema, Dialect::Mysql),
         quote_ident(name, Dialect::Mysql)
     );
+    let is_event = ty.is_none()
+        && sqlx::query(
+            "SELECT 1 FROM information_schema.EVENTS WHERE EVENT_SCHEMA=? AND EVENT_NAME=?",
+        )
+        .bind(schema)
+        .bind(name)
+        .fetch_optional(p)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
     let (kind, show, col) = match ty.as_deref() {
         Some("PROCEDURE") => ("procedure", format!("SHOW CREATE PROCEDURE {q}"), 2),
         Some(_) => ("function", format!("SHOW CREATE FUNCTION {q}"), 2),
+        None if is_event => ("event", format!("SHOW CREATE EVENT {q}"), 3),
         None => ("trigger", format!("SHOW CREATE TRIGGER {q}"), 2),
     };
     let r = sqlx::raw_sql(&show)
@@ -614,4 +658,21 @@ async fn my_routine_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Re
         })),
         ..Default::default()
     })
+}
+
+/// MySQL's INTERVAL_FIELD in words ("DAY" → "dia", "dias"). Compound units
+/// like DAY_HOUR stay as MySQL writes them, in lower case.
+fn interval_unit(field: &str, one: bool) -> String {
+    let (a, b) = match field {
+        "YEAR" => ("ano", "anos"),
+        "QUARTER" => ("trimestre", "trimestres"),
+        "MONTH" => ("mês", "meses"),
+        "WEEK" => ("semana", "semanas"),
+        "DAY" => ("dia", "dias"),
+        "HOUR" => ("hora", "horas"),
+        "MINUTE" => ("minuto", "minutos"),
+        "SECOND" => ("segundo", "segundos"),
+        other => return other.to_lowercase(),
+    };
+    (if one { a } else { b }).to_string()
 }
