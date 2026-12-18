@@ -13,7 +13,9 @@
 
   // The text search needs one schema: start on the connection's default one.
   $effect(() => {
-    if (tab.mode !== 'data' || tab.schema || !app.schemas[tab.connId]) return;
+    if (tab.mode !== 'data' || tab.schema) return;
+    // The schema list comes with the connection.
+    if (!app.schemas[tab.connId]) return void app.ensureConnected(tab.connId).catch(() => {});
     const pick = app.sqlSchema({ connId: tab.connId });
     if (pick) tab.schema = pick;
   });

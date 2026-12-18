@@ -32,6 +32,25 @@ consultado no mesmo commit:
   `system.processes` e a diferença entre cancelar a consulta e encerrar a
   sessão (`…/admin/sessions`).
 
+- Editor de estrutura, importação de CSV e cópia entre bancos: a ordem dos
+  comandos, a troca de tipos entre bancos e o que fazer com chaves e índices
+  (`…/ext/…/edit`, `org.jkiss.dbeaver.data.transfer`).
+- Diagrama de tabelas: o que entra no diagrama e como as chaves estrangeiras
+  ligam as caixas (`org.jkiss.dbeaver.erd.model`).
+- Administração: travas, usuários, papéis e permissões de cada banco
+  (`…/ext/postgresql/…/model/lock`, `PostgreRole`, `MySQLUser` e afins).
+- Visualizadores de valor e busca no banco: quais tipos abrem em cada painel
+  e como procurar nomes e texto nas tabelas (`…/ui/data/editors`,
+  `…/ui/search`).
+- Triggers, extensões e eventos na árvore (`PostgreTrigger`,
+  `PostgreExtension`, `MySQLEvent`).
+
+## Mapas
+
+O fundo do visualizador de mapas, quando ligado, usa os mosaicos do
+OpenStreetMap (https://www.openstreetmap.org/copyright), dados © colaboradores
+do OpenStreetMap sob a licença ODbL. O mapa mostra essa atribuição.
+
 ## Bibliotecas
 
 As dependências são baixadas pelos gerenciadores de pacotes (Cargo e npm) e
@@ -46,3 +65,5 @@ seguem suas próprias licenças. As que mais pesam no produto:
 | Svelte | MIT | Interface |
 | CodeMirror 6 | MIT | Editor SQL |
 | sql-formatter | MIT | Formatar SQL |
+| rust_xlsxwriter | MIT ou Apache-2.0 | Exportar Excel |
+| csv | MIT ou Unlicense | Ler e escrever CSV |

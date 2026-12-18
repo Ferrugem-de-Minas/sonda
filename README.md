@@ -38,6 +38,33 @@ App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
 - Exporta o resultado completo, não só as linhas na tela, em CSV, TSV, JSON,
   SQL INSERT ou Markdown.
 - Cancela consultas em andamento (PostgreSQL, MySQL e ClickHouse).
+- Editor de estrutura: criar e alterar tabelas, colunas, índices, chaves
+  primárias e estrangeiras nos quatro bancos, com o SQL na tela antes de
+  aplicar.
+- Importar CSV: descobre separador e codificação, adivinha os tipos (decimal
+  com vírgula e data dd/mm/aaaa inclusive), cria a tabela ou grava numa que
+  já existe, tudo numa transação.
+- Copiar tabelas entre conexões, também entre bancos diferentes: colunas,
+  chave primária, índices e dados.
+- Exportar também em Excel (.xlsx), HTML e XML.
+- Diagrama de tabelas de um esquema, com as ligações das chaves
+  estrangeiras, zoom, busca, posições guardadas e exportação em PNG ou SVG.
+- Administração por conexão: painel do servidor ao vivo, sessões, quem trava
+  quem, contas e papéis, permissões, troca de senha, e backup em `.sql` que
+  restaura no mesmo banco, tudo ou nada.
+- Visualizadores ao lado da grade (Shift+Enter numa célula): JSON em árvore,
+  imagem, mapa para geometrias (WKB/EWKB do MySQL e PostGIS, WKT, GeoJSON),
+  texto e hexadecimal. O fundo do OpenStreetMap é opcional e só baixa
+  quando ligado.
+- Colunas da grade: esconder, fixar à esquerda e agrupar com contagens e
+  somas.
+- Buscar no banco (Ctrl+Shift+F): nomes de tabelas, views, funções,
+  triggers e colunas em todos os esquemas, sem ligar para maiúsculas e
+  acentos, com `*` para juntar partes; ou um texto dentro das tabelas de um
+  esquema, mostrando em quais aparece e em quantas linhas, e abrindo a tabela
+  já filtrada.
+- A árvore também mostra triggers e extensões do PostgreSQL, eventos
+  agendados do MySQL e as contas do servidor.
 - Aparência: oito temas (Noite, Dia, Grafite, Floresta, Ameixa, Papel, Areia e
   Alto contraste) ou automático pelo sistema, tamanho do texto do editor e da
   grade e densidade das linhas, em Ctrl+, ou na engrenagem.
@@ -124,7 +151,11 @@ desktop, modo navegador e protótipo usam o mesmo código de tela.
   `USE` e `SET` valem até fechar a aba ou passar uma hora parada. Valores
   aparecem no mesmo texto do `clickhouse-client` (arrays como `['a','b']`).
   Restrições (`CONSTRAINT … CHECK`) aparecem só no DDL.
-- Sem túnel SSH, sem edição de dados na grade e sem diagrama ainda.
+- O backup é feito pelo próprio Sonda, em SQL: serve para bancos pequenos e
+  médios e não substitui `pg_dump` ou `mysqldump` em bases grandes. Eventos
+  agendados do MySQL ficam de fora.
+- A busca de texto lê cada tabela inteira no banco; em tabelas muito grandes
+  ela demora, e dá para parar a qualquer momento.
 - O SQLite abre só arquivos que já existem.
 
 ## Licença e créditos
