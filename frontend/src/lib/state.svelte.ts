@@ -63,6 +63,8 @@ function persist(key: string, v: unknown) {
 
 export function quoteIdent(name: string, driver: string | undefined) {
   if (driver === 'mysql') return '`' + name.replace(/`/g, '``') + '`';
+  // ClickHouse names are case-sensitive, so mixed case can stay bare.
+  if (driver === 'clickhouse') return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : '`' + name.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`';
   if (/^[a-z_][a-z0-9_]*$/.test(name)) return name;
   return '"' + name.replace(/"/g, '""') + '"';
 }
@@ -377,6 +379,13 @@ class AppState {
     let sql = `SELECT * FROM ${q}`;
     if (tab.where.trim()) sql += `\nWHERE ${tab.where.trim()}`;
     if (tab.orderBy.trim()) sql += `\nORDER BY ${tab.orderBy.trim()}`;
+    else if (driver === 'clickhouse') {
+      // ClickHouse returns rows in no fixed order; page by the table's sort key
+      // so "load more" neither repeats nor skips rows.
+      const ix = tab.details?.indexes ?? [];
+      const key = ix.find((i) => i.name === 'ORDER BY') ?? ix.find((i) => i.primary);
+      if (key?.columns.length) sql += `\nORDER BY ${key.columns.join(', ')}`;
+    }
     return sql;
   }
 

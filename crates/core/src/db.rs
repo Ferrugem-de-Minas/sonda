@@ -1,6 +1,7 @@
 //! Connections, sessions and statement execution for the three drivers.
 
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
@@ -11,6 +12,7 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::{Column, Either, Executor, MySql, Postgres, Row, Sqlite, TypeInfo, ValueRef};
 
+use crate::clickhouse;
 use crate::model::*;
 use crate::split::{self, Dialect};
 
@@ -19,12 +21,14 @@ pub enum Pool {
     Pg(PgPool),
     My(MySqlPool),
     Lite(SqlitePool),
+    Ch(Arc<clickhouse::Client>),
 }
 
 pub enum Conn {
     Pg(PoolConnection<Postgres>),
     My(PoolConnection<MySql>),
     Lite(PoolConnection<Sqlite>),
+    Ch(clickhouse::Session),
 }
 
 impl Pool {
@@ -33,6 +37,7 @@ impl Pool {
             Pool::Pg(_) => Dialect::Postgres,
             Pool::My(_) => Dialect::Mysql,
             Pool::Lite(_) => Dialect::Sqlite,
+            Pool::Ch(_) => Dialect::Clickhouse,
         }
     }
 
@@ -41,6 +46,7 @@ impl Pool {
             Pool::Pg(p) => Conn::Pg(p.acquire().await?),
             Pool::My(p) => Conn::My(p.acquire().await?),
             Pool::Lite(p) => Conn::Lite(p.acquire().await?),
+            Pool::Ch(c) => Conn::Ch(c.session()),
         })
     }
 
@@ -49,6 +55,7 @@ impl Pool {
             Pool::Pg(p) => p.close().await,
             Pool::My(p) => p.close().await,
             Pool::Lite(p) => p.close().await,
+            Pool::Ch(_) => {}
         }
     }
 }
@@ -58,7 +65,11 @@ pub async fn connect(cfg: &ConnectionConfig) -> Result<Pool> {
     match cfg.dialect() {
         Dialect::Postgres => {
             let mut o = PgConnectOptions::new()
-                .host(if cfg.host.is_empty() { "localhost" } else { &cfg.host })
+                .host(if cfg.host.is_empty() {
+                    "localhost"
+                } else {
+                    &cfg.host
+                })
                 .port(cfg.port.unwrap_or(5432))
                 .username(&cfg.user)
                 .application_name("Sonda");
@@ -81,7 +92,11 @@ pub async fn connect(cfg: &ConnectionConfig) -> Result<Pool> {
         }
         Dialect::Mysql => {
             let mut o = MySqlConnectOptions::new()
-                .host(if cfg.host.is_empty() { "localhost" } else { &cfg.host })
+                .host(if cfg.host.is_empty() {
+                    "localhost"
+                } else {
+                    &cfg.host
+                })
                 .port(cfg.port.unwrap_or(3306))
                 .username(&cfg.user)
                 .charset("utf8mb4");
@@ -109,7 +124,11 @@ pub async fn connect(cfg: &ConnectionConfig) -> Result<Pool> {
                         // MySQL 8 caches table statistics for a day by default, so a
                         // freshly loaded table can read as empty. MariaDB lacks the
                         // variable, hence the ignored error.
-                        let _ = sqlx::Executor::execute(&mut *conn, "SET SESSION information_schema_stats_expiry = 0").await;
+                        let _ = sqlx::Executor::execute(
+                            &mut *conn,
+                            "SET SESSION information_schema_stats_expiry = 0",
+                        )
+                        .await;
                         Ok(())
                     })
                 })
@@ -119,14 +138,20 @@ pub async fn connect(cfg: &ConnectionConfig) -> Result<Pool> {
             Ok(Pool::My(pool))
         }
         Dialect::Sqlite => {
-            let file = cfg.file.clone().filter(|f| !f.is_empty()).unwrap_or_else(|| cfg.database.clone());
+            let file = cfg
+                .file
+                .clone()
+                .filter(|f| !f.is_empty())
+                .unwrap_or_else(|| cfg.database.clone());
             if file.is_empty() {
                 return Err(anyhow!("Informe o arquivo do banco SQLite"));
             }
             let o = if file == ":memory:" {
                 SqliteConnectOptions::from_str("sqlite::memory:")?
             } else {
-                SqliteConnectOptions::new().filename(&file).create_if_missing(false)
+                SqliteConnectOptions::new()
+                    .filename(&file)
+                    .create_if_missing(false)
             }
             .read_only(cfg.read_only)
             .foreign_keys(true);
@@ -142,12 +167,15 @@ pub async fn connect(cfg: &ConnectionConfig) -> Result<Pool> {
                 .with_context(|| format!("Não consegui abrir {file}"))?;
             Ok(Pool::Lite(pool))
         }
+        Dialect::Clickhouse => Ok(Pool::Ch(clickhouse::Client::connect(cfg).await?)),
     }
 }
 
 fn friendly(e: sqlx::Error) -> anyhow::Error {
     match &e {
-        sqlx::Error::PoolTimedOut => anyhow!("Tempo esgotado ao conectar. Confira host, porta e firewall."),
+        sqlx::Error::PoolTimedOut => {
+            anyhow!("Tempo esgotado ao conectar. Confira host, porta e firewall.")
+        }
         sqlx::Error::Io(io) => anyhow!("Falha de rede: {io}"),
         sqlx::Error::Database(d) => anyhow!("{}", d.message()),
         _ => anyhow!("{e}"),
@@ -156,21 +184,42 @@ fn friendly(e: sqlx::Error) -> anyhow::Error {
 
 pub async fn server_info(pool: &Pool) -> Result<ServerInfo> {
     let (version, database, user): (String, String, String) = match pool {
-        Pool::Pg(p) => sqlx::query_as("select version(), current_database()::text, current_user::text")
-            .fetch_one(p)
-            .await?,
+        Pool::Pg(p) => {
+            sqlx::query_as("select version(), current_database()::text, current_user::text")
+                .fetch_one(p)
+                .await?
+        }
         Pool::My(p) => {
             let r = sqlx::query("select cast(version() as char), cast(coalesce(database(),'') as char), cast(current_user() as char)")
                 .fetch_one(p)
                 .await?;
-            (my_str(&r, 0).unwrap_or_default(), my_str(&r, 1).unwrap_or_default(), my_str(&r, 2).unwrap_or_default())
+            (
+                my_str(&r, 0).unwrap_or_default(),
+                my_str(&r, 1).unwrap_or_default(),
+                my_str(&r, 2).unwrap_or_default(),
+            )
         }
         Pool::Lite(p) => {
-            let v: String = sqlx::query_scalar("select sqlite_version()").fetch_one(p).await?;
+            let v: String = sqlx::query_scalar("select sqlite_version()")
+                .fetch_one(p)
+                .await?;
             (format!("SQLite {v}"), "main".into(), String::new())
         }
+        Pool::Ch(c) => {
+            let rows = c
+                .select("SELECT version(), currentDatabase(), currentUser()", &[])
+                .await?;
+            let r = rows.into_iter().next().unwrap_or_default();
+            let get = |i: usize| r.get(i).cloned().flatten().unwrap_or_default();
+            (format!("ClickHouse {}", get(0)), get(1), get(2))
+        }
     };
-    Ok(ServerInfo { dialect: pool.dialect(), version, database, user })
+    Ok(ServerInfo {
+        dialect: pool.dialect(),
+        version,
+        database,
+        user,
+    })
 }
 
 /// Reads a MySQL column as text whatever its declared type, which avoids the
@@ -198,7 +247,11 @@ pub fn my_str(r: &sqlx::mysql::MySqlRow, i: usize) -> Option<String> {
 pub fn db_error(e: &sqlx::Error) -> DbError {
     match e {
         sqlx::Error::Database(d) => {
-            let mut out = DbError { message: d.message().to_string(), code: d.code().map(|c| c.to_string()), ..Default::default() };
+            let mut out = DbError {
+                message: d.message().to_string(),
+                code: d.code().map(|c| c.to_string()),
+                ..Default::default()
+            };
             if let Some(pg) = d.try_downcast_ref::<sqlx::postgres::PgDatabaseError>() {
                 out.detail = pg.detail().map(str::to_string);
                 out.hint = pg.hint().map(str::to_string);
@@ -208,7 +261,10 @@ pub fn db_error(e: &sqlx::Error) -> DbError {
             }
             out
         }
-        other => DbError { message: other.to_string(), ..Default::default() },
+        other => DbError {
+            message: other.to_string(),
+            ..Default::default()
+        },
     }
 }
 
@@ -219,8 +275,10 @@ fn pageable(stmt: &str, dialect: Dialect) -> bool {
         return false;
     }
     let lower = split::strip_comments(stmt, dialect).to_ascii_lowercase();
-    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
-    let has = |w: &str| words.iter().any(|x| *x == w);
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .collect();
+    let has = |w: &str| words.contains(&w);
     if has("into") || (has("for") && (has("update") || has("share"))) {
         return false;
     }
@@ -236,7 +294,11 @@ fn strip_trailing_semicolons(s: &str) -> &str {
 
 fn wrap_page(stmt: &str, limit: usize, offset: usize) -> String {
     // The newline before the closing parenthesis keeps a trailing `-- comment` harmless.
-    let mut s = format!("SELECT * FROM (\n{}\n) sonda_q LIMIT {}", strip_trailing_semicolons(stmt), limit + 1);
+    let mut s = format!(
+        "SELECT * FROM (\n{}\n) sonda_q LIMIT {}",
+        strip_trailing_semicolons(stmt),
+        limit + 1
+    );
     if offset > 0 {
         s.push_str(&format!(" OFFSET {offset}"));
     }
@@ -244,9 +306,10 @@ fn wrap_page(stmt: &str, limit: usize, offset: usize) -> String {
 }
 
 const WRITE_KEYWORDS: &[&str] = &[
-    "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE", "GRANT", "REVOKE",
-    "COMMENT", "REPLACE", "RENAME", "VACUUM", "REINDEX", "CLUSTER", "COPY", "CALL", "DO", "LOCK",
-    "REFRESH", "IMPORT", "LOAD", "ATTACH", "DETACH",
+    "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE", "GRANT",
+    "REVOKE", "COMMENT", "REPLACE", "RENAME", "VACUUM", "REINDEX", "CLUSTER", "COPY", "CALL", "DO",
+    "LOCK", "REFRESH", "IMPORT", "LOAD", "ATTACH", "DETACH", // ClickHouse
+    "OPTIMIZE", "SYSTEM", "KILL", "EXCHANGE", "UNDROP", "MOVE", "BACKUP", "RESTORE",
 ];
 
 pub fn is_write(stmt: &str, dialect: Dialect) -> bool {
@@ -275,6 +338,7 @@ pub async fn execute(conn: &mut Conn, stmt: &split::Statement, opts: &ExecOption
         Conn::Pg(_) => Dialect::Postgres,
         Conn::My(_) => Dialect::Mysql,
         Conn::Lite(_) => Dialect::Sqlite,
+        Conn::Ch(_) => Dialect::Clickhouse,
     };
     let started = Instant::now();
     let mut rs = ResultSet {
@@ -299,7 +363,30 @@ pub async fn execute(conn: &mut Conn, stmt: &split::Statement, opts: &ExecOption
     }
 
     let wrapped = pageable(&stmt.text, dialect);
-    let sql = if wrapped { wrap_page(&stmt.text, opts.limit, opts.offset) } else { stmt.text.clone() };
+    let sql = if wrapped {
+        wrap_page(&stmt.text, opts.limit, opts.offset)
+    } else {
+        stmt.text.clone()
+    };
+    if let Conn::Ch(s) = conn {
+        let mut res = s.run(&sql, opts.limit, &mut rs).await;
+        let syntax = matches!(&res, Err(e) if e.code.as_deref().is_some_and(|c| c.ends_with("SYNTAX_ERROR")));
+        if syntax && wrapped {
+            // FORMAT clauses and a few other forms can't sit in a subquery; the
+            // retry also reports a syntax error at its place in the statement.
+            // Other errors (a cancel above all) must not run the statement again.
+            rs.rows.clear();
+            rs.columns.clear();
+            rs.is_query = false;
+            res = s.run(&stmt.text, opts.limit, &mut rs).await;
+        }
+        if let Err(e) = res {
+            rs.rows.clear();
+            rs.error = Some(e);
+        }
+        rs.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+        return rs;
+    }
     const WRAP_PREFIX: u32 = 16; // "SELECT * FROM (\n"
     let mut res = run(conn, &sql, opts.limit, &mut rs).await;
     let mut first_err: Option<DbError> = None;
@@ -316,7 +403,10 @@ pub async fn execute(conn: &mut Conn, stmt: &split::Statement, opts: &ExecOption
         // the transaction, so the retry only says so; report the original error.
         if err.code.as_deref() == Some("25P02") {
             if let Some(mut f) = first_err {
-                f.position = f.position.and_then(|p| p.checked_sub(WRAP_PREFIX as usize)).filter(|p| *p > 0);
+                f.position = f
+                    .position
+                    .and_then(|p| p.checked_sub(WRAP_PREFIX as usize))
+                    .filter(|p| *p > 0);
                 err = f;
             }
         }
@@ -329,12 +419,17 @@ pub async fn execute(conn: &mut Conn, stmt: &split::Statement, opts: &ExecOption
     }
     if let Conn::Pg(c) = conn {
         for col in rs.columns.iter_mut() {
-            if let Some(oid) = col.type_name.strip_prefix("oid:").and_then(|o| o.parse::<i64>().ok()) {
-                let name: Option<String> = sqlx::query_scalar("SELECT pg_catalog.format_type($1::int8::oid, NULL)")
-                    .bind(oid)
-                    .fetch_one(&mut **c)
-                    .await
-                    .ok();
+            if let Some(oid) = col
+                .type_name
+                .strip_prefix("oid:")
+                .and_then(|o| o.parse::<i64>().ok())
+            {
+                let name: Option<String> =
+                    sqlx::query_scalar("SELECT pg_catalog.format_type($1::int8::oid, NULL)")
+                        .bind(oid)
+                        .fetch_one(&mut **c)
+                        .await
+                        .ok();
                 col.type_name = name.unwrap_or_else(|| "?".into()).to_uppercase();
                 col.kind = kind_of(&col.type_name);
             }
@@ -349,7 +444,11 @@ async fn describe(conn: &mut Conn, sql: &str) -> Result<Vec<ColumnInfo>, sqlx::E
         c.iter()
             .map(|c| {
                 let t = c.type_info().name().to_string();
-                ColumnInfo { name: c.name().to_string(), kind: kind_of(&t), type_name: t }
+                ColumnInfo {
+                    name: c.name().to_string(),
+                    kind: kind_of(&t),
+                    type_name: t,
+                }
             })
             .collect()
     }
@@ -357,10 +456,16 @@ async fn describe(conn: &mut Conn, sql: &str) -> Result<Vec<ColumnInfo>, sqlx::E
         Conn::Pg(c) => cols(c.describe(sql).await?.columns()),
         Conn::My(c) => cols(c.describe(sql).await?.columns()),
         Conn::Lite(c) => cols(c.describe(sql).await?.columns()),
+        Conn::Ch(_) => vec![],
     })
 }
 
-async fn run(conn: &mut Conn, sql: &str, limit: usize, rs: &mut ResultSet) -> Result<(), sqlx::Error> {
+async fn run(
+    conn: &mut Conn,
+    sql: &str,
+    limit: usize,
+    rs: &mut ResultSet,
+) -> Result<(), sqlx::Error> {
     match conn {
         Conn::Pg(c) => {
             // The simple query protocol returns every value as text, exactly as
@@ -370,7 +475,8 @@ async fn run(conn: &mut Conn, sql: &str, limit: usize, rs: &mut ResultSet) -> Re
                 match item {
                     Either::Left(done) => {
                         if !rs.is_query {
-                            rs.rows_affected = Some(rs.rows_affected.unwrap_or(0) + done.rows_affected());
+                            rs.rows_affected =
+                                Some(rs.rows_affected.unwrap_or(0) + done.rows_affected());
                         }
                     }
                     Either::Right(row) => {
@@ -388,7 +494,11 @@ async fn run(conn: &mut Conn, sql: &str, limit: usize, rs: &mut ResultSet) -> Re
                                         ("?", Some(oid)) => format!("oid:{}", oid.0),
                                         (n, _) => n.to_string(),
                                     };
-                                    ColumnInfo { name: c.name().to_string(), kind: kind_of(&t), type_name: t }
+                                    ColumnInfo {
+                                        name: c.name().to_string(),
+                                        kind: kind_of(&t),
+                                        type_name: t,
+                                    }
                                 })
                                 .collect();
                         }
@@ -417,7 +527,8 @@ async fn run(conn: &mut Conn, sql: &str, limit: usize, rs: &mut ResultSet) -> Re
                 match item {
                     Either::Left(done) => {
                         if !rs.is_query {
-                            rs.rows_affected = Some(rs.rows_affected.unwrap_or(0) + done.rows_affected());
+                            rs.rows_affected =
+                                Some(rs.rows_affected.unwrap_or(0) + done.rows_affected());
                         }
                     }
                     Either::Right(row) => {
@@ -429,7 +540,11 @@ async fn run(conn: &mut Conn, sql: &str, limit: usize, rs: &mut ResultSet) -> Re
                                 .iter()
                                 .map(|c| {
                                     let t = c.type_info().name().to_string();
-                                    ColumnInfo { name: c.name().to_string(), kind: kind_of(&t), type_name: t }
+                                    ColumnInfo {
+                                        name: c.name().to_string(),
+                                        kind: kind_of(&t),
+                                        type_name: t,
+                                    }
                                 })
                                 .collect();
                         }
@@ -457,7 +572,8 @@ async fn run(conn: &mut Conn, sql: &str, limit: usize, rs: &mut ResultSet) -> Re
                 match item {
                     Either::Left(done) => {
                         if !rs.is_query {
-                            rs.rows_affected = Some(rs.rows_affected.unwrap_or(0) + done.rows_affected());
+                            rs.rows_affected =
+                                Some(rs.rows_affected.unwrap_or(0) + done.rows_affected());
                         }
                     }
                     Either::Right(row) => {
@@ -469,7 +585,11 @@ async fn run(conn: &mut Conn, sql: &str, limit: usize, rs: &mut ResultSet) -> Re
                                 .iter()
                                 .map(|c| {
                                     let t = c.type_info().name().to_string();
-                                    ColumnInfo { name: c.name().to_string(), kind: kind_of(&t), type_name: t }
+                                    ColumnInfo {
+                                        name: c.name().to_string(),
+                                        kind: kind_of(&t),
+                                        type_name: t,
+                                    }
                                 })
                                 .collect();
                         }
@@ -486,6 +606,7 @@ async fn run(conn: &mut Conn, sql: &str, limit: usize, rs: &mut ResultSet) -> Re
                 }
             }
         }
+        Conn::Ch(_) => unreachable!("ClickHouse runs through clickhouse::Session::run"),
     }
     if rs.truncated {
         return Ok(());
@@ -499,10 +620,16 @@ fn mysql_value(col: &ColumnInfo, bytes: &[u8]) -> serde_json::Value {
         // BIT(n) arrives as raw big-endian bytes even in the text protocol.
         let bits: String = bytes.iter().map(|b| format!("{b:08b}")).collect();
         let trimmed = bits.trim_start_matches('0');
-        return serde_json::Value::String(format!("b'{}'", if trimmed.is_empty() { "0" } else { trimmed }));
+        return serde_json::Value::String(format!(
+            "b'{}'",
+            if trimmed.is_empty() { "0" } else { trimmed }
+        ));
     }
     match std::str::from_utf8(bytes) {
-        Ok(s) if !(col.kind == ValueKind::Binary && s.chars().any(|c| c.is_control() && c != '\n' && c != '\t')) => {
+        Ok(s)
+            if !(col.kind == ValueKind::Binary
+                && s.chars().any(|c| c.is_control() && c != '\n' && c != '\t')) =>
+        {
             text_to_json(&col.kind, &col.type_name, s)
         }
         _ => serde_json::Value::String(format!("0x{}", hex::encode_upper(bytes))),
@@ -519,11 +646,17 @@ fn sqlite_value(row: &sqlx::sqlite::SqliteRow, i: usize) -> Result<serde_json::V
     Ok(match ty.as_str() {
         "INTEGER" => {
             let n: i64 = row.try_get_unchecked(i)?;
-            if n.unsigned_abs() <= (1u64 << 53) { Value::from(n) } else { Value::String(n.to_string()) }
+            if n.unsigned_abs() <= (1u64 << 53) {
+                Value::from(n)
+            } else {
+                Value::String(n.to_string())
+            }
         }
         "REAL" => {
             let f: f64 = row.try_get_unchecked(i)?;
-            serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::String(f.to_string()))
+            serde_json::Number::from_f64(f)
+                .map(Value::Number)
+                .unwrap_or(Value::String(f.to_string()))
         }
         "BLOB" => {
             let b: Vec<u8> = row.try_get_unchecked(i)?;
@@ -539,21 +672,40 @@ fn sqlite_value(row: &sqlx::sqlite::SqliteRow, i: usize) -> Result<serde_json::V
 /// Backend id of a session connection, used to cancel a running statement.
 pub async fn backend_id(conn: &mut Conn) -> Option<i64> {
     match conn {
-        Conn::Pg(c) => sqlx::query_scalar::<_, i32>("select pg_backend_pid()").fetch_one(&mut **c).await.ok().map(i64::from),
-        Conn::My(c) => sqlx::query_scalar::<_, u64>("select connection_id()").fetch_one(&mut **c).await.ok().map(|v| v as i64),
+        Conn::Pg(c) => sqlx::query_scalar::<_, i32>("select pg_backend_pid()")
+            .fetch_one(&mut **c)
+            .await
+            .ok()
+            .map(i64::from),
+        Conn::My(c) => sqlx::query_scalar::<_, u64>("select connection_id()")
+            .fetch_one(&mut **c)
+            .await
+            .ok()
+            .map(|v| v as i64),
         Conn::Lite(_) => None,
+        Conn::Ch(s) => Some(s.tag()),
     }
 }
 
 pub async fn cancel(pool: &Pool, backend: i64) -> Result<()> {
     match pool {
         Pool::Pg(p) => {
-            sqlx::query("select pg_cancel_backend($1)").bind(backend as i32).execute(p).await?;
+            sqlx::query("select pg_cancel_backend($1)")
+                .bind(backend as i32)
+                .execute(p)
+                .await?;
         }
         Pool::My(p) => {
-            sqlx::raw_sql(&format!("KILL QUERY {backend}")).execute(p).await?;
+            sqlx::raw_sql(&format!("KILL QUERY {backend}"))
+                .execute(p)
+                .await?;
         }
-        Pool::Lite(_) => return Err(anyhow!("O SQLite não permite cancelar um comando em andamento")),
+        Pool::Lite(_) => {
+            return Err(anyhow!(
+                "O SQLite não permite cancelar um comando em andamento"
+            ))
+        }
+        Pool::Ch(c) => c.cancel(backend).await?,
     }
     Ok(())
 }
@@ -565,8 +717,14 @@ mod tests {
     #[test]
     fn paging_rules() {
         assert!(pageable("select * from t", Dialect::Postgres));
-        assert!(pageable("with a as (select 1) select * from a", Dialect::Postgres));
-        assert!(!pageable("with d as (delete from t returning *) select * from d", Dialect::Postgres));
+        assert!(pageable(
+            "with a as (select 1) select * from a",
+            Dialect::Postgres
+        ));
+        assert!(!pageable(
+            "with d as (delete from t returning *) select * from d",
+            Dialect::Postgres
+        ));
         assert!(!pageable("select * into x from t", Dialect::Postgres));
         assert!(!pageable("select * from t for update", Dialect::Postgres));
         assert!(!pageable("update t set a=1", Dialect::Postgres));
@@ -578,7 +736,10 @@ mod tests {
         assert!(is_write("delete from t", Dialect::Postgres));
         assert!(is_write("/* x */ DROP TABLE t", Dialect::Mysql));
         assert!(!is_write("select 1", Dialect::Sqlite));
-        assert!(is_write("with x as (select 1) insert into t select * from x", Dialect::Postgres));
+        assert!(is_write(
+            "with x as (select 1) insert into t select * from x",
+            Dialect::Postgres
+        ));
     }
 }
 
@@ -586,7 +747,10 @@ pub fn mysql_value_pub(col: &ColumnInfo, bytes: &[u8]) -> serde_json::Value {
     mysql_value(col, bytes)
 }
 
-pub fn sqlite_value_pub(row: &sqlx::sqlite::SqliteRow, i: usize) -> Result<serde_json::Value, sqlx::Error> {
+pub fn sqlite_value_pub(
+    row: &sqlx::sqlite::SqliteRow,
+    i: usize,
+) -> Result<serde_json::Value, sqlx::Error> {
     sqlite_value(row, i)
 }
 
@@ -602,6 +766,7 @@ pub async fn run_simple(conn: &mut Conn, sql: &str) -> Result<()> {
         Conn::Lite(c) => {
             sqlx::Executor::execute(&mut **c, sql).await?;
         }
+        Conn::Ch(s) => s.run_simple(sql).await?,
     }
     Ok(())
 }
@@ -613,6 +778,8 @@ impl Conn {
             Conn::Pg(c) => c.close_on_drop(),
             Conn::My(c) => c.close_on_drop(),
             Conn::Lite(c) => c.close_on_drop(),
+            // Each export gets a session of its own.
+            Conn::Ch(_) => {}
         }
     }
 }

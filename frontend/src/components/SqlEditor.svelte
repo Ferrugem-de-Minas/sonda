@@ -3,7 +3,7 @@
   import { EditorState, Compartment, StateEffect, StateField, Prec, RangeSetBuilder } from '@codemirror/state';
   import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, drawSelection, Decoration, ViewPlugin, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view';
   import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from '@codemirror/commands';
-  import { sql, PostgreSQL, MySQL, SQLite } from '@codemirror/lang-sql';
+  import { sql, PostgreSQL, MySQL, SQLite, SQLDialect } from '@codemirror/lang-sql';
   import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
   import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
   import { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput } from '@codemirror/language';
@@ -173,8 +173,28 @@
     '.cm-panel input, .cm-panel button': { fontFamily: 'var(--font)' },
   });
 
+  // ClickHouse: backtick and double-quote names with backslash escapes, `#` comments.
+  const ClickHouse = SQLDialect.define({
+    keywords:
+      'select from where prewhere group by having order limit offset settings format with as and or not in is null like ilike ' +
+      'between case when then else end distinct union all except intersect join inner left right full cross outer any asof array ' +
+      'semi anti global on using insert into values create table database view materialized dictionary function if exists ' +
+      'engine partition primary key ttl alter drop truncate rename exchange optimize final deduplicate show describe explain ' +
+      'use set system kill query sample by interval to source layout lifetime index granularity type comment codec default alias ' +
+      'ephemeral modify column add delete update attach detach cluster populate refresh window qualify fill step nulls first last asc desc',
+    types:
+      'uint8 uint16 uint32 uint64 uint128 uint256 int8 int16 int32 int64 int128 int256 float32 float64 bfloat16 decimal decimal32 ' +
+      'decimal64 decimal128 decimal256 bool boolean string fixedstring uuid date date32 datetime datetime64 enum8 enum16 array ' +
+      'tuple map nested nullable lowcardinality ipv4 ipv6 json object dynamic variant point ring polygon multipolygon',
+    builtin: 'count sum avg min max uniq uniqexact quantile tostring todate todatetime now today argmax argmin grouparray if multiif',
+    identifierQuotes: '`"',
+    backslashEscapes: true,
+    hashComments: true,
+    unquotedBitLiterals: false,
+  });
+
   function langExt() {
-    const d = dialect === 'mysql' ? MySQL : dialect === 'sqlite' ? SQLite : PostgreSQL;
+    const d = dialect === 'mysql' ? MySQL : dialect === 'sqlite' ? SQLite : dialect === 'clickhouse' ? ClickHouse : PostgreSQL;
     return sql({ dialect: d, schema: completion, defaultSchema, upperCaseKeywords: true });
   }
 

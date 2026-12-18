@@ -1,4 +1,8 @@
 <script lang="ts">
+  // Upper-case type names (INT8, VARCHAR) read better in lower case; mixed-case
+  // ones (ClickHouse's UInt64, DateTime64(3, 'America/Sao_Paulo')) keep theirs.
+  const showType = (t: string) => (t === t.toUpperCase() ? t.toLowerCase() : t);
+
   import type { Cell, ColumnInfo } from '../lib/types';
   import Icon from './Icon.svelte';
 
@@ -63,7 +67,7 @@
 
   function measure(c: ColumnInfo, i: number) {
     const mono = "12.5px 'Red Hat Mono', monospace";
-    let max = Math.max(textWidth(c.name, "600 12.5px 'Red Hat Text', sans-serif"), textWidth(c.typeName.toLowerCase(), "10.5px 'Red Hat Mono', monospace")) + 34;
+    let max = Math.max(textWidth(c.name, "600 12.5px 'Red Hat Text', sans-serif"), Math.min(180, textWidth(showType(c.typeName), "10.5px 'Red Hat Mono', monospace"))) + 34;
     const n = Math.min(rows.length, 200);
     let longest = '';
     for (let r = 0; r < n; r++) {
@@ -263,7 +267,7 @@
             <div class="hcell" class:sorted={sort?.col === i} role="columnheader" title="{c.name} · {c.typeName}">
               <button class="hbtn" onclick={() => toggleSort(i)} ondblclick={() => clickHeader(i)}>
                 <span class="hname">{c.name}</span>
-                <span class="htype">{c.typeName.toLowerCase()}</span>
+                <span class="htype">{showType(c.typeName)}</span>
                 {#if sort?.col === i}<span class="arrow">{sort.dir === 1 ? '↑' : '↓'}</span>{/if}
               </button>
               <span
@@ -312,7 +316,7 @@
         <header>
           <div>
             <strong>{viewerValue.col?.name}</strong>
-            <span class="mono vt">{viewerValue.col?.typeName.toLowerCase()} · linha {viewer.r + 1}</span>
+            <span class="mono vt">{showType(viewerValue.col?.typeName ?? '')} · linha {viewer.r + 1}</span>
           </div>
           <div class="vbtns">
             <button class="btn sm" onclick={() => navigator.clipboard?.writeText(viewerValue.isNull ? '' : viewerValue.text).catch(() => {})}><Icon name="copy" size={14} />Copiar</button>
@@ -395,6 +399,9 @@
     font: 10.5px/1 var(--mono);
     color: var(--faint);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
   }
   .arrow {
     position: absolute;

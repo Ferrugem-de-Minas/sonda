@@ -7,10 +7,11 @@
   let { config }: { config: Partial<ConnectionConfig> | null } = $props();
 
   const COLORS = ['#6273f2', '#4fc1c6', '#f7e463', '#ef5a3c', '#5ccf8e', '#c084fc', '#f59e0b', null];
-  const DEFAULT_PORT: Record<Dialect, number | null> = { postgres: 5432, mysql: 3306, sqlite: null };
+  const DEFAULT_PORT: Record<Dialect, number | null> = { postgres: 5432, mysql: 3306, sqlite: null, clickhouse: 8123 };
   const DRIVERS: { id: Dialect; label: string; hint: string }[] = [
-    { id: 'postgres', label: 'PostgreSQL', hint: 'Também Supabase, Neon, RDS, Cloud SQL' },
+    { id: 'postgres', label: 'PostgreSQL', hint: 'Também Supabase, Neon, RDS' },
     { id: 'mysql', label: 'MySQL', hint: 'Também MariaDB, PlanetScale, Aurora' },
+    { id: 'clickhouse', label: 'ClickHouse', hint: 'Também ClickHouse Cloud' },
     { id: 'sqlite', label: 'SQLite', hint: 'Um arquivo .db no seu computador' },
   ];
   const SSL = [
@@ -19,6 +20,21 @@
     ['require', 'Exigir'],
     ['verify-full', 'Exigir e verificar o certificado'],
   ];
+  // ClickHouse talks HTTP; SSL means HTTPS (port 8443).
+  const CH_SSL = [
+    ['disable', 'Desligado (HTTP)'],
+    ['verify-full', 'HTTPS, verificando o certificado'],
+    ['require', 'HTTPS sem verificar o certificado'],
+  ];
+  const chHttps = (m: string | null | undefined) => m === 'require' || m === 'verify-full' || m === 'verify-ca';
+
+  function setSsl(m: string) {
+    if (form.driver === 'clickhouse' && chHttps(m) !== chHttps(form.sslMode)) {
+      if (form.port === 8123 && chHttps(m)) form.port = 8443;
+      else if (form.port === 8443 && !chHttps(m)) form.port = 8123;
+    }
+    form.sslMode = m;
+  }
 
   // svelte-ignore state_referenced_locally
   const initial = config;
@@ -32,13 +48,14 @@
     user: initial?.user ?? '',
     password: '',
     savePassword: initial?.savePassword ?? false,
-    sslMode: initial?.sslMode ?? 'prefer',
+    sslMode: initial?.sslMode ?? (initial?.driver === 'clickhouse' ? 'disable' : 'prefer'),
     file: initial?.file ?? '',
     color: initial?.color ?? COLORS[0],
     readOnly: initial?.readOnly ?? false,
   });
   const editing = !!initial?.id;
   const hadPassword = !!initial?.hasPassword;
+  const sslOptions = $derived(form.driver === 'clickhouse' ? CH_SSL : SSL);
 
   let url = $state('');
   let testing = $state(false);
@@ -52,6 +69,8 @@
 
   function setDriver(d: Dialect) {
     if (form.port === DEFAULT_PORT[form.driver] || form.port == null) form.port = DEFAULT_PORT[d];
+    if (d === 'clickhouse' && !CH_SSL.some(([v]) => v === form.sslMode)) form.sslMode = 'disable';
+    if (d !== 'clickhouse' && form.driver === 'clickhouse' && form.sslMode === 'disable') form.sslMode = 'prefer';
     form.driver = d;
     test = null;
   }
@@ -61,19 +80,35 @@
     try {
       const u = new URL(url.trim());
       const scheme = u.protocol.replace(':', '');
-      const d: Dialect | null = /^postgres(ql)?$/.test(scheme) ? 'postgres' : /^(mysql|mariadb)$/.test(scheme) ? 'mysql' : scheme === 'sqlite' ? 'sqlite' : null;
+      // ClickHouse: clickhouse://, or the HTTP address itself (http://host:8123).
+      const chHttp = /^https?$/.test(scheme) && (form.driver === 'clickhouse' || /^(8123|8443)$/.test(u.port) || /clickhouse/i.test(u.hostname));
+      const d: Dialect | null = /^postgres(ql)?$/.test(scheme)
+        ? 'postgres'
+        : /^(mysql|mariadb)$/.test(scheme)
+          ? 'mysql'
+          : scheme === 'sqlite'
+            ? 'sqlite'
+            : /^(clickhouse|ch)s?$/.test(scheme) || chHttp
+              ? 'clickhouse'
+              : null;
       if (!d) throw new Error();
       setDriver(d);
+      if (d === 'clickhouse') {
+        const https = scheme === 'https' || scheme === 'clickhouses' || scheme === 'chs' || u.searchParams.get('secure') === 'true' || u.port === '8443';
+        form.sslMode = https ? 'verify-full' : 'disable';
+      }
       if (d === 'sqlite') {
         form.file = decodeURIComponent(u.pathname);
       } else {
         form.host = u.hostname;
-        form.port = u.port ? Number(u.port) : DEFAULT_PORT[d];
+        form.port = u.port ? Number(u.port) : d === 'clickhouse' && chHttps(form.sslMode) ? 8443 : DEFAULT_PORT[d];
         form.user = decodeURIComponent(u.username);
         if (u.password) form.password = decodeURIComponent(u.password);
         form.database = decodeURIComponent(u.pathname.replace(/^\//, ''));
         const ssl = u.searchParams.get('sslmode');
-        if (ssl) form.sslMode = ssl;
+        if (ssl && d !== 'clickhouse') form.sslMode = ssl;
+        const db = u.searchParams.get('database');
+        if (db) form.database = db;
       }
       if (!form.name) form.name = d === 'sqlite' ? (form.file?.split(/[\\/]/).pop() ?? '') : form.database || form.host;
       url = '';
@@ -160,7 +195,7 @@
 
     {#if !editing}
       <div class="urlrow">
-        <input class="input mono" placeholder={form.driver === 'mysql' ? 'mysql://usuario@servidor:3306/banco' : form.driver === 'sqlite' ? 'sqlite:///caminho/arquivo.db' : 'postgres://usuario@servidor:5432/banco'} bind:value={url} onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), pasteUrl())} aria-label="Endereço de conexão" />
+        <input class="input mono" placeholder={form.driver === 'mysql' ? 'mysql://usuario@servidor:3306/banco' : form.driver === 'sqlite' ? 'sqlite:///caminho/arquivo.db' : form.driver === 'clickhouse' ? 'https://usuario@servidor:8443/banco' : 'postgres://usuario@servidor:5432/banco'} bind:value={url} onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), pasteUrl())} aria-label="Endereço de conexão" />
         <button type="button" class="btn" disabled={!url.trim()} onclick={pasteUrl}>Preencher</button>
       </div>
       <p class="or"><span>ou preencha os campos</span></p>
@@ -191,7 +226,7 @@
         </label>
         <label>
           <span>Banco</span>
-          <input class="input mono" bind:value={form.database} placeholder={form.driver === 'postgres' ? 'postgres' : 'opcional'} />
+          <input class="input mono" bind:value={form.database} placeholder={form.driver === 'postgres' ? 'postgres' : form.driver === 'clickhouse' ? 'default' : 'opcional'} />
         </label>
         <label>
           <span>Usuário</span>
@@ -207,8 +242,8 @@
         </label>
         <label class="full">
           <span>SSL</span>
-          <select class="input" bind:value={form.sslMode}>
-            {#each SSL as [v, l] (v)}<option value={v}>{l}</option>{/each}
+          <select class="input" value={form.sslMode} onchange={(e) => setSsl(e.currentTarget.value)}>
+            {#each sslOptions as [v, l] (v)}<option value={v}>{l}</option>{/each}
           </select>
         </label>
       {/if}
@@ -292,7 +327,7 @@
   }
   .drivers {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     gap: 8px;
   }
   .drivers button {
