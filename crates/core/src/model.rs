@@ -1,0 +1,225 @@
+use serde::{Deserialize, Serialize};
+
+use crate::split::Dialect;
+
+/// A saved connection profile.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConnectionConfig {
+    pub id: String,
+    pub name: String,
+    pub driver: Option<Dialect>,
+    pub host: String,
+    pub port: Option<u16>,
+    pub database: String,
+    pub user: String,
+    /// Only kept on disk when `save_password` is true.
+    pub password: Option<String>,
+    pub save_password: bool,
+    /// disable | prefer | require | verify-ca | verify-full
+    pub ssl_mode: Option<String>,
+    /// SQLite file path.
+    pub file: Option<String>,
+    /// Accent colour shown next to the connection (e.g. red for production).
+    pub color: Option<String>,
+    /// Refuse statements that change data or schema.
+    pub read_only: bool,
+}
+
+impl ConnectionConfig {
+    pub fn dialect(&self) -> Dialect {
+        self.driver.unwrap_or(Dialect::Postgres)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    pub dialect: Dialect,
+    pub version: String,
+    pub database: String,
+    pub user: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ValueKind {
+    Number,
+    Bool,
+    Text,
+    Json,
+    Date,
+    Binary,
+    Array,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnInfo {
+    pub name: String,
+    pub type_name: String,
+    pub kind: ValueKind,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DbError {
+    pub message: String,
+    pub code: Option<String>,
+    /// 1-based character position inside the statement (PostgreSQL).
+    pub position: Option<usize>,
+    pub detail: Option<String>,
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultSet {
+    pub statement: String,
+    /// UTF-16 offsets of the statement in the editor text.
+    pub start: usize,
+    pub end: usize,
+    pub columns: Vec<ColumnInfo>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+    /// Set for statements that do not return rows.
+    pub rows_affected: Option<u64>,
+    /// More rows are available than were fetched.
+    pub truncated: bool,
+    pub offset: usize,
+    pub duration_ms: f64,
+    pub error: Option<DbError>,
+    /// The statement returned rows (even if zero).
+    pub is_query: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaInfo {
+    pub name: String,
+    pub system: bool,
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectInfo {
+    pub name: String,
+    /// table | partitioned | view | matview | foreign | sequence | function | procedure | trigger
+    pub kind: String,
+    pub comment: Option<String>,
+    pub row_estimate: Option<i64>,
+    /// Extra text shown next to the name (e.g. function arguments).
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnMeta {
+    pub name: String,
+    pub position: i64,
+    pub data_type: String,
+    pub nullable: bool,
+    pub default: Option<String>,
+    pub comment: Option<String>,
+    pub primary_key: bool,
+    /// identity / generated / auto_increment
+    pub extra: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexMeta {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub unique: bool,
+    pub primary: bool,
+    pub method: Option<String>,
+    pub definition: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ConstraintMeta {
+    pub name: String,
+    /// primary | unique | foreign | check | exclude
+    pub kind: String,
+    pub columns: Vec<String>,
+    pub ref_schema: Option<String>,
+    pub ref_table: Option<String>,
+    pub ref_columns: Vec<String>,
+    pub on_update: Option<String>,
+    pub on_delete: Option<String>,
+    pub definition: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TableDetails {
+    pub schema: String,
+    pub name: String,
+    pub kind: String,
+    pub comment: Option<String>,
+    pub columns: Vec<ColumnMeta>,
+    pub indexes: Vec<IndexMeta>,
+    pub constraints: Vec<ConstraintMeta>,
+    pub ddl: Option<String>,
+    pub row_estimate: Option<i64>,
+    pub size_bytes: Option<i64>,
+}
+
+/// Classifies a database type name into a display kind.
+pub fn kind_of(type_name: &str) -> ValueKind {
+    let t = type_name.to_ascii_uppercase();
+    let t = t.trim();
+    if t.starts_with('_') || t.ends_with("[]") {
+        return ValueKind::Array;
+    }
+    let base = t.split(['(', ' ']).next().unwrap_or("");
+    match base {
+        "INT2" | "INT4" | "INT8" | "SMALLINT" | "INTEGER" | "INT" | "BIGINT" | "TINYINT"
+        | "MEDIUMINT" | "FLOAT4" | "FLOAT8" | "REAL" | "DOUBLE" | "FLOAT" | "NUMERIC"
+        | "DECIMAL" | "MONEY" | "OID" | "YEAR" | "SERIAL" | "BIGSERIAL" | "NUMBER" => ValueKind::Number,
+        "BOOL" | "BOOLEAN" => ValueKind::Bool,
+        "JSON" | "JSONB" => ValueKind::Json,
+        "DATE" | "TIME" | "TIMESTAMP" | "TIMESTAMPTZ" | "TIMETZ" | "DATETIME" | "INTERVAL" => ValueKind::Date,
+        "BYTEA" | "BLOB" | "BINARY" | "VARBINARY" | "LONGBLOB" | "MEDIUMBLOB" | "TINYBLOB" | "BIT" => {
+            ValueKind::Binary
+        }
+        _ => ValueKind::Text,
+    }
+}
+
+/// Converts a value in text form into JSON, keeping precision: integers that
+/// fit in a JS number become numbers, everything else stays a string.
+pub fn text_to_json(kind: &ValueKind, type_name: &str, s: &str) -> serde_json::Value {
+    use serde_json::Value;
+    match kind {
+        ValueKind::Bool => match s {
+            "t" | "true" | "1" => Value::Bool(true),
+            "f" | "false" | "0" => Value::Bool(false),
+            _ => Value::String(s.to_string()),
+        },
+        ValueKind::Number => {
+            let up = type_name.to_ascii_uppercase();
+            let exact_decimal = up.starts_with("NUMERIC") || up.starts_with("DECIMAL") || up.starts_with("MONEY");
+            if !exact_decimal {
+                if let Ok(i) = s.parse::<i64>() {
+                    if i.unsigned_abs() <= (1u64 << 53) {
+                        return Value::from(i);
+                    }
+                    return Value::String(s.to_string());
+                }
+                if let Ok(f) = s.parse::<f64>() {
+                    if let Some(n) = serde_json::Number::from_f64(f) {
+                        // Only when the round trip is exact; otherwise keep the text.
+                        if n.to_string() == s {
+                            return Value::Number(n);
+                        }
+                    }
+                }
+            }
+            Value::String(s.to_string())
+        }
+        _ => Value::String(s.to_string()),
+    }
+}

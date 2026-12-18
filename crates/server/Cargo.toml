@@ -1,0 +1,12 @@
+[package]
+name = "sonda-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sonda-core = { path = "../core" }
+tokio.workspace = true
+serde_json.workspace = true
+axum = "0.8"
+tower-http = { version = "0.6", features = ["fs"] }

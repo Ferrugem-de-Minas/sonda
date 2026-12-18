@@ -1,0 +1,104 @@
+# Sonda
+
+Cliente de banco de dados leve para PostgreSQL, MySQL/MariaDB e SQLite.
+App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
+
+## O que já faz
+
+- Conexões salvas com cor, modo somente leitura, SSL e colar URL
+  (`postgres://…`, `mysql://…`, caminho de arquivo SQLite).
+- Árvore de objetos: esquemas, tabelas, tabelas particionadas, views, views
+  materializadas, funções, procedures e sequências, com contagem estimada.
+- Aba de tabela: dados com filtro `WHERE` e `ORDER BY`, colunas, índices,
+  restrições e DDL.
+- Editor SQL (CodeMirror 6): executa o comando sob o cursor (Ctrl+Enter), a
+  seleção ou o script inteiro (Ctrl+Shift+Enter), autocompleta tabelas e
+  colunas do esquema escolhido, sublinha o ponto do erro e guarda histórico.
+- Grade virtualizada: carrega de 1.000 em 1.000, copia células, abre valores
+  longos.
+- Exporta para CSV o resultado completo, não só as linhas na tela.
+- Cancela consultas em andamento (PostgreSQL e MySQL).
+
+## Rodar em desenvolvimento
+
+Pré-requisitos: Rust estável, Node 22 e, no Linux, `libwebkit2gtk-4.1-dev`,
+`librsvg2-dev` e `libayatana-appindicator3-dev`.
+
+```sh
+npm ci --prefix frontend
+node frontend/node_modules/@tauri-apps/cli/tauri.js dev
+```
+
+Também existe um modo navegador, útil para depurar a interface. Ele só
+escuta em 127.0.0.1 e recusa pedidos de outras origens:
+
+```sh
+npm run build --prefix frontend
+cargo run -p sonda-server -- --dist frontend/dist
+# abre http://127.0.0.1:7878
+```
+
+O protótipo com dados de exemplo, sem banco nenhum, sai de
+`npm run build:demo --prefix frontend` (pasta `frontend/dist-demo`).
+
+## Gerar instaladores
+
+```sh
+node frontend/node_modules/@tauri-apps/cli/tauri.js build
+```
+
+O workflow `.github/workflows/build.yml` gera instaladores para Linux
+(`.deb`, `.AppImage`), Windows (`.msi`, `.exe`) e macOS (`.dmg` universal) ao
+criar uma tag `v*` ou ao rodar à mão. Eles saem **sem assinatura**. Para
+assinar, configure no repositório os segredos que o
+[guia do Tauri](https://v2.tauri.app/distribute/sign/) descreve (certificado
+da Apple e da Microsoft) e passe-os ao passo "Build installers".
+
+## Testes
+
+```sh
+cargo test -p sonda-core --lib     # divisão de scripts, aspas, paginação
+docker compose -f dev/docker-compose.yml up -d --wait
+SONDA_TEST_DATABASES=1 cargo test -p sonda-core --test databases -- --test-threads=1
+```
+
+Os bancos de teste (PostgreSQL 16 e 12, MySQL 8.4) sobem com dados
+incômodos de propósito: esquema com espaço e acento, tabela chamada
+`Tabela "Estranha"`, `citext`, `money`, intervalos, faixas, inteiros acima de
+2^53, `BIGINT UNSIGNED` no máximo, tabela particionada, um milhão de linhas
+para paginação. O teste de SQLite roda sempre, porque não precisa de servidor.
+
+## Estrutura
+
+| Pasta | O que tem |
+|---|---|
+| `crates/core` | Núcleo em Rust (sqlx): conexões, metadados, execução, divisão de scripts, CSV |
+| `crates/server` | Modo navegador (axum), o mesmo núcleo por HTTP local |
+| `src-tauri` | App de desktop |
+| `frontend` | Interface em Svelte 5 |
+| `dev` | Bancos de teste em Docker e seus dados |
+
+Toda chamada da interface passa por um único ponto (`Service::call`), então
+desktop, modo navegador e protótipo usam o mesmo código de tela.
+
+## Limites conhecidos
+
+- **Senhas salvas** ficam no arquivo `connections.json` da pasta de
+  configuração do app, legível só pelo seu usuário. Ainda não usam o
+  chaveiro do sistema. Deixe "Salvar senha" desmarcado para digitar a cada
+  conexão.
+- **Transação aberta no PostgreSQL**: para paginar, o Sonda envolve o
+  `SELECT` em `SELECT * FROM (…) LIMIT`. Se o comando não aceitar esse
+  envelope e você estiver dentro de um `BEGIN`, a tentativa marca a transação
+  como abortada e o próprio comando nem chega a rodar; é preciso dar
+  `ROLLBACK`. Fora de transação não há efeito.
+- Sem túnel SSH, sem edição de dados na grade e sem diagrama ainda.
+- O SQLite abre só arquivos que já existem.
+
+## Licença e créditos
+
+Apache License 2.0 (`LICENSE`). Partes das consultas ao catálogo do
+PostgreSQL e casos de borda da divisão de scripts foram adaptados do
+[DBeaver Community Edition](https://github.com/dbeaver/dbeaver), também
+Apache 2.0. Veja `NOTICE` e `THIRD_PARTY.md`. O Sonda não é um produto do
+DBeaver.

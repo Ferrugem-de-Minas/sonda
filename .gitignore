@@ -1,0 +1,8 @@
+target/
+node_modules/
+frontend/dist/
+frontend/dist-demo/
+src-tauri/gen/
+*.sqlite-journal
+dev/loja.sqlite
+instaladores/
