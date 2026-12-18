@@ -1777,3 +1777,369 @@ async fn er_model_has_tables_and_foreign_keys() {
     assert!(!m["tables"].as_array().unwrap().is_empty());
     assert!(m["links"].as_array().unwrap().is_empty());
 }
+
+// ---------------------------------------------------------------- backup
+
+async fn dump_text(db: &Db, options: Value) -> (Value, String) {
+    let mut p = options;
+    p["id"] = json!(db.id);
+    let req: sonda_core::service::DumpArg = serde_json::from_value(p).unwrap();
+    let mut buf = Vec::new();
+    let sum = db.svc.dump(&req, &mut buf).await.expect("dump");
+    (
+        serde_json::to_value(sum).unwrap(),
+        String::from_utf8(buf).unwrap(),
+    )
+}
+
+async fn load_all(db: &Db, script: &str) {
+    let rs = db.run(script, no_schema()).await;
+    assert!(!rs.is_empty());
+    for r in &rs {
+        assert!(
+            r["error"].is_null(),
+            "{}: {}",
+            r["statement"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(300)
+                .collect::<String>(),
+            r["error"]
+        );
+    }
+}
+
+async fn count(db: &Db, table: &str) -> i64 {
+    let r = db
+        .rows(&format!("select count(*) from {table}"), no_schema())
+        .await;
+    text_of(&r[0][0]).parse().unwrap()
+}
+
+#[tokio::test]
+async fn backup_loads_back_on_every_database() {
+    if !enabled() {
+        return;
+    }
+    // PostgreSQL: a whole schema into a new database, twice.
+    let pg = Db::pg(55432, false).await;
+    let (sum, script) = dump_text(&pg, json!({ "schema": "loja", "drop": true })).await;
+    assert!(sum["rows"].as_u64().unwrap() > 1000, "{sum}");
+    assert!(script.contains("PARTITION OF loja.eventos"), "partições");
+    assert!(script.contains("CREATE SEQUENCE IF NOT EXISTS loja.numero_nota"));
+    assert!(
+        !script.contains("preco_com_imposto,"),
+        "coluna gerada fica de fora"
+    );
+    pg.run("DROP DATABASE IF EXISTS sonda_restore", no_schema())
+        .await;
+    pg.rows("CREATE DATABASE sonda_restore", no_schema()).await;
+    let copy = Db::open(json!({
+        "id": "", "name": "pgc", "driver": "postgres", "host": "127.0.0.1", "port": 55432,
+        "database": "sonda_restore", "user": "sonda", "password": "sonda", "savePassword": false,
+        "sslMode": "disable", "readOnly": false
+    }))
+    .await;
+    load_all(&copy, &script).await;
+    load_all(&copy, &script).await;
+    for t in [
+        "loja.clientes",
+        "loja.pedidos",
+        "loja.itens_pedido",
+        "loja.eventos",
+        "loja.produtos",
+    ] {
+        assert_eq!(count(&pg, t).await, count(&copy, t).await, "{t}");
+    }
+    let a = pg
+        .rows(
+            "select sum(preco_com_imposto)::text, max(id) from loja.produtos",
+            no_schema(),
+        )
+        .await;
+    let b = copy
+        .rows(
+            "select sum(preco_com_imposto)::text, max(id) from loja.produtos",
+            no_schema(),
+        )
+        .await;
+    assert_eq!(a, b);
+    // The counters carry on where they were.
+    let next = copy
+        .rows(
+            "insert into loja.clientes (nome) values ('novo') returning id",
+            no_schema(),
+        )
+        .await;
+    let top = pg
+        .rows("select max(id) from loja.clientes", no_schema())
+        .await;
+    assert!(
+        text_of(&next[0][0]).parse::<i64>().unwrap() > text_of(&top[0][0]).parse::<i64>().unwrap()
+    );
+    let v = copy
+        .rows("select count(*) from loja.vendas_por_dia", no_schema())
+        .await;
+    assert!(text_of(&v[0][0]).parse::<i64>().unwrap() > 0);
+    copy.call("disconnect", json!({})).await;
+    pg.run("DROP DATABASE IF EXISTS sonda_restore", no_schema())
+        .await;
+
+    // MySQL: into another database.
+    let my = Db::mysql().await;
+    let (_, script) = dump_text(&my, json!({ "schema": "loja", "drop": true })).await;
+    assert!(!script.contains("DEFINER="), "sem DEFINER");
+    // The app's user can't make databases; the container's root can.
+    let root = Db::open(json!({
+        "id": "", "name": "root", "driver": "mysql", "host": "127.0.0.1", "port": 53306,
+        "database": "", "user": "root", "password": "sonda", "savePassword": false,
+        "sslMode": "disable", "readOnly": false
+    }))
+    .await;
+    root.run("DROP DATABASE IF EXISTS loja_restore", no_schema())
+        .await;
+    root.rows("CREATE DATABASE loja_restore", no_schema()).await;
+    root.rows("GRANT ALL ON loja_restore.* TO 'sonda'@'%'", no_schema())
+        .await;
+    // With binary logging on, MySQL wants this before others create triggers.
+    root.rows(
+        "SET GLOBAL log_bin_trust_function_creators = 1",
+        no_schema(),
+    )
+    .await;
+    let myc = Db::open(json!({
+        "id": "", "name": "myc", "driver": "mysql", "host": "127.0.0.1", "port": 53306,
+        "database": "loja_restore", "user": "sonda", "password": "sonda", "savePassword": false,
+        "sslMode": "disable", "readOnly": false
+    }))
+    .await;
+    load_all(&myc, &script).await;
+    load_all(&myc, &script).await;
+    for t in ["clientes", "pedidos", "`tabela com espaço`"] {
+        assert_eq!(
+            count(&my, &format!("loja.{t}")).await,
+            count(&myc, t).await,
+            "{t}"
+        );
+    }
+    let a = my
+        .rows(
+            "select sum(total), max(feito_em) from loja.pedidos",
+            no_schema(),
+        )
+        .await;
+    let b = myc
+        .rows("select sum(total), max(feito_em) from pedidos", no_schema())
+        .await;
+    assert_eq!(a, b);
+    root.run("DROP DATABASE IF EXISTS loja_restore", no_schema())
+        .await;
+    root.run("REVOKE ALL ON loja_restore.* FROM 'sonda'@'%'", no_schema())
+        .await;
+
+    // SQLite: from the fixture file into an empty one.
+    let file = temp_dir().join("a.sqlite");
+    std::fs::write(&file, b"").unwrap();
+    let lite = Db::open(json!({
+        "id": "", "name": "lite", "driver": "sqlite", "host": "", "database": "", "user": "",
+        "savePassword": false, "file": file.to_string_lossy(), "readOnly": false
+    }))
+    .await;
+    let fixture = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/sqlite.sql"
+    ))
+    .unwrap();
+    load_all(&lite, &fixture).await;
+    let (_, script) = dump_text(&lite, json!({ "schema": "main" })).await;
+    let file2 = temp_dir().join("b.sqlite");
+    std::fs::write(&file2, b"").unwrap();
+    let lite2 = Db::open(json!({
+        "id": "", "name": "lite2", "driver": "sqlite", "host": "", "database": "", "user": "",
+        "savePassword": false, "file": file2.to_string_lossy(), "readOnly": false
+    }))
+    .await;
+    load_all(&lite2, &script).await;
+    for t in ["clientes", "pedidos", "\"tabela [estranha]\""] {
+        assert_eq!(count(&lite, t).await, count(&lite2, t).await, "{t}");
+    }
+    let tr = lite2
+        .rows(
+            "select count(*) from sqlite_master where type = 'trigger'",
+            no_schema(),
+        )
+        .await;
+    assert_eq!(text_of(&tr[0][0]), "1");
+
+    // ClickHouse: tables only, renamed into another database.
+    let ch = Db::clickhouse(false).await;
+    let (_, script) = dump_text(
+        &ch,
+        json!({ "schema": "loja", "tables": ["clientes", "pedidos", "numeros"], "code": false }),
+    )
+    .await;
+    let script = script
+        .replace("`loja`.", "`loja_restore`.")
+        .replace(" loja.", " loja_restore.")
+        .replace("IF NOT EXISTS `loja`;", "IF NOT EXISTS `loja_restore`;");
+    ch.run("DROP DATABASE IF EXISTS loja_restore", no_schema())
+        .await;
+    load_all(&ch, &script).await;
+    for t in ["clientes", "pedidos", "numeros"] {
+        assert_eq!(
+            count(&ch, &format!("loja.{t}")).await,
+            count(&ch, &format!("loja_restore.{t}")).await,
+            "{t}"
+        );
+    }
+    let q = "select sum(cityHash64(toString(tuple(*)))) from {}.pedidos";
+    let a = ch.rows(&q.replace("{}", "loja"), no_schema()).await;
+    let b = ch.rows(&q.replace("{}", "loja_restore"), no_schema()).await;
+    assert_eq!(a, b, "os valores voltam iguais");
+    ch.run("DROP DATABASE IF EXISTS loja_restore", no_schema())
+        .await;
+}
+
+// ---------------------------------------------------------------- administration
+
+fn privs_of(list: &Value, object: &str) -> Vec<String> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["object"].as_str() == Some(object))
+        .flat_map(|p| {
+            p["privileges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap().to_string())
+        })
+        .collect()
+}
+
+async fn user_cycle(db: &Db, host: Option<&str>, table_scope: &str, object: &str) {
+    let change = |c: Value| json!({ "change": c, "dryRun": false });
+    let _ = db
+        .svc
+        .call("changeUser", json!({ "id": db.id, "change": { "action": "drop", "name": "sonda_leitor", "host": host } }))
+        .await;
+    let made = db
+        .call("changeUser", change(json!({ "action": "create", "name": "sonda_leitor", "host": host, "password": "s3cr'eto" })))
+        .await;
+    assert_eq!(made["done"], json!(true), "{made}");
+    assert!(
+        made["statements"].to_string().contains("••••••"),
+        "a senha não aparece"
+    );
+    let list = db.call("users", json!({})).await;
+    assert!(
+        list["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u["name"] == "sonda_leitor"),
+        "{list}"
+    );
+    db.call(
+        "changeUser",
+        change(
+            json!({ "action": "grant", "name": "sonda_leitor", "host": host,
+            "privileges": ["SELECT"], "scope": table_scope, "object": object }),
+        ),
+    )
+    .await;
+    let p = db
+        .call(
+            "userPrivileges",
+            json!({ "name": "sonda_leitor", "host": host }),
+        )
+        .await;
+    assert!(privs_of(&p, object).iter().any(|x| x == "SELECT"), "{p}");
+    db.call(
+        "changeUser",
+        change(
+            json!({ "action": "grant", "name": "sonda_leitor", "host": host, "revoke": true,
+            "privileges": ["SELECT"], "scope": table_scope, "object": object }),
+        ),
+    )
+    .await;
+    let p = db
+        .call(
+            "userPrivileges",
+            json!({ "name": "sonda_leitor", "host": host }),
+        )
+        .await;
+    assert!(!privs_of(&p, object).iter().any(|x| x == "SELECT"), "{p}");
+    db.call("changeUser", change(json!({ "action": "password", "name": "sonda_leitor", "host": host, "password": "outra" })))
+        .await;
+    db.call(
+        "changeUser",
+        change(json!({ "action": "drop", "name": "sonda_leitor", "host": host })),
+    )
+    .await;
+    let list = db.call("users", json!({})).await;
+    assert!(!list["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|u| u["name"] == "sonda_leitor"));
+}
+
+#[tokio::test]
+async fn users_permissions_and_server_panel() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    let s = pg.call("serverStats", json!({})).await;
+    assert!(s["version"].as_str().unwrap().contains("PostgreSQL"));
+    assert!(s["metrics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["key"] == "cache_hit"));
+    user_cycle(&pg, None, "table", "loja.clientes").await;
+
+    let ch = Db::clickhouse(false).await;
+    let s = ch.call("serverStats", json!({})).await;
+    assert!(
+        s["metrics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["key"] == "memory"),
+        "{s}"
+    );
+    user_cycle(&ch, None, "table", "loja.clientes").await;
+
+    let root = Db::open(json!({
+        "id": "", "name": "root", "driver": "mysql", "host": "127.0.0.1", "port": 53306,
+        "database": "loja", "user": "root", "password": "sonda", "savePassword": false,
+        "sslMode": "disable", "readOnly": false
+    }))
+    .await;
+    let list = root.call("users", json!({})).await;
+    assert_eq!(list["limited"], json!(false), "{list}");
+    user_cycle(&root, Some("%"), "table", "loja.clientes").await;
+
+    // A read-only connection previews but refuses.
+    let ro = Db::pg(55432, true).await;
+    let r = ro
+        .svc
+        .call(
+            "changeUser",
+            json!({ "id": ro.id, "change": { "action": "drop", "name": "x" } }),
+        )
+        .await;
+    assert!(r.is_err());
+    let r = ro
+        .svc
+        .call(
+            "changeUser",
+            json!({ "id": ro.id, "change": { "action": "drop", "name": "x" }, "dryRun": true }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["done"], json!(false));
+}

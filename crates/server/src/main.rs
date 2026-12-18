@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{json, Value};
-use sonda_core::service::ExportArg;
+use sonda_core::service::{DumpArg, ExportArg};
 use sonda_core::Service;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -100,6 +100,49 @@ async fn export(State(app): State<App>, headers: HeaderMap, Json(params): Json<V
     }
 }
 
+/// Header values must be ASCII; the page reads this back with decodeURIComponent.
+fn percent(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The schema copy comes back as a file; its counts ride in headers.
+async fn dump(State(app): State<App>, headers: HeaderMap, Json(params): Json<Value>) -> Response {
+    if let Err(r) = local_only(&headers) {
+        return r;
+    }
+    let req: DumpArg = match serde_json::from_value(params) {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    };
+    let mut buf: Vec<u8> = Vec::new();
+    match app.dump(&req, &mut buf).await {
+        Ok(sum) => Response::builder()
+            .header(header::CONTENT_TYPE, "application/sql; charset=utf-8")
+            .header(
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"copia.sql\"",
+            )
+            .header("x-sonda-tables", sum.tables)
+            .header("x-sonda-rows", sum.rows)
+            .header("x-sonda-other", sum.other)
+            .header(
+                "x-sonda-notes",
+                percent(&serde_json::to_string(&sum.notes).unwrap_or_default()),
+            )
+            .body(Body::from(buf))
+            .unwrap(),
+        Err(e) => (StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let port: u16 = arg("--port").and_then(|p| p.parse().ok()).unwrap_or(7878);
@@ -113,6 +156,7 @@ async fn main() {
     let router = Router::new()
         .route("/api/rpc/{method}", post(rpc))
         .route("/api/export", post(export))
+        .route("/api/dump", post(dump))
         // CSV imports arrive in the request body.
         .layer(DefaultBodyLimit::max(256 << 20))
         .fallback_service(static_files)

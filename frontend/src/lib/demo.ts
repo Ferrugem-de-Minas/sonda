@@ -229,6 +229,8 @@ function split(sql: string) {
   return out;
 }
 
+let demoTick = 0;
+
 export async function demoRpc(method: string, p: Record<string, any>): Promise<unknown> {
   switch (method) {
     case 'listConnections':
@@ -391,6 +393,62 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
           error: p.dryRun ? null : { message: 'Este protótipo usa dados de exemplo e não grava alterações.', code: null, position: null, detail: null, hint: null },
         },
       }));
+    }
+    case 'serverStats': {
+      // Counters grow a little on each read, so the panel's lines move in the prototype too.
+      const t = Math.floor(Date.now() / 2000);
+      const wave = (k: number) => Math.round(40 + 30 * Math.sin(t / 3 + k));
+      demoTick += 1;
+      const c = (key: string, label: string, base: number, unit = 'count') => ({ key, label, value: base + demoTick * wave(base % 7), unit, counter: true });
+      return {
+        version: 'PostgreSQL 16.6',
+        uptimeSecs: 3 * 86400 + 4 * 3600 + demoTick * 2,
+        maxConnections: 100,
+        metrics: [
+          { key: 'connections', label: 'Conexões', value: 12 + (t % 4), unit: 'count', counter: false },
+          { key: 'active', label: 'Consultas rodando', value: 1 + (t % 3), unit: 'count', counter: false },
+          { key: 'waiting_locks', label: 'Esperando trava', value: 0, unit: 'count', counter: false },
+          c('cache_hit', 'Leituras do cache', 9_800_000),
+          c('cache_miss', 'Leituras do disco', 41_000),
+          c('commits', 'Confirmações', 52_000),
+          c('rollbacks', 'Desfeitas', 310),
+          c('rows_read', 'Linhas lidas', 8_400_000),
+          c('rows_inserted', 'Linhas inseridas', 120_000),
+          c('temp_bytes', 'Arquivos temporários', 4_200_000, 'bytes'),
+          { key: 'file_size', label: 'Tamanho do banco', value: 48_234_496, unit: 'bytes', counter: false },
+        ],
+        sizes: [
+          { name: 'loja', bytes: 48_234_496 },
+          { name: 'postgres', bytes: 7_655_936 },
+        ],
+        settings: [
+          ['shared_buffers', '128MB'],
+          ['work_mem', '4MB'],
+          ['max_connections', '100'],
+          ['TimeZone', 'America/Sao_Paulo'],
+        ],
+        notes: [],
+      };
+    }
+    case 'users':
+      return {
+        users: [
+          { name: 'app_loja', host: null, canLogin: true, superuser: false, flags: [], memberOf: ['leitura'], comment: null, current: false },
+          { name: 'postgres', host: null, canLogin: true, superuser: true, flags: ['cria bancos', 'cria papéis'], memberOf: [], comment: null, current: true },
+          { name: 'leitura', host: null, canLogin: false, superuser: false, flags: [], memberOf: [], comment: 'Só consultas', current: false },
+        ],
+        limited: false,
+        note: null,
+      };
+    case 'userPrivileges':
+      if (p.name === 'postgres') return [{ scope: 'server', object: '', privileges: ['superusuário'], grantable: true }];
+      if (p.name === 'leitura') return [{ scope: 'schema', object: 'loja', privileges: ['USAGE'], grantable: false }, { scope: 'table', object: 'loja.clientes', privileges: ['SELECT'], grantable: false }, { scope: 'table', object: 'loja.pedidos', privileges: ['SELECT'], grantable: false }];
+      return [{ scope: 'database', object: 'loja', privileges: ['CONNECT'], grantable: false }, { scope: 'table', object: 'loja.pedidos', privileges: ['INSERT', 'SELECT', 'UPDATE'], grantable: false }];
+    case 'changeUser': {
+      const ch = p.change ?? {};
+      const statements = [`-- ${ch.action ?? "alteração"} ${ch.name ?? ""}`.trim()];
+      if (p.dryRun) return { statements, done: false };
+      throw new Error('Este protótipo usa dados de exemplo e não altera contas.');
     }
     case 'completion': {
       const m: Record<string, string[]> = {};

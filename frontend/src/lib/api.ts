@@ -1,5 +1,7 @@
 import type { RpcMethods } from './types';
 import type { ExportFormat } from './generated/ExportFormat';
+import type { DumpOptions } from './generated/DumpOptions';
+import type { DumpSummary } from './generated/DumpSummary';
 
 export const isDemo = import.meta.env.MODE === 'demo';
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -174,4 +176,48 @@ export async function saveMadeFile(content: { text: string } | { dataUrl: string
   const blob = 'text' in content ? new Blob([content.text], { type: 'image/svg+xml;charset=utf-8' }) : await (await fetch(content.dataUrl)).blob();
   download(blob, suggested);
   return suggested;
+}
+
+export interface DumpResult {
+  /** Where it went: a path on the desktop, the file name on the web. */
+  where: string;
+  tables: number;
+  rows: number;
+  other: number;
+  notes: string[];
+}
+
+/**
+ * Saves a backup of a schema as one SQL script. Returns null when cancelled.
+ * The rows stream to the file; nothing is held in the page.
+ */
+export async function dumpToFile(req: { id: string } & DumpOptions, fileName: string): Promise<DumpResult | null> {
+  if (isDemo) {
+    throw new Error('No protótipo o backup fica desligado. No app ele salva o esquema inteiro num arquivo .sql.');
+  }
+  if (isTauri) {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const { invoke } = await import('@tauri-apps/api/core');
+    const path = await save({ defaultPath: fileName, filters: [{ name: 'SQL', extensions: ['sql'] }] });
+    if (!path) return null;
+    const s = await invoke<DumpSummary>('dump_file', { req, path });
+    return { where: path, ...s };
+  }
+  const r = await fetch('./api/dump', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (!r.ok) throw new Error(await r.text());
+  const num = (h: string) => Number(r.headers.get(h) ?? 0);
+  const notes = r.headers.get('x-sonda-notes');
+  const blob = await r.blob();
+  download(blob, fileName);
+  return {
+    where: fileName,
+    tables: num('x-sonda-tables'),
+    rows: num('x-sonda-rows'),
+    other: num('x-sonda-other'),
+    notes: notes ? (JSON.parse(decodeURIComponent(notes)) as string[]) : [],
+  };
 }

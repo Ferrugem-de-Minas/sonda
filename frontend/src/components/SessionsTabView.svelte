@@ -4,7 +4,7 @@
   import type { ResultSet } from '../lib/types';
   import Icon from './Icon.svelte';
 
-  let { tab }: { tab: SessionsTab } = $props();
+  let { tab, embedded = false }: { tab: SessionsTab; embedded?: boolean } = $props();
 
   const conn = $derived(app.conn(tab.connId));
   const dialect = $derived(conn?.driver ?? 'postgres');
@@ -175,8 +175,10 @@ ORDER BY elapsed DESC`,
 <div class="sessions">
   <div class="bar">
     <div class="title">
-      <Icon name="activity" size={16} />
-      <h2>Sessões do servidor</h2>
+      {#if !embedded}
+        <Icon name="activity" size={16} />
+        <h2>Sessões do servidor</h2>
+      {/if}
       {#if tab.data}
         <span class="sum">
           {#if dialect === 'clickhouse'}{all.length} {all.length === 1 ? 'consulta rodando' : 'consultas rodando'}{:else}{all.length} {all.length === 1 ? 'conexão' : 'conexões'} · {counts.active} executando{/if}{#if counts.stuck}<span class="warn"> · {counts.stuck} parada{counts.stuck === 1 ? '' : 's'} em transação</span>{/if}

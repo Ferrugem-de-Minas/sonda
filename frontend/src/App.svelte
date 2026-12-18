@@ -10,7 +10,7 @@
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import VariablesDialog from './components/VariablesDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
-  import SessionsTabView from './components/SessionsTabView.svelte';
+  import AdminTabView from './components/AdminTabView.svelte';
   import TableDesignView from './components/TableDesignView.svelte';
   import ImportDialog from './components/ImportDialog.svelte';
   import CopyDialog from './components/CopyDialog.svelte';
@@ -97,7 +97,7 @@
 
   function tabIcon(t: (typeof app.tabs)[number]) {
     if (t.kind === 'sql') return t.filePath ? 'snippet' : 'sql';
-    if (t.kind === 'sessions') return 'activity';
+    if (t.kind === 'sessions') return 'gear';
     if (t.kind === 'design') return 'edit';
     if (t.kind === 'er') return 'diagram';
     return t.objKind === 'system' ? 'table' : t.objKind;
@@ -185,7 +185,7 @@
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else}<SessionsTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
           </div>
         {/each}
       </div>
