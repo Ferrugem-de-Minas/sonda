@@ -25,6 +25,9 @@ pub enum ExportFormat {
     Json,
     Sql,
     Markdown,
+    Xlsx,
+    Html,
+    Xml,
 }
 
 impl ExportFormat {
@@ -35,6 +38,9 @@ impl ExportFormat {
             ExportFormat::Json => "json",
             ExportFormat::Sql => "sql",
             ExportFormat::Markdown => "md",
+            ExportFormat::Xlsx => "xlsx",
+            ExportFormat::Html => "html",
+            ExportFormat::Xml => "xml",
         }
     }
 
@@ -45,6 +51,11 @@ impl ExportFormat {
             ExportFormat::Json => "application/json",
             ExportFormat::Sql => "application/sql; charset=utf-8",
             ExportFormat::Markdown => "text/markdown; charset=utf-8",
+            ExportFormat::Xlsx => {
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            }
+            ExportFormat::Html => "text/html; charset=utf-8",
+            ExportFormat::Xml => "application/xml; charset=utf-8",
         }
     }
 }
@@ -89,6 +100,18 @@ pub fn sink<'a, W: Write + Send + 'a>(
             cols: vec![],
         }),
         ExportFormat::Markdown => Box::new(Markdown { w }),
+        ExportFormat::Xlsx => Box::new(Xlsx::new(w)),
+        ExportFormat::Html => Box::new(Html {
+            w,
+            title: table.to_string(),
+            numeric: vec![],
+            started: false,
+        }),
+        ExportFormat::Xml => Box::new(Xml {
+            w,
+            root: xml_name(table.trim_matches(|c| c == '"' || c == '`')),
+            names: vec![],
+        }),
     }
 }
 
@@ -276,6 +299,287 @@ impl<W: Write + Send> FinishSink for Markdown<W> {
     }
 }
 
+// ------------------------------------------------------------------ excel
+
+/// The most rows a sheet holds, header included.
+const XLSX_MAX_ROWS: u32 = 1_048_576;
+/// The most characters a cell holds.
+const XLSX_MAX_TEXT: usize = 32_767;
+
+/// Writes rows to temporary files as they come (constant memory) and the
+/// zipped workbook to `w` at the end.
+struct Xlsx<W: Write> {
+    w: W,
+    book: rust_xlsxwriter::Workbook,
+    cols: Vec<ColumnInfo>,
+    row: u32,
+    bold: rust_xlsxwriter::Format,
+}
+
+impl<W: Write> Xlsx<W> {
+    fn new(w: W) -> Self {
+        Xlsx {
+            w,
+            book: rust_xlsxwriter::Workbook::new(),
+            cols: vec![],
+            row: 0,
+            bold: rust_xlsxwriter::Format::new().set_bold(),
+        }
+    }
+}
+
+fn xlsx_text(s: &str) -> String {
+    // Control characters other than tab and line breaks make Excel call the
+    // file damaged.
+    let clean: String = s
+        .chars()
+        .map(|c| {
+            if c.is_control() && !matches!(c, '\t' | '\n' | '\r') {
+                '\u{FFFD}'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if clean.chars().count() > XLSX_MAX_TEXT {
+        clean.chars().take(XLSX_MAX_TEXT).collect()
+    } else {
+        clean
+    }
+}
+
+impl<W: Write + Send> RowSink for Xlsx<W> {
+    fn header(&mut self, columns: &[ColumnInfo]) -> Result<()> {
+        self.cols = columns.to_vec();
+        let sheet = self.book.add_worksheet_with_constant_memory()?;
+        sheet.set_name("Resultado")?;
+        for (i, c) in columns.iter().enumerate() {
+            let i = i as u16;
+            let width = (c.name.chars().count() + 2).clamp(10, 40) as f64;
+            sheet.set_column_width(i, width)?;
+            sheet.write_string_with_format(0, i, xlsx_text(&c.name), &self.bold)?;
+        }
+        sheet.set_freeze_panes(1, 0)?;
+        self.row = 1;
+        Ok(())
+    }
+    fn row(&mut self, cells: &[Value]) -> Result<()> {
+        if self.row >= XLSX_MAX_ROWS {
+            anyhow::bail!(
+                "O Excel aceita até 1.048.575 linhas por planilha. Exporte em CSV para resultados maiores."
+            );
+        }
+        let sheet = self.book.worksheet_from_index(0)?;
+        for (i, (v, c)) in cells.iter().zip(&self.cols).enumerate() {
+            let i = i as u16;
+            match v {
+                Value::Null => {}
+                Value::Bool(b) => {
+                    sheet.write_boolean(self.row, i, *b)?;
+                }
+                Value::Number(n) => match n.as_f64() {
+                    // Integers beyond 15 digits lose precision as numbers.
+                    Some(f) if n.to_string().trim_start_matches('-').len() <= 15 => {
+                        sheet.write_number(self.row, i, f)?;
+                    }
+                    _ => {
+                        sheet.write_string(self.row, i, n.to_string())?;
+                    }
+                },
+                Value::String(s)
+                    if c.kind == ValueKind::Number
+                        && is_plain_number(s)
+                        && s.trim_start_matches('-').replace('.', "").len() <= 15 =>
+                {
+                    sheet.write_number(self.row, i, s.parse::<f64>()?)?;
+                }
+                Value::String(s) => {
+                    sheet.write_string(self.row, i, xlsx_text(s))?;
+                }
+                other => {
+                    sheet.write_string(self.row, i, xlsx_text(&other.to_string()))?;
+                }
+            }
+        }
+        self.row += 1;
+        Ok(())
+    }
+}
+impl<W: Write + Send> FinishSink for Xlsx<W> {
+    fn finish(&mut self) -> Result<()> {
+        if self.cols.is_empty() {
+            self.book.add_worksheet().set_name("Resultado")?;
+        }
+        let bytes = self.book.save_to_buffer()?;
+        self.w.write_all(&bytes)?;
+        self.w.flush()?;
+        Ok(())
+    }
+}
+
+// ------------------------------------------------------------------- html
+
+fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+struct Html<W: Write> {
+    w: W,
+    title: String,
+    numeric: Vec<bool>,
+    started: bool,
+}
+
+impl<W: Write + Send> RowSink for Html<W> {
+    fn header(&mut self, columns: &[ColumnInfo]) -> Result<()> {
+        self.numeric = columns
+            .iter()
+            .map(|c| c.kind == ValueKind::Number)
+            .collect();
+        self.started = true;
+        let title = html_escape(self.title.trim_matches(|c| c == '"' || c == '`'));
+        write!(
+            self.w,
+            "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n<style>\n\
+             body{{font:14px/1.4 system-ui,sans-serif;margin:24px;color:#1d2330}}\n\
+             table{{border-collapse:collapse}}\n\
+             th,td{{border:1px solid #d6dae3;padding:4px 8px;vertical-align:top;white-space:pre-wrap}}\n\
+             th{{background:#f1f3f7;text-align:left;position:sticky;top:0}}\n\
+             td.n{{text-align:right;font-variant-numeric:tabular-nums}}\n\
+             td.null{{color:#9aa1ae;font-style:italic}}\n\
+             </style>\n</head>\n<body>\n<table>\n<thead><tr>"
+        )?;
+        for c in columns {
+            write!(self.w, "<th>{}</th>", html_escape(&c.name))?;
+        }
+        writeln!(self.w, "</tr></thead>\n<tbody>")?;
+        Ok(())
+    }
+    fn row(&mut self, cells: &[Value]) -> Result<()> {
+        self.w.write_all(b"<tr>")?;
+        for (i, v) in cells.iter().enumerate() {
+            if v.is_null() {
+                self.w.write_all(b"<td class=\"null\">NULL</td>")?;
+            } else if self.numeric.get(i) == Some(&true) {
+                write!(self.w, "<td class=\"n\">{}</td>", html_escape(&text(v)))?;
+            } else {
+                write!(self.w, "<td>{}</td>", html_escape(&text(v)))?;
+            }
+        }
+        self.w.write_all(b"</tr>\n")?;
+        Ok(())
+    }
+}
+impl<W: Write + Send> FinishSink for Html<W> {
+    fn finish(&mut self) -> Result<()> {
+        if !self.started {
+            self.header(&[])?;
+        }
+        self.w
+            .write_all(b"</tbody>\n</table>\n</body>\n</html>\n")?;
+        self.w.flush()?;
+        Ok(())
+    }
+}
+
+// -------------------------------------------------------------------- xml
+
+/// A column or table name as an XML element name: letters, digits, `_`,
+/// `-` and `.`, not starting with a digit or "xml".
+fn xml_name(s: &str) -> String {
+    let mut out: String = s
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let bad_start = out
+        .chars()
+        .next()
+        .is_none_or(|c| c.is_ascii_digit() || matches!(c, '-' | '.'))
+        || out.to_ascii_lowercase().starts_with("xml");
+    if bad_start {
+        out.insert(0, '_');
+    }
+    out
+}
+
+/// Text for XML 1.0, which can't hold most control characters even escaped.
+fn xml_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\t' | '\n' => out.push(c),
+            '\r' => out.push_str("&#13;"),
+            c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => out.push('\u{FFFD}'),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// One element per row and one per column, as other database tools write
+/// it. A NULL leaves its column out, so it reads differently from ''.
+struct Xml<W: Write> {
+    w: W,
+    root: String,
+    names: Vec<String>,
+}
+
+impl<W: Write + Send> RowSink for Xml<W> {
+    fn header(&mut self, columns: &[ColumnInfo]) -> Result<()> {
+        self.names = columns.iter().map(|c| xml_name(&c.name)).collect();
+        write!(
+            self.w,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<{}>\n",
+            self.root
+        )?;
+        Ok(())
+    }
+    fn row(&mut self, cells: &[Value]) -> Result<()> {
+        self.w.write_all(b"  <DATA_RECORD>\n")?;
+        for (name, v) in self.names.iter().zip(cells) {
+            if !v.is_null() {
+                writeln!(self.w, "    <{name}>{}</{name}>", xml_text(&text(v)))?;
+            }
+        }
+        self.w.write_all(b"  </DATA_RECORD>\n")?;
+        Ok(())
+    }
+}
+impl<W: Write + Send> FinishSink for Xml<W> {
+    fn finish(&mut self) -> Result<()> {
+        if self.names.is_empty() {
+            write!(
+                self.w,
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<{}>\n",
+                self.root
+            )?;
+        }
+        writeln!(self.w, "</{}>", self.root)?;
+        self.w.flush()?;
+        Ok(())
+    }
+}
+
 // ---------------------------------------------------------------- literals
 
 /// Writes a value as an SQL literal for `dialect`.
@@ -343,6 +647,59 @@ mod tests {
             type_name: "t".into(),
             kind,
         }
+    }
+
+    fn run_bytes(format: ExportFormat, table: &str) -> Vec<u8> {
+        let mut buf = Vec::new();
+        {
+            let mut sink = sink(format, &mut buf, Dialect::Postgres, table);
+            let cols = vec![
+                ColumnInfo {
+                    name: "id".into(),
+                    type_name: "int4".into(),
+                    kind: ValueKind::Number,
+                },
+                ColumnInfo {
+                    name: "nome <x>".into(),
+                    type_name: "text".into(),
+                    kind: ValueKind::Text,
+                },
+                ColumnInfo {
+                    name: "1ok".into(),
+                    type_name: "bool".into(),
+                    kind: ValueKind::Bool,
+                },
+            ];
+            sink.header(&cols).unwrap();
+            sink.row(&[json!(1), json!("Ana & \"Bia\"\u{1}"), json!(true)])
+                .unwrap();
+            sink.row(&[json!("12345678901234567890"), Value::Null, json!(false)])
+                .unwrap();
+            sink.finish().unwrap();
+        }
+        buf
+    }
+
+    #[test]
+    fn html_xml_and_excel() {
+        let html = String::from_utf8(run_bytes(ExportFormat::Html, "\"vendas\"")).unwrap();
+        assert!(html.contains("<title>vendas</title>"));
+        assert!(html.contains("<th>nome &lt;x&gt;</th>"));
+        assert!(html.contains("<td>Ana &amp; &quot;Bia&quot;\u{1}</td>"));
+        assert!(html.contains("<td class=\"null\">NULL</td>"));
+        assert!(html.trim_end().ends_with("</html>"));
+
+        let xml = String::from_utf8(run_bytes(ExportFormat::Xml, "\"vendas\"")).unwrap();
+        assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<vendas>"));
+        assert!(xml.contains("<nome__x_>Ana &amp; \"Bia\"\u{FFFD}</nome__x_>"));
+        assert!(xml.contains("<_1ok>true</_1ok>"));
+        // NULL leaves the element out.
+        assert_eq!(xml.matches("<nome__x_>").count(), 1);
+        assert!(xml.trim_end().ends_with("</vendas>"));
+
+        let xlsx = run_bytes(ExportFormat::Xlsx, "t");
+        assert!(xlsx.starts_with(b"PK"));
+        assert!(xlsx.len() > 1000);
     }
 
     #[test]

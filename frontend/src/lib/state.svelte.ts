@@ -167,6 +167,8 @@ class AppState {
     | { kind: 'connection'; config: Partial<SavedConnection> | null }
     | { kind: 'password'; connId: string }
     | { kind: 'settings' }
+    | { kind: 'import'; connId: string; schema: string; table: string | null }
+    | { kind: 'copy'; connId: string; schema: string; tables: string[] }
     | ConfirmDialog
     | { kind: 'variables'; names: string[]; values: Record<string, string>; resolve: (v: Record<string, string> | null) => void }
     | null

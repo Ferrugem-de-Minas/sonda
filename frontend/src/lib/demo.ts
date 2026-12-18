@@ -310,6 +310,58 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
       if (p.dryRun) return { statements, saved: false, note, transactional: true };
       return { statements, saved: false, transactional: true, error: { message: 'Este protótipo usa dados de exemplo e não grava alterações.', code: null, position: null, detail: null, hint: null }, failed: 0 };
     }
+    case 'csvPreview': {
+      // A small reader for the prototype; the app uses the full one on the Rust side.
+      const lines = String(p.text).replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
+      const o = p.options ?? {};
+      const first = lines[0] ?? '';
+      const delimiter = o.delimiter || [',', ';', '\t', '|'].sort((a, b) => first.split(b).length - first.split(a).length)[0];
+      const cells = lines.map((l) => l.split(delimiter).map((v) => v.replace(/^"|"$/g, '')));
+      const head = o.header === false ? cells[0].map((_, i) => `coluna_${i + 1}`) : cells[0];
+      const body = (o.header === false ? cells : cells.slice(1)).map((r) => r.map((v) => (v === '' && o.emptyIsNull !== false) || (o.nullText && v === o.nullText) ? null : v));
+      const guess = (vals: (string | null)[]) => {
+        const v = vals.filter((x): x is string => x !== null);
+        if (v.length && v.every((x) => /^-?\d+$/.test(x))) return ['integer', 'bigint'];
+        if (v.length && v.every((x) => /^-?\d+[.,]\d+$/.test(x))) return ['decimal', 'numeric(12,2)'];
+        if (v.length && v.every((x) => /^(true|false|sim|não)$/i.test(x))) return ['boolean', 'boolean'];
+        if (v.length && v.every((x) => /^\d{4}-\d{2}-\d{2}$/.test(x))) return ['date', 'date'];
+        return ['text', 'text'];
+      };
+      return {
+        delimiter,
+        columns: head.map((name, i) => {
+          const vals = body.map((r) => r[i] ?? null);
+          const [guessed, sqlType] = guess(vals);
+          return { name, guessed, sqlType, hasNull: vals.some((x) => x === null), maxLength: Math.max(0, ...vals.map((x) => x?.length ?? 0)) };
+        }),
+        rows: body.slice(0, 50),
+        totalRows: body.length,
+      };
+    }
+    case 'importCsv': {
+      const cols = (p.columns as any[]).map((c) => c.target);
+      const statements = [
+        ...(p.create ? [`CREATE TABLE ${p.schema}.${p.table} (\n  ${(p.columns as any[]).map((c) => `${c.target} ${c.sqlType ?? 'text'}`).join(',\n  ')}\n)`] : []),
+        ...(p.replace ? [`DELETE FROM ${p.schema}.${p.table}`] : []),
+        `INSERT INTO ${p.schema}.${p.table} (${cols.join(', ')}) VALUES (…)`,
+      ];
+      if (p.dryRun) return { statements, rows: 0, created: false, partial: false, note: null, error: null, failedRows: null };
+      return { statements, rows: 0, created: false, partial: false, note: null, failedRows: null, error: { message: 'Este protótipo usa dados de exemplo e não grava alterações.', code: null, position: null, detail: null, hint: null } };
+    }
+    case 'copyTables': {
+      return (p.tables as string[]).map((t) => ({
+        table: t,
+        result: {
+          statements: [`CREATE TABLE ${p.targetSchema}.${t} (…)`, `INSERT INTO ${p.targetSchema}.${t} (…) VALUES (…)\n-- as linhas de: SELECT * FROM ${p.sourceSchema}.${t}`],
+          rows: 0,
+          created: false,
+          partial: false,
+          note: null,
+          failedRows: null,
+          error: p.dryRun ? null : { message: 'Este protótipo usa dados de exemplo e não grava alterações.', code: null, position: null, detail: null, hint: null },
+        },
+      }));
+    }
     case 'completion': {
       const m: Record<string, string[]> = {};
       for (const t of T()) m[t.name] = t.cols.map((c) => c[0]);

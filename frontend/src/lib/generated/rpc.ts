@@ -1,10 +1,15 @@
 // Gerado pelo Rust (crates/core/src/service.rs). Não edite: rode `cargo test -p sonda-core`.
 
 import type { ConnectionConfig } from './ConnectionConfig';
+import type { CopyArg } from './CopyArg';
+import type { CopyTableResult } from './CopyTableResult';
+import type { CsvPreview } from './CsvPreview';
+import type { CsvPreviewArg } from './CsvPreviewArg';
 import type { DesignArg } from './DesignArg';
 import type { DesignResult } from './DesignResult';
 import type { EndTransactionArg } from './EndTransactionArg';
 import type { IdArg } from './IdArg';
+import type { ImportArg } from './ImportArg';
 import type { NoArgs } from './NoArgs';
 import type { ObjectInfo } from './ObjectInfo';
 import type { QueryArg } from './QueryArg';
@@ -20,6 +25,7 @@ import type { SplitArg } from './SplitArg';
 import type { Statement } from './Statement';
 import type { TableDesign } from './TableDesign';
 import type { TableDetails } from './TableDetails';
+import type { TransferResult } from './TransferResult';
 
 export interface RpcMethods {
   listConnections: { params: NoArgs; result: Array<SavedConnection> };
@@ -38,6 +44,9 @@ export interface RpcMethods {
   saveChanges: { params: SaveChangesArg; result: SaveResult };
   tableDesign: { params: SchemaArg; result: TableDesign };
   designTable: { params: DesignArg; result: DesignResult };
+  csvPreview: { params: CsvPreviewArg; result: CsvPreview };
+  importCsv: { params: ImportArg; result: TransferResult };
+  copyTables: { params: CopyArg; result: Array<CopyTableResult> };
   cancel: { params: SessionArg; result: null };
   closeSession: { params: SessionArg; result: null };
 }

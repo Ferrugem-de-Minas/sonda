@@ -43,7 +43,34 @@ export const FORMATS: { id: ExportFormat; label: string; ext: string; note: stri
   { id: 'json', label: 'JSON', ext: 'json', note: 'Lista de objetos' },
   { id: 'sql', label: 'SQL INSERT', ext: 'sql', note: 'Um INSERT por linha' },
   { id: 'markdown', label: 'Markdown', ext: 'md', note: 'Tabela para documentos' },
+  { id: 'xlsx', label: 'Excel', ext: 'xlsx', note: 'Planilha com números e cabeçalho fixo' },
+  { id: 'html', label: 'HTML', ext: 'html', note: 'Página com a tabela' },
+  { id: 'xml', label: 'XML', ext: 'xml', note: 'Um elemento por linha' },
 ];
+
+/** Asks for one file; null when cancelled. Works in the browser and in the desktop window. */
+export function pickFile(accept: string): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.onchange = () => resolve(input.files?.[0] ?? null);
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+}
+
+/** Text of a file: UTF-8 when it reads as UTF-8, else Windows-1252 (Excel on Windows). */
+export function decodeText(bytes: ArrayBuffer, encoding: 'auto' | 'utf-8' | 'windows-1252' = 'auto'): { text: string; encoding: 'utf-8' | 'windows-1252' } {
+  if (encoding !== 'windows-1252') {
+    try {
+      return { text: new TextDecoder('utf-8', { fatal: encoding === 'auto' }).decode(bytes), encoding: 'utf-8' };
+    } catch {
+      /* not UTF-8 */
+    }
+  }
+  return { text: new TextDecoder('windows-1252').decode(bytes), encoding: 'windows-1252' };
+}
 
 export interface ExportRequest {
   id: string;
