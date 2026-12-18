@@ -223,6 +223,10 @@
       if (writable && (o.kind !== 'partitioned' || c.driver === 'postgres')) {
         items.push({ label: c.readOnly ? 'Ver estrutura' : 'Editar estrutura…', icon: 'edit', action: () => app.openDesign(c.id, schema, o.name) });
       }
+      items.push('-');
+      if (writable && !c.readOnly && o.kind !== 'foreign')
+        items.push({ label: 'Importar CSV…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: o.name }) });
+      items.push({ label: 'Copiar para outra conexão…', icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [o.name] }) });
     } else {
       items.push({ label: 'Ver definição', icon: 'braces', action: () => app.openTable(c.id, schema, o.name, o.kind) });
       if ((o.kind === 'function' || o.kind === 'procedure') && !c.readOnly && c.driver !== 'sqlite') {
@@ -279,6 +283,8 @@
       items: [
         { label: 'Novo editor SQL neste esquema', icon: 'sql', action: () => app.newSqlTab(c.id, '', schema) },
         ...(c.readOnly ? [] : [{ label: 'Nova tabela…', icon: 'table', action: () => app.openDesign(c.id, schema, null) }]),
+        ...(c.readOnly ? [] : [{ label: 'Importar CSV para nova tabela…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
+        { label: 'Copiar tabelas…', icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [] }) },
         { label: 'Atualizar', icon: 'refresh', action: () => app.loadObjects(c.id, schema, true) },
         { label: 'Copiar nome', icon: 'copy', action: () => navigator.clipboard?.writeText(schema).catch(() => {}) },
       ],

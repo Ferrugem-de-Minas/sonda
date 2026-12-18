@@ -1320,3 +1320,341 @@ async fn table_editor_rebuilds_sqlite_tables() {
     )
     .await;
 }
+
+// ------------------------------------------------------------ import & copy
+
+impl Db {
+    /// Saves and opens another connection in the same service.
+    async fn add(&self, cfg: Value) -> String {
+        let saved = self
+            .svc
+            .call("saveConnection", cfg)
+            .await
+            .expect("saveConnection");
+        let id = saved["id"].as_str().unwrap().to_string();
+        self.svc
+            .call("connect", json!({ "id": id }))
+            .await
+            .expect("connect");
+        id
+    }
+
+    async fn count(&self, id: &str, table: &str) -> i64 {
+        let r = self
+            .svc
+            .call("query", json!({ "id": id, "session": "c", "sql": format!("SELECT count(*) FROM {table}"), "mode": "all" }))
+            .await
+            .unwrap();
+        let v = &r["results"][0]["rows"][0][0];
+        assert!(
+            r["results"][0]["error"].is_null(),
+            "{table}: {}",
+            r["results"][0]["error"]
+        );
+        v.as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            .unwrap()
+    }
+
+    async fn first(&self, id: &str, sql: &str) -> Vec<Value> {
+        let r = self
+            .svc
+            .call(
+                "query",
+                json!({ "id": id, "session": "c", "sql": sql, "mode": "all" }),
+            )
+            .await
+            .unwrap();
+        assert!(
+            r["results"][0]["error"].is_null(),
+            "{sql}: {}",
+            r["results"][0]["error"]
+        );
+        r["results"][0]["rows"][0].as_array().unwrap().clone()
+    }
+
+    async fn exec(&self, id: &str, sql: &str) {
+        let r = self
+            .svc
+            .call(
+                "query",
+                json!({ "id": id, "session": "c", "sql": sql, "mode": "all" }),
+            )
+            .await
+            .unwrap();
+        for rs in r["results"].as_array().unwrap() {
+            assert!(rs["error"].is_null(), "{sql}: {}", rs["error"]);
+        }
+    }
+}
+
+fn text_of(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "NULL".into(),
+        other => other.to_string(),
+    }
+}
+
+const CSV: &str = "\u{FEFF}id;nome;preco;ativo;criado\n1;Ana;10.50;true;2024-01-02 03:04:05\n2;\"Bia; B\";;false;2024-02-03T10:00:00Z\n3;Caio;7;true;\n";
+
+async fn import_roundtrip(db: &Db, id: &str, schema: &str, table: &str) {
+    db.exec(id, &format!("DROP TABLE IF EXISTS {schema}.{table}"))
+        .await;
+    let opts = json!({ "header": true, "emptyIsNull": true });
+    let pv = db
+        .svc
+        .call(
+            "csvPreview",
+            json!({ "id": id, "text": CSV, "options": opts }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pv["delimiter"], ";");
+    assert_eq!(pv["totalRows"], 3);
+    let guessed: Vec<&str> = pv["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["guessed"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        guessed,
+        ["integer", "text", "decimal", "boolean", "timestamp"]
+    );
+    let columns: Vec<Value> = pv["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, c)| json!({ "source": i, "target": c["name"], "sqlType": c["sqlType"] }))
+        .collect();
+    let base = json!({ "id": id, "schema": schema, "table": table, "text": CSV, "options": opts, "columns": columns });
+    let mut create = base.clone();
+    create["create"] = json!(true);
+    let r = db.svc.call("importCsv", create).await.unwrap();
+    assert!(r["error"].is_null(), "{table}: {}", r["error"]);
+    assert_eq!(r["rows"], 3);
+    assert_eq!(r["created"], true);
+    let full = format!("{schema}.{table}");
+    assert_eq!(db.count(id, &full).await, 3);
+    let row = db
+        .first(
+            id,
+            &format!("SELECT nome, preco, criado FROM {full} WHERE id = 2"),
+        )
+        .await;
+    assert_eq!(text_of(&row[0]), "Bia; B");
+    assert_eq!(row[1], Value::Null);
+    assert!(text_of(&row[2]).starts_with("2024-02-03"), "{:?}", row[2]);
+    // Replace keeps the count; a bad value fails and, where the database
+    // has transactions, leaves the table as it was.
+    let mut replace = base.clone();
+    replace["replace"] = json!(true);
+    let r = db.svc.call("importCsv", replace).await.unwrap();
+    assert!(r["error"].is_null(), "{}", r["error"]);
+    assert_eq!(db.count(id, &full).await, 3);
+    let bad = "id;nome;preco;ativo;criado\n9;X;1;true;\n10;Y;abc;true;\n";
+    let mut wrong = base.clone();
+    wrong["text"] = json!(bad);
+    let r = db.svc.call("importCsv", wrong).await.unwrap();
+    // SQLite keeps any text in any column.
+    if schema == "main" {
+        assert!(r["error"].is_null(), "{}", r["error"]);
+        db.exec(id, &format!("DROP TABLE {full}")).await;
+        return;
+    }
+    assert!(
+        !r["error"].is_null(),
+        "{schema}.{table}: a bad number was accepted"
+    );
+    assert_eq!(r["failedRows"], json!([1, 2]));
+    let after = db.count(id, &full).await;
+    if r["partial"] == true {
+        assert!(after >= 3);
+    } else {
+        assert_eq!(after, 3, "{table}: a failed import left rows behind");
+    }
+    db.exec(id, &format!("DROP TABLE {full}")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn csv_import_and_copy_between_databases() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    let my = pg
+        .add(json!({
+            "id": "", "name": "my", "driver": "mysql", "host": "127.0.0.1", "port": 53306,
+            "database": "loja", "user": "sonda", "password": "sonda", "savePassword": false,
+            "sslMode": "disable", "readOnly": false
+        }))
+        .await;
+    let ch = pg
+        .add(json!({
+            "id": "", "name": "ch", "driver": "clickhouse", "host": "127.0.0.1", "port": 58123,
+            "database": "loja", "user": "sonda", "password": "sonda", "savePassword": false,
+            "sslMode": "disable", "readOnly": false
+        }))
+        .await;
+    let file = temp_dir().join("copy.sqlite");
+    std::fs::write(&file, b"").unwrap();
+    let lite = pg
+        .add(json!({
+            "id": "", "name": "lite", "driver": "sqlite", "host": "", "database": "", "user": "",
+            "savePassword": false, "file": file.to_string_lossy(), "readOnly": false
+        }))
+        .await;
+    let pg_id = pg.id.clone();
+
+    for (id, schema) in [
+        (&pg_id, "loja"),
+        (&my, "loja"),
+        (&ch, "loja"),
+        (&lite, "main"),
+    ] {
+        import_roundtrip(&pg, id, schema, "importado_csv").await;
+    }
+
+    // A source table with the awkward types, bigger than one batch.
+    pg.exec(&pg_id, "DROP TABLE IF EXISTS loja.copia_origem")
+        .await;
+    pg.exec(
+        &pg_id,
+        "CREATE TABLE loja.copia_origem (
+            id integer PRIMARY KEY, nome varchar(40) NOT NULL, valor numeric(12,2), ativo boolean,
+            criado timestamptz, dia date, dados jsonb, bin bytea, codigo uuid, obs text)",
+    )
+    .await;
+    pg.exec(
+        &pg_id,
+        "INSERT INTO loja.copia_origem
+         SELECT g, 'nome ' || g || CASE WHEN g = 7 THEN ' com ''aspas'' e \\ barra' ELSE '' END,
+                g * 1.25, g % 2 = 0, timestamptz '2024-01-01 00:00:00+00' + g * interval '1 hour',
+                date '2024-01-01' + g, jsonb_build_object('n', g), decode('00ff' || lpad(to_hex(g % 256), 2, '0'), 'hex'),
+                md5(g::text)::uuid, CASE WHEN g % 3 = 0 THEN NULL ELSE 'x' END
+         FROM generate_series(1, 1203) g",
+    )
+    .await;
+    let sum = |v: &Value| -> f64 { text_of(v).parse().unwrap() };
+    for (id, schema, d) in [
+        (&my, "loja", "mysql"),
+        (&ch, "loja", "clickhouse"),
+        (&lite, "main", "sqlite"),
+        (&pg_id, "public", "postgres"),
+    ] {
+        let copy = json!({
+            "sourceId": pg_id, "sourceSchema": "loja", "tables": ["copia_origem"],
+            "targetId": id, "targetSchema": schema, "mode": "create"
+        });
+        let mut dry = copy.clone();
+        dry["dryRun"] = json!(true);
+        let r = pg.svc.call("copyTables", dry).await.unwrap();
+        assert!(
+            r[0]["result"]["error"].is_null(),
+            "{d}: {}",
+            r[0]["result"]["error"]
+        );
+        assert!(r[0]["result"]["statements"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("CREATE TABLE"));
+        let r = pg.svc.call("copyTables", copy.clone()).await.unwrap();
+        let res = &r[0]["result"];
+        assert!(res["error"].is_null(), "{d}: {}", res["error"]);
+        assert_eq!(res["rows"], 1203, "{d}");
+        let full = format!("{schema}.copia_origem");
+        assert_eq!(pg.count(id, &full).await, 1203, "{d}");
+        let row = pg
+            .first(id, &format!("SELECT sum(valor), max(nome) FROM {full}"))
+            .await;
+        assert_eq!(
+            sum(&row[0]),
+            (1..=1203).map(|g| g as f64 * 1.25).sum::<f64>(),
+            "{d}"
+        );
+        let quoted = pg
+            .first(id, &format!("SELECT nome, obs FROM {full} WHERE id = 7"))
+            .await;
+        assert_eq!(text_of(&quoted[0]), "nome 7 com 'aspas' e \\ barra", "{d}");
+        let nulls = pg
+            .first(
+                id,
+                &format!("SELECT count(*) FROM {full} WHERE obs IS NULL"),
+            )
+            .await;
+        assert_eq!(text_of(&nulls[0]), "401", "{d}");
+        // Creating it again is refused before anything runs.
+        let r = pg.svc.call("copyTables", copy.clone()).await.unwrap();
+        let msg = r[0]["result"]["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(msg.starts_with("Já existe copia_origem"), "{d}: {msg}");
+        assert_eq!(pg.count(id, &full).await, 1203, "{d}");
+        // Append doubles, replace puts it back.
+        let mut append = copy.clone();
+        append["mode"] = json!("append");
+        let r = pg.svc.call("copyTables", append).await.unwrap();
+        if d == "clickhouse" {
+            assert!(
+                r[0]["result"]["error"].is_null(),
+                "{d}: {}",
+                r[0]["result"]["error"]
+            );
+            assert_eq!(pg.count(id, &full).await, 2406, "{d}");
+        } else {
+            // The primary key refuses the repeated rows, and nothing is added.
+            assert!(!r[0]["result"]["error"].is_null(), "{d}");
+            assert_eq!(pg.count(id, &full).await, 1203, "{d}");
+        }
+        let mut replace = copy.clone();
+        replace["mode"] = json!("replace");
+        let r = pg.svc.call("copyTables", replace).await.unwrap();
+        assert!(
+            r[0]["result"]["error"].is_null(),
+            "{d}: {}",
+            r[0]["result"]["error"]
+        );
+        assert_eq!(pg.count(id, &full).await, 1203, "{d}");
+        pg.exec(id, &format!("DROP TABLE {full}")).await;
+    }
+    // And back from MySQL to PostgreSQL.
+    pg.exec(&my, "DROP TABLE IF EXISTS loja.copia_my").await;
+    pg.exec(&my, "CREATE TABLE loja.copia_my (id int unsigned PRIMARY KEY, flag tinyint(1), quando datetime(3), nome varchar(10), bits blob)").await;
+    pg.exec(&my, "INSERT INTO loja.copia_my VALUES (1, 1, '2024-05-06 07:08:09.123', 'á', x'00ff'), (2, 0, NULL, NULL, NULL)").await;
+    let r = pg
+        .svc
+        .call(
+            "copyTables",
+            json!({
+                "sourceId": my, "sourceSchema": "loja", "tables": ["copia_my"],
+                "targetId": pg_id, "targetSchema": "loja", "mode": "create"
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        r[0]["result"]["error"].is_null(),
+        "{}",
+        r[0]["result"]["error"]
+    );
+    let row = pg
+        .first(
+            &pg_id,
+            "SELECT flag, quando, nome, encode(bits, 'hex') FROM loja.copia_my WHERE id = 1",
+        )
+        .await;
+    assert_eq!(row[0], json!(true));
+    assert!(
+        text_of(&row[1]).starts_with("2024-05-06 07:08:09.123"),
+        "{:?}",
+        row[1]
+    );
+    assert_eq!(text_of(&row[2]), "á");
+    assert_eq!(text_of(&row[3]), "00ff");
+    pg.exec(&pg_id, "DROP TABLE loja.copia_my").await;
+    pg.exec(&my, "DROP TABLE loja.copia_my").await;
+    pg.exec(&pg_id, "DROP TABLE loja.copia_origem").await;
+}

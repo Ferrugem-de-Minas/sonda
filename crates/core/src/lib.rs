@@ -8,6 +8,7 @@ pub mod export;
 pub mod model;
 pub mod service;
 pub mod split;
+pub mod transfer;
 pub mod tunnel;
 
 pub use service::Service;

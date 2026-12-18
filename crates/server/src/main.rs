@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -113,6 +113,8 @@ async fn main() {
     let router = Router::new()
         .route("/api/rpc/{method}", post(rpc))
         .route("/api/export", post(export))
+        // CSV imports arrive in the request body.
+        .layer(DefaultBodyLimit::max(256 << 20))
         .fallback_service(static_files)
         .with_state(app);
 

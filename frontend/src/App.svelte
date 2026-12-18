@@ -12,6 +12,8 @@
   import SettingsDialog from './components/SettingsDialog.svelte';
   import SessionsTabView from './components/SessionsTabView.svelte';
   import TableDesignView from './components/TableDesignView.svelte';
+  import ImportDialog from './components/ImportDialog.svelte';
+  import CopyDialog from './components/CopyDialog.svelte';
   import { applyTheme } from './lib/themes';
   import Icon from './components/Icon.svelte';
 
@@ -221,6 +223,10 @@
   <VariablesDialog names={app.dialog.names} values={app.dialog.values} resolve={app.dialog.resolve} />
 {:else if app.dialog?.kind === 'settings'}
   <SettingsDialog />
+{:else if app.dialog?.kind === 'import'}
+  {#key app.dialog}<ImportDialog connId={app.dialog.connId} schema={app.dialog.schema} table={app.dialog.table} />{/key}
+{:else if app.dialog?.kind === 'copy'}
+  {#key app.dialog}<CopyDialog connId={app.dialog.connId} schema={app.dialog.schema} tables={app.dialog.tables} />{/key}
 {/if}
 
 {#if app.toast}

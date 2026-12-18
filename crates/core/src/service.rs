@@ -20,6 +20,7 @@ use crate::edit::{self, RowChange, SaveResult};
 use crate::export::{self, ExportFormat};
 use crate::model::*;
 use crate::split::{self, Dialect};
+use crate::transfer;
 
 struct Open {
     pool: Pool,
@@ -166,6 +167,17 @@ pub struct ExportArg {
     pub format: ExportFormat,
     /// Target of `INSERT INTO` in the SQL format, already quoted.
     pub table: Option<String>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvPreviewArg {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    #[ts(as = "Option<transfer::CsvOptions>", optional)]
+    pub options: transfer::CsvOptions,
 }
 
 #[derive(Deserialize, TS)]
@@ -876,6 +888,30 @@ rpc_methods! {
     }
     "designTable" => |s, a: DesignArg| -> design::DesignResult {
         s.design_table(a).await?
+    }
+    "csvPreview" => |s, a: CsvPreviewArg| -> transfer::CsvPreview {
+        let d = s.pool(&a.id).await?.pool.dialect();
+        transfer::preview(&a.text, &a.options, d, 50).map_err(|e| anyhow!(e))?
+    }
+    "importCsv" => |s, a: transfer::ImportArg| -> transfer::TransferResult {
+        let open = s.pool(&a.id).await?;
+        if open.config.read_only && !a.dry_run {
+            return Err(anyhow!("Conexão somente leitura: nada foi importado."));
+        }
+        transfer::import_csv(&open.pool, &a).await?
+    }
+    "copyTables" => |s, a: transfer::CopyArg| -> Vec<transfer::CopyTableResult> {
+        let src = s.pool(&a.source_id).await?;
+        let dst = s.pool(&a.target_id).await?;
+        if dst.config.read_only && !a.dry_run {
+            return Err(anyhow!("A conexão de destino é somente leitura: nada foi copiado."));
+        }
+        let mut out = vec![];
+        for t in &a.tables {
+            let result = transfer::copy_table(&src.pool, &dst.pool, &a, t).await;
+            out.push(transfer::CopyTableResult { table: t.clone(), result });
+        }
+        out
     }
     "cancel" => |s, a: SessionArg| -> () {
         let key = format!("{}\u{1}{}", a.id, a.session);
