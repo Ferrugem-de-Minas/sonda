@@ -345,10 +345,42 @@ async fn execute_on<S: DriverSession>(
     }
     match res {
         Err(e) => rs.error = Some(e),
-        Ok(()) => s.complete_columns(&sql, &mut rs).await,
+        Ok(()) => {
+            // A query that found nothing still has columns; ask for them so
+            // the grid shows its header rather than "command done".
+            let probe =
+                !rs.is_query && rs.columns.is_empty() && may_return_rows(&stmt.text, dialect);
+            if probe {
+                rs.is_query = true;
+            }
+            s.complete_columns(&sql, &mut rs).await;
+            if probe {
+                if rs.columns.is_empty() {
+                    rs.is_query = false;
+                } else {
+                    rs.rows_affected = None;
+                }
+            }
+        }
     }
     rs.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
     rs
+}
+
+/// Whether a statement may give rows back, so an empty answer still has columns to show.
+fn may_return_rows(stmt: &str, dialect: Dialect) -> bool {
+    let kw = split::leading_keyword(stmt, dialect);
+    if matches!(
+        kw.as_str(),
+        "SELECT" | "WITH" | "VALUES" | "TABLE" | "SHOW" | "PRAGMA" | "DESCRIBE" | "DESC"
+    ) {
+        return true;
+    }
+    matches!(kw.as_str(), "INSERT" | "UPDATE" | "DELETE" | "MERGE")
+        && split::strip_comments(stmt, dialect)
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w == "returning")
 }
 
 /// Whether a statement can be wrapped to fetch only one page of rows.

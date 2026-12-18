@@ -2143,3 +2143,48 @@ async fn users_permissions_and_server_panel() {
         .unwrap();
     assert_eq!(r["done"], json!(false));
 }
+
+#[tokio::test]
+async fn an_empty_answer_still_has_its_columns() {
+    let file = temp_dir().join("vazio.sqlite");
+    std::fs::write(&file, b"").unwrap();
+    let lite = Db::open(json!({
+        "id": "", "name": "lite", "driver": "sqlite", "host": "", "database": "", "user": "",
+        "savePassword": false, "file": file.to_string_lossy(), "readOnly": false
+    }))
+    .await;
+    let mut dbs = vec![("sqlite", lite)];
+    if enabled() {
+        dbs.push(("postgres", Db::pg(55432, false).await));
+        dbs.push(("mysql", Db::mysql().await));
+        dbs.push(("clickhouse", Db::clickhouse(false).await));
+    }
+    for (name, db) in &dbs {
+        let rs = db
+            .run("select 1 as a, 'x' as b where 1 = 0", no_schema())
+            .await;
+        let r = &rs[0];
+        assert!(r["error"].is_null(), "{name}: {}", r["error"]);
+        assert_eq!(r["isQuery"], json!(true), "{name}");
+        let names: Vec<&str> = r["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["a", "b"], "{name}");
+        assert!(r["rows"].as_array().unwrap().is_empty());
+    }
+    // A change with no rows back stays a change.
+    let lite = &dbs[0].1;
+    lite.run("create table t (id integer primary key)", no_schema())
+        .await;
+    let r = &lite.run("delete from t where 1 = 0", no_schema()).await[0];
+    assert_eq!(r["isQuery"], json!(false));
+    assert_eq!(r["rowsAffected"], json!(0));
+    let r = &lite
+        .run("delete from t where 1 = 0 returning id", no_schema())
+        .await[0];
+    assert_eq!(r["isQuery"], json!(true));
+    assert_eq!(r["columns"][0]["name"], json!("id"));
+}
