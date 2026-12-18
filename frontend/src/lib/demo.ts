@@ -94,7 +94,7 @@ function details(name: string): TableDetails {
           .map((c) => `    ${c.name} ${c.dataType}${c.extra ? ' ' + c.extra : ''}${c.default ? ' DEFAULT ' + c.default : ''}${c.nullable ? '' : ' NOT NULL'}`)
           .concat(constraints.map((c) => `    CONSTRAINT ${c.name} ${c.definition}`))
           .join(',\n')}\n);\n${indexes.filter((i) => !i.primary).map((i) => i.definition + ';').join('\n')}`;
-  return { schema: 'loja', name, kind: t.kind, comment: t.comment, columns, indexes, constraints, ddl, rowEstimate: t.kind === 'view' ? null : t.rows.length, sizeBytes: t.rows.length * 180 + 16384 };
+  return { schema: 'loja', name, kind: t.kind, comment: t.comment, columns, indexes, constraints, ddl, rowEstimate: t.kind === 'view' ? null : t.rows.length, sizeBytes: t.rows.length * 180 + 16384, engine: null };
 }
 
 function cmp(a: Cell, b: Cell) {
@@ -270,7 +270,7 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
     case 'table':
       await wait(140);
       if (!T().find((x) => x.name === p.name)) {
-        return { schema: p.schema, name: p.name, kind: 'function', comment: null, columns: [], indexes: [], constraints: [], ddl: `CREATE OR REPLACE FUNCTION loja.${p.name}(p_cliente bigint)\n RETURNS numeric\n LANGUAGE sql\n STABLE\nAS $function$\n  SELECT coalesce(sum(total), 0) FROM loja.pedidos WHERE cliente_id = p_cliente;\n$function$;`, rowEstimate: null, sizeBytes: null };
+        return { schema: p.schema, name: p.name, kind: 'function', comment: null, columns: [], indexes: [], constraints: [], ddl: `CREATE OR REPLACE FUNCTION loja.${p.name}(p_cliente bigint)\n RETURNS numeric\n LANGUAGE sql\n STABLE\nAS $function$\n  SELECT coalesce(sum(total), 0) FROM loja.pedidos WHERE cliente_id = p_cliente;\n$function$;`, rowEstimate: null, sizeBytes: null, engine: null };
       }
       return details(p.name);
     case 'completion': {

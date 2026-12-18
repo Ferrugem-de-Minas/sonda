@@ -1,10 +1,23 @@
-import type { ResultSet } from './types';
+import type { ResultSet, RpcMethods } from './types';
 
 export const isDemo = import.meta.env.MODE === 'demo';
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-/** One entry point for every backend call: Tauri command, web server or demo. */
-export async function rpc<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+type Method = keyof RpcMethods;
+type Params<M extends Method> = RpcMethods[M]['params'];
+type Result<M extends Method> = RpcMethods[M]['result'];
+
+/**
+ * One entry point for every backend call: Tauri command, web server or demo.
+ * Method names, parameters and results are the ones the Rust side declares
+ * (generated/rpc.ts), so a mismatch fails the type check.
+ */
+export async function rpc<M extends Method>(
+  method: M,
+  ...args: [keyof Params<M>] extends [symbol] ? [params?: Params<M>] : [params: Params<M>]
+): Promise<Result<M>> {
+  const params = (args[0] ?? {}) as Record<string, unknown>;
+  type T = Result<M>;
   if (isDemo) {
     const { demoRpc } = await import('./demo');
     return (await demoRpc(method, params)) as T;

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "types": "cd .. && cargo test -q -p sonda-core --lib",
     "build": "vite build",
     "build:demo": "vite build --mode demo --outDir dist-demo",
     "check": "svelte-check --tsconfig ./tsconfig.json"

@@ -15,9 +15,11 @@
 
 use serde::Serialize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum Dialect {
+    #[default]
     Postgres,
     Mysql,
     Sqlite,
@@ -33,7 +35,8 @@ fn hash_comment(dialect: Dialect, next: char) -> bool {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, ts_rs::TS)]
+#[ts(export)]
 pub struct Statement {
     pub text: String,
     /// UTF-16 offset of the first character of the statement.
@@ -98,14 +101,9 @@ impl<'a> Splitter<'a> {
     }
 
     fn starts_with_ci(&self, i: usize, word: &str) -> bool {
-        let mut k = i;
-        for w in word.chars() {
-            if !self.at(k).eq_ignore_ascii_case(&w) {
-                return false;
-            }
-            k += 1;
-        }
-        true
+        word.chars()
+            .enumerate()
+            .all(|(k, w)| self.at(i + k).eq_ignore_ascii_case(&w))
     }
 
     fn push(&mut self, from: usize, to: usize) {

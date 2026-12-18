@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, formatCount, quoteIdent } from '../lib/state.svelte';
-  import type { ConnectionConfig, ObjectInfo } from '../lib/types';
+  import type { ObjectInfo, SavedConnection } from '../lib/types';
   import Icon from './Icon.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
 
@@ -26,7 +26,7 @@
     app.expanded[key] = open ?? !app.expanded[key];
   }
 
-  async function clickConnection(c: ConnectionConfig) {
+  async function clickConnection(c: SavedConnection) {
     const key = `c:${c.id}`;
     app.activeConnId = c.id;
     if (!app.servers[c.id]) {
@@ -60,14 +60,14 @@
     return list.filter((o) => kinds.includes(o.kind) && (!filter || o.name.toLowerCase().includes(filter)));
   }
 
-  function selectSql(c: ConnectionConfig, schema: string, name: string) {
+  function selectSql(c: SavedConnection, schema: string, name: string) {
     const d = app.tableCache[`${c.id}|${schema}|${name}`];
     const cols = d?.columns.length ? d.columns.map((x) => quoteIdent(x.name, c.driver)).join(', ') : '*';
     const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(name, c.driver)}`;
     return `SELECT ${cols}\nFROM ${q}\nLIMIT 100;`;
   }
 
-  function connMenu(e: MouseEvent, c: ConnectionConfig) {
+  function connMenu(e: MouseEvent, c: SavedConnection) {
     e.preventDefault();
     const on = !!app.servers[c.id];
     menu = {
@@ -86,11 +86,11 @@
   }
 
   let confirming = $state<string | null>(null);
-  function confirmDelete(c: ConnectionConfig) {
+  function confirmDelete(c: SavedConnection) {
     confirming = c.id;
   }
 
-  function objectMenu(e: MouseEvent, c: ConnectionConfig, schema: string, o: ObjectInfo) {
+  function objectMenu(e: MouseEvent, c: SavedConnection, schema: string, o: ObjectInfo) {
     e.preventDefault();
     const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
     const items: (MenuItem | '-')[] = [];
@@ -114,7 +114,7 @@
     menu = { x: e.clientX, y: e.clientY, items };
   }
 
-  function schemaMenu(e: MouseEvent, c: ConnectionConfig, schema: string) {
+  function schemaMenu(e: MouseEvent, c: SavedConnection, schema: string) {
     e.preventDefault();
     menu = {
       x: e.clientX,

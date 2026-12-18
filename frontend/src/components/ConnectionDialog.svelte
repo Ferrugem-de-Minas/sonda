@@ -1,10 +1,10 @@
 <script lang="ts">
   import { app } from '../lib/state.svelte';
   import { rpc, isTauri, isDemo } from '../lib/api';
-  import type { ConnectionConfig, Dialect, ServerInfo } from '../lib/types';
+  import type { ConnectionConfig, Dialect, SavedConnection, ServerInfo } from '../lib/types';
   import Icon from './Icon.svelte';
 
-  let { config }: { config: Partial<ConnectionConfig> | null } = $props();
+  let { config }: { config: Partial<SavedConnection> | null } = $props();
 
   const COLORS = ['#6273f2', '#4fc1c6', '#f7e463', '#ef5a3c', '#5ccf8e', '#c084fc', '#f59e0b', null];
   const DEFAULT_PORT: Record<Dialect, number | null> = { postgres: 5432, mysql: 3306, sqlite: null, clickhouse: 8123 };
@@ -118,10 +118,9 @@
     }
   }
 
-  function payload(): Partial<ConnectionConfig> {
-    const p: Partial<ConnectionConfig> = { ...form, password: form.password || null };
-    if (!p.name?.trim()) p.name = form.driver === 'sqlite' ? (form.file?.split(/[\\/]/).pop() ?? 'SQLite') : `${form.database || form.host}`;
-    if (!p.id) delete p.id;
+  function payload(): ConnectionConfig {
+    const p: ConnectionConfig = { ...form, password: form.password || null };
+    if (!p.name.trim()) p.name = form.driver === 'sqlite' ? (form.file?.split(/[\\/]/).pop() ?? 'SQLite') : `${form.database || form.host}`;
     return p;
   }
 
@@ -129,7 +128,7 @@
     testing = true;
     test = null;
     try {
-      const info = await rpc<ServerInfo>('testConnection', payload() as Record<string, unknown>);
+      const info = await rpc('testConnection', payload());
       test = { ok: true, text: `Conectou. ${info.version}` };
     } catch (e) {
       test = { ok: false, text: String((e as Error).message ?? e) };

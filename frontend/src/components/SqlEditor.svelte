@@ -106,7 +106,7 @@
       const text = view.state.doc.toString();
       const my = ++splitSeq;
       try {
-        const list = await rpc<Statement[]>('split', { sql: text, dialect });
+        const list = await rpc('split', { sql: text, dialect });
         if (my === splitSeq && view && view.state.doc.toString() === text) view.dispatch({ effects: setStatements.of(list) });
       } catch {
         /* keep previous */

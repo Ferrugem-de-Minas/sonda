@@ -1,5 +1,5 @@
 import { rpc, exportCsv } from './api';
-import type { ConnectionConfig, ObjectInfo, ResultSet, SchemaInfo, ServerInfo, TableDetails } from './types';
+import type { ConnectionConfig, ObjectInfo, SavedConnection, ResultSet, SchemaInfo, ServerInfo, TableDetails } from './types';
 
 export interface SqlTab {
   id: string;
@@ -70,7 +70,7 @@ export function quoteIdent(name: string, driver: string | undefined) {
 }
 
 class AppState {
-  connections = $state<ConnectionConfig[]>([]);
+  connections = $state<SavedConnection[]>([]);
   servers = $state<Record<string, ServerInfo>>({});
   connecting = $state<Record<string, boolean>>({});
   connectErrors = $state<Record<string, string>>({});
@@ -89,7 +89,7 @@ class AppState {
   theme = $state<'dark' | 'light'>(store('sonda.theme', 'dark'));
   history = $state<HistoryItem[]>(store('sonda.history', []));
   toast = $state<{ text: string; tone: 'ok' | 'error' | 'info'; id: number } | null>(null);
-  dialog = $state<{ kind: 'connection'; config: Partial<ConnectionConfig> | null } | { kind: 'password'; connId: string } | null>(null);
+  dialog = $state<{ kind: 'connection'; config: Partial<SavedConnection> | null } | { kind: 'password'; connId: string } | null>(null);
   rowLimit = $state<number>(store('sonda.rowLimit', 1000));
 
   get activeTab(): Tab | null {
@@ -116,11 +116,11 @@ class AppState {
   // ------------------------------------------------------------ connections
 
   async loadConnections() {
-    this.connections = await rpc<ConnectionConfig[]>('listConnections');
+    this.connections = await rpc('listConnections');
   }
 
-  async saveConnection(cfg: Partial<ConnectionConfig>) {
-    const saved = await rpc<ConnectionConfig>('saveConnection', cfg as Record<string, unknown>);
+  async saveConnection(cfg: ConnectionConfig) {
+    const saved = await rpc('saveConnection', cfg);
     const i = this.connections.findIndex((c) => c.id === saved.id);
     if (i >= 0) this.connections[i] = saved;
     else this.connections.push(saved);
@@ -145,7 +145,7 @@ class AppState {
     this.connecting[id] = true;
     delete this.connectErrors[id];
     try {
-      const info = await rpc<ServerInfo>('connect', { id, password: password ?? null });
+      const info = await rpc('connect', { id, password: password ?? null });
       this.servers[id] = info;
       this.activeConnId = id;
       this.expanded[`c:${id}`] = true;
@@ -169,7 +169,7 @@ class AppState {
   }
 
   async loadSchemas(id: string) {
-    const list = await rpc<SchemaInfo[]>('schemas', { id });
+    const list = await rpc('schemas', { id });
     this.schemas[id] = list;
     // Open the most useful schema straight away.
     const info = this.servers[id];
@@ -189,7 +189,7 @@ class AppState {
     if (!force && Array.isArray(this.objects[key])) return;
     this.objects[key] = 'loading';
     try {
-      this.objects[key] = await rpc<ObjectInfo[]>('objects', { id, schema });
+      this.objects[key] = await rpc('objects', { id, schema });
     } catch (e) {
       this.objects[key] = { error: String((e as Error).message ?? e) };
     }
@@ -198,7 +198,7 @@ class AppState {
 
   async loadCompletion(id: string, schema: string) {
     try {
-      this.completion[`${id}|${schema}`] = await rpc<Record<string, string[]>>('completion', { id, schema });
+      this.completion[`${id}|${schema}`] = await rpc('completion', { id, schema });
     } catch {
       /* autocomplete is optional */
     }
@@ -207,7 +207,7 @@ class AppState {
   async tableDetails(id: string, schema: string, name: string, force = false) {
     const key = `${id}|${schema}|${name}`;
     if (!force && this.tableCache[key]) return this.tableCache[key];
-    const d = await rpc<TableDetails>('table', { id, schema, name });
+    const d = await rpc('table', { id, schema, name });
     this.tableCache[key] = d;
     return d;
   }
@@ -303,7 +303,7 @@ class AppState {
         ? { sql: selection.text, mode: 'all', base: selection.from, cursor: 0 }
         : { sql: tab.sql, mode, cursor, base: 0 };
     try {
-      const r = await rpc<{ results: ResultSet[] }>('query', {
+      const r = await rpc('query', {
         id: tab.connId,
         session: tab.id,
         schema: this.sqlSchema(tab),
@@ -333,7 +333,7 @@ class AppState {
     if (!rs || !rs.truncated || tab.running) return;
     tab.running = true;
     try {
-      const r = await rpc<{ results: ResultSet[] }>('query', {
+      const r = await rpc('query', {
         id: tab.connId,
         session: tab.id,
         schema: this.sqlSchema(tab),
@@ -405,7 +405,7 @@ class AppState {
 
   async loadTableData(tab: TableTab, append = false) {
     const offset = append && tab.data ? tab.data.offset + tab.data.rows.length : 0;
-    const r = await rpc<{ results: ResultSet[] }>('query', {
+    const r = await rpc('query', {
       id: tab.connId,
       session: `data-${tab.id}`,
       sql: this.tableSql(tab),
