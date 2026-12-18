@@ -8,18 +8,39 @@ App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
 - Conexões salvas com cor, modo somente leitura, SSL e colar URL
   (`postgres://…`, `mysql://…`, `clickhouse://…` ou `https://…:8443`, caminho
   de arquivo SQLite).
+- Túnel SSH por senha ou chave privada. A chave do servidor SSH fica guardada
+  na primeira conexão; se ela mudar, o Sonda recusa conectar.
 - Árvore de objetos: esquemas, tabelas, tabelas particionadas, views, views
   materializadas, dicionários do ClickHouse, funções, procedures e sequências,
-  com contagem estimada.
+  com contagem estimada. Pelo menu: gerar SELECT, INSERT, UPDATE, DELETE e
+  DDL; renomear, esvaziar e excluir, sempre mostrando o SQL antes.
 - Aba de tabela: dados com filtro `WHERE` e `ORDER BY`, colunas, índices,
   restrições e DDL.
+- Edição na grade (PostgreSQL, MySQL e SQLite): editar células, incluir,
+  duplicar e excluir linhas, ver o SQL antes de salvar. Tudo vai numa
+  transação, e nada é salvo se um comando mudar zero ou mais de uma linha.
+  Usa a chave primária, ou um índice único de colunas não nulas.
+- Grade: ordenar pelo cabeçalho no banco, filtrar pelo valor da célula, abrir
+  a linha da chave estrangeira, ver um registro por vez, soma, média, mínimo e
+  máximo da seleção, copiar como CSV, JSON, SQL INSERT ou Markdown.
 - Editor SQL (CodeMirror 6): executa o comando sob o cursor (Ctrl+Enter), a
   seleção ou o script inteiro (Ctrl+Shift+Enter), autocompleta tabelas e
   colunas do esquema escolhido, sublinha o ponto do erro e guarda histórico.
-- Grade virtualizada: carrega de 1.000 em 1.000, copia células, abre valores
-  longos.
-- Exporta para CSV o resultado completo, não só as linhas na tela.
+  Formata o SQL (Ctrl+Shift+F), abre e salva arquivos `.sql` (Ctrl+O, Ctrl+S),
+  pergunta o valor de variáveis `:nome` e `${nome}` e tem modelos de código
+  (`sel`, `join`, `upd`, `cte`…).
+- Transações: modo automático ou manual por editor. No manual, as alterações
+  esperam Confirmar ou Desfazer, e o Sonda avisa antes de fechar a aba.
+- Plano de execução (Ctrl+E): no PostgreSQL vira uma árvore com o tempo de
+  cada etapa e a mais lenta em destaque; MySQL, SQLite e ClickHouse também.
+- Sessões do servidor: lista quem está conectado e o que está rodando, com
+  cancelar consulta e encerrar sessão (PostgreSQL, MySQL e ClickHouse).
+- Exporta o resultado completo, não só as linhas na tela, em CSV, TSV, JSON,
+  SQL INSERT ou Markdown.
 - Cancela consultas em andamento (PostgreSQL, MySQL e ClickHouse).
+- Aparência: oito temas (Noite, Dia, Grafite, Floresta, Ameixa, Papel, Areia e
+  Alto contraste) ou automático pelo sistema, tamanho do texto do editor e da
+  grade e densidade das linhas, em Ctrl+, ou na engrenagem.
 
 ## Rodar em desenvolvimento
 
@@ -60,7 +81,7 @@ da Apple e da Microsoft) e passe-os ao passo "Build installers".
 
 ```sh
 cargo test -p sonda-core --lib     # divisão de scripts, aspas, paginação
-docker compose -f dev/docker-compose.yml up -d --wait
+docker compose -f dev/docker-compose.yml up -d --wait   # inclui um servidor SSH na porta 52222
 SONDA_TEST_DATABASES=1 cargo test -p sonda-core --test databases -- --test-threads=1
 ```
 

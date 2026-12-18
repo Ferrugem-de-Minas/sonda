@@ -1,6 +1,5 @@
 //! MySQL and MariaDB.
 
-use std::io::Write;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
@@ -10,7 +9,7 @@ use sqlx::pool::PoolConnection;
 use sqlx::{Column, Either, Executor, Row, TypeInfo, ValueRef};
 
 use super::sqlx_util::{db_error, friendly};
-use super::{csv_cell, group_columns, quote_ident, Driver, DriverSession};
+use super::{group_columns, quote_ident, Driver, DriverSession, RowSink};
 use crate::model::*;
 use crate::split::Dialect;
 
@@ -177,29 +176,27 @@ impl DriverSession for Session {
         Ok(())
     }
 
-    async fn export_csv<W: Write + Send>(
-        &mut self,
-        sql: &str,
-        out: &mut csv::Writer<W>,
-    ) -> Result<u64> {
+    async fn export(&mut self, sql: &str, sink: &mut dyn RowSink) -> Result<u64> {
         // Values go through the same conversion as the grid, so the file
         // matches what the user saw.
         let mut n = 0;
+        let mut cols: Vec<ColumnInfo> = vec![];
         let mut s = sqlx::raw_sql(sql).fetch(&mut *self.0);
         while let Some(row) = s.try_next().await? {
             if n == 0 {
-                out.write_record(row.columns().iter().map(|c| c.name()))?;
+                cols = row.columns().iter().map(column_info).collect();
+                sink.header(&cols)?;
             }
             let mut rec = Vec::with_capacity(row.len());
-            for (i, c) in row.columns().iter().enumerate() {
+            for (i, col) in cols.iter().enumerate() {
                 if row.try_get_raw(i)?.is_null() {
-                    rec.push(String::new());
+                    rec.push(serde_json::Value::Null);
                     continue;
                 }
                 let b: Vec<u8> = row.try_get_unchecked(i)?;
-                rec.push(csv_cell(&value(&column_info(c), &b)));
+                rec.push(value(col, &b));
             }
-            out.write_record(&rec)?;
+            sink.row(&rec)?;
             n += 1;
         }
         Ok(n)

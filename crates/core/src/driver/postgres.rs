@@ -6,7 +6,6 @@
 //! relkind, attributes with pg_get_expr defaults, constraints, indexes) and
 //! PostgreServerExtensionBase (version-dependent columns). See NOTICE.
 
-use std::io::Write;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -17,7 +16,7 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::{Column, Either, Executor, Row, TypeInfo, ValueRef};
 
 use super::sqlx_util::{db_error, friendly};
-use super::{group_columns, quote_ident, Driver, DriverSession, WRAP_PREFIX};
+use super::{group_columns, quote_ident, Driver, DriverSession, RowSink, WRAP_PREFIX};
 use crate::model::*;
 use crate::split::Dialect;
 
@@ -224,28 +223,26 @@ impl DriverSession for Session {
         Ok(())
     }
 
-    async fn export_csv<W: Write + Send>(
-        &mut self,
-        sql: &str,
-        out: &mut csv::Writer<W>,
-    ) -> Result<u64> {
-        // Values are the server's text, exactly as the grid shows them.
+    async fn export(&mut self, sql: &str, sink: &mut dyn RowSink) -> Result<u64> {
         let mut n = 0;
+        let mut cols: Vec<ColumnInfo> = vec![];
         let mut s = sqlx::raw_sql(sql).fetch(&mut *self.0);
         while let Some(row) = s.try_next().await? {
             if n == 0 {
-                out.write_record(row.columns().iter().map(|c| c.name()))?;
+                cols = row.columns().iter().map(column_info).collect();
+                sink.header(&cols)?;
             }
             let mut rec = Vec::with_capacity(row.len());
-            for i in 0..row.len() {
+            for (i, col) in cols.iter().enumerate() {
                 let v = row.try_get_raw(i)?;
                 rec.push(if v.is_null() {
-                    String::new()
+                    serde_json::Value::Null
                 } else {
-                    v.as_str().map_err(sqlx::Error::Decode)?.to_string()
+                    let s = v.as_str().map_err(sqlx::Error::Decode)?;
+                    text_to_json(&col.kind, &col.type_name, s)
                 });
             }
-            out.write_record(&rec)?;
+            sink.row(&rec)?;
             n += 1;
         }
         Ok(n)
@@ -253,6 +250,21 @@ impl DriverSession for Session {
 
     fn close_on_drop(&mut self) {
         self.0.close_on_drop()
+    }
+}
+
+fn column_info(c: &sqlx::postgres::PgColumn) -> ColumnInfo {
+    let ti = c.type_info();
+    // Extension types (citext, hstore, PostGIS…) have no built-in
+    // name; keep the oid so complete_columns() can ask the server.
+    let t = match (ti.name(), ti.oid()) {
+        ("?", Some(oid)) => format!("oid:{}", oid.0),
+        (n, _) => n.to_string(),
+    };
+    ColumnInfo {
+        name: c.name().to_string(),
+        kind: kind_of(&t),
+        type_name: t,
     }
 }
 
@@ -276,24 +288,7 @@ async fn run(
                 rs.is_query = true;
                 rs.rows_affected = None;
                 if rs.columns.is_empty() {
-                    rs.columns = row
-                        .columns()
-                        .iter()
-                        .map(|c| {
-                            let ti = c.type_info();
-                            // Extension types (citext, hstore, PostGIS…) have no built-in
-                            // name; keep the oid so complete_columns() can ask the server.
-                            let t = match (ti.name(), ti.oid()) {
-                                ("?", Some(oid)) => format!("oid:{}", oid.0),
-                                (n, _) => n.to_string(),
-                            };
-                            ColumnInfo {
-                                name: c.name().to_string(),
-                                kind: kind_of(&t),
-                                type_name: t,
-                            }
-                        })
-                        .collect();
+                    rs.columns = row.columns().iter().map(column_info).collect();
                 }
                 if rs.rows.len() >= limit {
                     rs.truncated = true;

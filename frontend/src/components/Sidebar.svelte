@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, formatCount, quoteIdent } from '../lib/state.svelte';
+  import { rpc } from '../lib/api';
   import type { ObjectInfo, SavedConnection } from '../lib/types';
   import Icon from './Icon.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
@@ -67,6 +68,112 @@
     return `SELECT ${cols}\nFROM ${q}\nLIMIT 100;`;
   }
 
+  // A column becomes a :name variable when it can be one, so running the
+  // generated statement asks for the values.
+  const param = (col: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(col) ? `:${col}` : '?');
+
+  async function generate(c: SavedConnection, schema: string, name: string, kind: 'insert' | 'update' | 'delete' | 'ddl') {
+    const d = await app.tableDetails(c.id, schema, name).catch(() => null);
+    if (!d) return app.notify('Não consegui ler as colunas dessa tabela.', 'error');
+    if (kind === 'ddl') {
+      app.newSqlTab(c.id, (d.ddl ?? '-- Sem DDL disponível para este objeto.').trim() + '\n', schema);
+      return;
+    }
+    const qi = (n: string) => quoteIdent(n, c.driver);
+    const q = `${qi(schema)}.${qi(name)}`;
+    const keys = d.columns.filter((x) => x.primaryKey).map((x) => x.name);
+    const where = keys.length ? keys.map((k) => `${qi(k)} = ${param(k)}`).join('\n  AND ') : '/* condição */';
+    let sql: string;
+    if (kind === 'insert') {
+      const cols = d.columns.filter((x) => !(x.default && /nextval|identity|auto_increment/i.test(x.default)) && !(x.extra && /identity|auto_increment|generated/i.test(x.extra)));
+      sql = `INSERT INTO ${q}\n  (${cols.map((x) => qi(x.name)).join(', ')})\nVALUES\n  (${cols.map((x) => param(x.name)).join(', ')});`;
+    } else if (kind === 'update') {
+      const set = d.columns.filter((x) => !keys.includes(x.name));
+      if (c.driver === 'clickhouse') sql = `ALTER TABLE ${q}\nUPDATE ${set.map((x) => `${qi(x.name)} = ${param(x.name)}`).join(',\n  ')}\nWHERE ${where};`;
+      else sql = `UPDATE ${q}\nSET ${set.map((x) => `${qi(x.name)} = ${param(x.name)}`).join(',\n    ')}\nWHERE ${where};`;
+    } else {
+      sql = c.driver === 'clickhouse' ? `ALTER TABLE ${q}\nDELETE WHERE ${where};` : `DELETE FROM ${q}\nWHERE ${where};`;
+    }
+    app.newSqlTab(c.id, sql + '\n', schema);
+  }
+
+  /** Runs one change from the tree in a session of its own, then reloads the schema. */
+  async function runChange(c: SavedConnection, schema: string, sql: string, done: string, gone?: string) {
+    const session = `tree-${Date.now()}`;
+    try {
+      await app.ensureConnected(c.id);
+      const r = await rpc('query', { id: c.id, session, sql, mode: 'exact', limit: 1 });
+      const rs = r.results[0];
+      if (rs?.error) throw new Error(rs.error.message);
+      if (gone) {
+        for (const t of app.tabs.filter((t) => t.kind === 'table' && t.connId === c.id && t.schema === schema && t.name === gone)) app.closeTab(t.id);
+        delete app.tableCache[`${c.id}|${schema}|${gone}`];
+      }
+      await app.loadObjects(c.id, schema, true);
+      app.notify(done, 'ok');
+    } catch (e) {
+      app.notify(String((e as Error).message ?? e), 'error');
+    } finally {
+      void rpc('closeSession', { id: c.id, session }).catch(() => {});
+    }
+  }
+
+  const DROP: Record<string, string> = { table: 'TABLE', partitioned: 'TABLE', view: 'VIEW', matview: 'MATERIALIZED VIEW', dictionary: 'DICTIONARY', foreign: 'FOREIGN TABLE' };
+  const NOUN: Record<string, string> = { table: 'a tabela', partitioned: 'a tabela', view: 'a view', matview: 'a view materializada', dictionary: 'o dicionário', foreign: 'a tabela estrangeira' };
+
+  function dropObject(c: SavedConnection, schema: string, o: ObjectInfo) {
+    const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
+    const what = c.driver === 'clickhouse' && o.kind === 'matview' ? 'VIEW' : DROP[o.kind];
+    const sql = `DROP ${what} ${q};`;
+    const tables = o.kind === 'table' || o.kind === 'partitioned';
+    app.confirm({
+      title: `Excluir ${o.name}?`,
+      body: `${NOUN[o.kind][0].toUpperCase() + NOUN[o.kind].slice(1)} sai do banco${tables ? ' com todos os dados' : ''}. Não dá para desfazer.${c.driver === 'postgres' ? ' Se outros objetos dependerem dela, o banco recusa.' : ''}`,
+      sql,
+      buttons: [{ label: 'Excluir', tone: 'danger', action: () => runChange(c, schema, sql, `${o.name} foi excluída.`, o.name) }],
+    });
+  }
+
+  function truncateObject(c: SavedConnection, schema: string, o: ObjectInfo) {
+    const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
+    const sql = c.driver === 'sqlite' ? `DELETE FROM ${q};` : `TRUNCATE TABLE ${q};`;
+    const n = o.rowEstimate ? ` (cerca de ${formatCount(o.rowEstimate)})` : '';
+    app.confirm({
+      title: `Esvaziar ${o.name}?`,
+      body: `Todas as linhas${n} são apagadas e a estrutura fica. Não dá para desfazer.`,
+      sql,
+      buttons: [{ label: 'Esvaziar', tone: 'danger', action: () => runChange(c, schema, sql, `${o.name} foi esvaziada.`) }],
+    });
+  }
+
+  function renameSql(c: SavedConnection, schema: string, o: ObjectInfo, to: string) {
+    const qi = (n: string) => quoteIdent(n, c.driver);
+    const q = `${qi(schema)}.${qi(o.name)}`;
+    if (c.driver === 'mysql' || c.driver === 'clickhouse')
+      return `RENAME ${o.kind === 'dictionary' ? 'DICTIONARY' : 'TABLE'} ${q} TO ${qi(schema)}.${qi(to)};`;
+    const what = c.driver === 'postgres' ? (o.kind === 'view' ? 'VIEW' : o.kind === 'matview' ? 'MATERIALIZED VIEW' : o.kind === 'foreign' ? 'FOREIGN TABLE' : 'TABLE') : 'TABLE';
+    return `ALTER ${what} ${q} RENAME TO ${qi(to)};`;
+  }
+
+  function renameObject(c: SavedConnection, schema: string, o: ObjectInfo) {
+    app.confirm({
+      title: `Renomear ${o.name}`,
+      body: 'Consultas, views e programas que usam o nome antigo deixam de funcionar.',
+      input: { label: 'Novo nome', value: o.name },
+      buttons: [
+        {
+          label: 'Renomear',
+          tone: 'primary',
+          action: (to) => {
+            to = to.trim();
+            if (!to || to === o.name) return;
+            return runChange(c, schema, renameSql(c, schema, o, to), `${o.name} agora se chama ${to}.`, o.name);
+          },
+        },
+      ],
+    });
+  }
+
   function connMenu(e: MouseEvent, c: SavedConnection) {
     e.preventDefault();
     const on = !!app.servers[c.id];
@@ -77,6 +184,7 @@
         { label: 'Novo editor SQL', icon: 'sql', hint: 'Ctrl T', action: () => app.newSqlTab(c.id) },
         on ? { label: 'Desconectar', icon: 'unplug', action: () => app.disconnect(c.id) } : { label: 'Conectar', icon: 'plug', action: () => clickConnection(c) },
         on ? { label: 'Atualizar', icon: 'refresh', action: () => app.loadSchemas(c.id) } : '-',
+        ...(on && c.driver !== 'sqlite' ? [{ label: 'Sessões do servidor', icon: 'activity', action: () => app.openSessions(c.id) }] : []),
         '-',
         { label: 'Editar conexão', icon: 'edit', action: () => (app.dialog = { kind: 'connection', config: { ...c } }) },
         { label: 'Duplicar', icon: 'copy', action: () => (app.dialog = { kind: 'connection', config: { ...c, id: '', name: c.name + ' (cópia)' } }) },
@@ -104,6 +212,14 @@
         const t = app.newSqlTab(c.id, `SELECT count(*) FROM ${q};`, schema);
         if (t) void app.run(t, 'all', 0);
       } });
+      items.push('-');
+      const writable = ['table', 'partitioned', 'foreign'].includes(o.kind);
+      if (writable) {
+        items.push({ label: 'Gerar INSERT', icon: 'snippet', action: () => generate(c, schema, o.name, 'insert') });
+        items.push({ label: 'Gerar UPDATE', icon: 'snippet', action: () => generate(c, schema, o.name, 'update') });
+        items.push({ label: 'Gerar DELETE', icon: 'snippet', action: () => generate(c, schema, o.name, 'delete') });
+      }
+      items.push({ label: 'Abrir DDL no editor', icon: 'braces', action: () => generate(c, schema, o.name, 'ddl') });
     } else {
       items.push({ label: 'Ver definição', icon: 'braces', action: () => app.openTable(c.id, schema, o.name, o.kind) });
     }
@@ -111,6 +227,12 @@
     items.push({ label: 'Copiar nome', icon: 'copy', action: () => navigator.clipboard?.writeText(q).catch(() => {}) });
     if (o.kind === 'matview' && c.driver === 'postgres')
       items.push({ label: 'Atualizar view materializada', icon: 'refresh', action: () => app.newSqlTab(c.id, `REFRESH MATERIALIZED VIEW ${q};`, schema) });
+    if (!c.readOnly && o.kind in DROP && !(o.kind === 'matview' && c.driver !== 'postgres' && c.driver !== 'clickhouse')) {
+      items.push('-');
+      if (o.kind !== 'dictionary' || c.driver === 'clickhouse') items.push({ label: 'Renomear…', icon: 'edit', action: () => renameObject(c, schema, o) });
+      if (o.kind === 'table' || o.kind === 'partitioned') items.push({ label: 'Esvaziar…', icon: 'undo', danger: true, action: () => truncateObject(c, schema, o) });
+      items.push({ label: 'Excluir…', icon: 'trash', danger: true, action: () => dropObject(c, schema, o) });
+    }
     menu = { x: e.clientX, y: e.clientY, items };
   }
 

@@ -1,6 +1,5 @@
 //! SQLite.
 
-use std::io::Write;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -11,7 +10,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRo
 use sqlx::{Column, Either, Executor, Row, TypeInfo, ValueRef};
 
 use super::sqlx_util::{db_error, friendly};
-use super::{csv_cell, group_columns, quote_ident, Driver, DriverSession};
+use super::{group_columns, quote_ident, Driver, DriverSession, RowSink};
 use crate::model::*;
 use crate::split::Dialect;
 
@@ -149,22 +148,19 @@ impl DriverSession for Session {
         Ok(())
     }
 
-    async fn export_csv<W: Write + Send>(
-        &mut self,
-        sql: &str,
-        out: &mut csv::Writer<W>,
-    ) -> Result<u64> {
+    async fn export(&mut self, sql: &str, sink: &mut dyn RowSink) -> Result<u64> {
         let mut n = 0;
         let mut s = sqlx::raw_sql(sql).fetch(&mut *self.0);
         while let Some(row) = s.try_next().await? {
             if n == 0 {
-                out.write_record(row.columns().iter().map(|c| c.name()))?;
+                let cols: Vec<ColumnInfo> = row.columns().iter().map(column_info).collect();
+                sink.header(&cols)?;
             }
             let mut rec = Vec::with_capacity(row.len());
             for i in 0..row.len() {
-                rec.push(csv_cell(&value(&row, i)?));
+                rec.push(value(&row, i)?);
             }
-            out.write_record(&rec)?;
+            sink.row(&rec)?;
             n += 1;
         }
         Ok(n)

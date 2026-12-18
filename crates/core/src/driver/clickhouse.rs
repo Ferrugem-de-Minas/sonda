@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 
-use super::{group_columns, quote_ident, Driver, DriverSession};
+use super::{group_columns, quote_ident, Driver, DriverSession, RowSink};
 use crate::model::*;
 use crate::split::Dialect;
 
@@ -409,13 +409,31 @@ impl Client {
 
 impl Session {
     async fn send(&self, sql: &str) -> Result<reqwest::Response, DbError> {
-        let n = self.counter.fetch_add(1, Ordering::Relaxed);
-        let params = [
-            ("session_id", self.id.clone()),
-            ("session_timeout", "3600".to_string()),
-            ("query_id", format!("sonda-{}-{n}", self.tag)),
-        ];
-        self.client.send(sql, &params, None).await
+        // A query whose rows we stopped reading (only the first page was
+        // needed) keeps the session busy until the server notices; wait for
+        // it instead of failing the next statement.
+        let mut wait = std::time::Duration::from_millis(25);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let n = self.counter.fetch_add(1, Ordering::Relaxed);
+            let params = [
+                ("session_id", self.id.clone()),
+                ("session_timeout", "3600".to_string()),
+                ("query_id", format!("sonda-{}-{n}", self.tag)),
+            ];
+            match self.client.send(sql, &params, None).await {
+                Err(e)
+                    if e.code
+                        .as_deref()
+                        .is_some_and(|c| c.ends_with("SESSION_IS_LOCKED"))
+                        && std::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(std::time::Duration::from_millis(400));
+                }
+                other => return other,
+            }
+        }
     }
 
     async fn start(&mut self, sql: &str) -> Result<reqwest::Response, DbError> {
@@ -530,32 +548,53 @@ impl Session {
         Ok(())
     }
 
-    /// Streams every row to a CSV writer.
-    async fn write_csv<W: std::io::Write>(
-        &mut self,
-        sql: &str,
-        out: &mut csv::Writer<W>,
-    ) -> Result<u64> {
+    /// Streams every row to `sink`, with the same values as the grid.
+    async fn write_rows(&mut self, sql: &str, sink: &mut dyn RowSink) -> Result<u64> {
         let resp = self.start(sql).await.map_err(ChError)?;
         let mut lines = Lines::new(resp);
+        let Some(names) = lines.next().await.map_err(ChError)? else {
+            return Ok(0);
+        };
+        if let Some(e) = trailing_error(&names) {
+            return Err(ChError(e).into());
+        }
+        let types = lines.next().await.map_err(ChError)?.unwrap_or_default();
+        let field = |f: &[u8]| unescape(f).unwrap_or_default();
+        let types: Vec<String> = split_tabs(&types).into_iter().map(field).collect();
+        let cols: Vec<ColumnInfo> = split_tabs(&names)
+            .into_iter()
+            .map(field)
+            .enumerate()
+            .map(|(i, name)| {
+                let t = types.get(i).cloned().unwrap_or_default();
+                ColumnInfo {
+                    name,
+                    kind: kind_of(base_type(&t)),
+                    type_name: t,
+                }
+            })
+            .collect();
+        sink.header(&cols)?;
+        let bases: Vec<String> = cols
+            .iter()
+            .map(|c| base_type(&c.type_name).to_string())
+            .collect();
         let mut n = 0u64;
-        let mut i = 0u64;
         while let Some(line) = lines.next().await.map_err(ChError)? {
             if let Some(e) = trailing_error(&line) {
                 return Err(ChError(e).into());
             }
-            i += 1;
-            if i == 2 {
-                continue; // types
-            }
-            let rec: Vec<String> = split_tabs(&line)
-                .into_iter()
-                .map(|f| unescape(f).unwrap_or_default())
+            let fields = split_tabs(&line);
+            let row: Vec<serde_json::Value> = cols
+                .iter()
+                .enumerate()
+                .map(|(i, col)| match fields.get(i).and_then(|f| unescape(f)) {
+                    None => serde_json::Value::Null,
+                    Some(s) => text_to_json(&col.kind, &bases[i], &s),
+                })
                 .collect();
-            out.write_record(&rec)?;
-            if i > 2 {
-                n += 1;
-            }
+            sink.row(&row)?;
+            n += 1;
         }
         Ok(n)
     }
@@ -678,12 +717,8 @@ impl DriverSession for Session {
         self.command(sql).await
     }
 
-    async fn export_csv<W: std::io::Write + Send>(
-        &mut self,
-        sql: &str,
-        out: &mut csv::Writer<W>,
-    ) -> Result<u64> {
-        self.write_csv(sql, out).await
+    async fn export(&mut self, sql: &str, sink: &mut dyn RowSink) -> Result<u64> {
+        self.write_rows(sql, sink).await
     }
 
     // Each export gets a session of its own, so nothing to close.

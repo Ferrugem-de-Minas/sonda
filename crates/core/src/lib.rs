@@ -2,8 +2,11 @@
 //! desktop app (Tauri) and the web server.
 
 pub mod driver;
+pub mod edit;
+pub mod export;
 pub mod model;
 pub mod service;
 pub mod split;
+pub mod tunnel;
 
 pub use service::Service;

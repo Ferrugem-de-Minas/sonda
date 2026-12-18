@@ -15,12 +15,23 @@ use tokio::sync::Mutex;
 use ts_rs::TS;
 
 use crate::driver::{self, ExecOptions, Pool, Session};
+use crate::edit::{self, RowChange, SaveResult};
+use crate::export::{self, ExportFormat};
 use crate::model::*;
 use crate::split::{self, Dialect};
 
 struct Open {
     pool: Pool,
     config: ConnectionConfig,
+    /// Kept alive as long as the pool; dropping it closes the forward.
+    _tunnel: Option<crate::tunnel::Tunnel>,
+}
+
+/// SSH secrets typed for this run only.
+#[derive(Default, Clone)]
+struct SshSecrets {
+    password: Option<String>,
+    passphrase: Option<String>,
 }
 
 pub struct Service {
@@ -32,6 +43,9 @@ pub struct Service {
     session_schema: std::sync::Mutex<HashMap<String, String>>,
     /// Passwords typed for this run only (not saved).
     typed_passwords: std::sync::Mutex<HashMap<String, String>>,
+    typed_ssh: std::sync::Mutex<HashMap<String, SshSecrets>>,
+    /// Sessions with a transaction open (manual commit).
+    in_transaction: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 // ------------------------------------------------------------ RPC types
@@ -93,6 +107,52 @@ pub struct QueryArg {
     /// Schema picked in the editor's toolbar; unqualified names resolve there.
     #[serde(default)]
     pub schema: Option<String>,
+    /// Manual commit: a statement that changes data opens a transaction,
+    /// which stays open until `endTransaction`.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub manual_commit: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
+pub struct EndTransactionArg {
+    pub id: String,
+    pub session: String,
+    pub commit: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveChangesArg {
+    pub id: String,
+    pub schema: String,
+    pub table: String,
+    /// Columns of the grid, for their kinds (numbers stay unquoted).
+    pub columns: Vec<ColumnInfo>,
+    pub changes: Vec<RowChange>,
+    /// Only build the statements (the "show SQL" preview).
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub dry_run: bool,
+}
+
+/// What to export. The desktop app adds the file path; the web mode sends
+/// the file back as a download.
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportArg {
+    pub id: String,
+    pub sql: String,
+    pub schema: Option<String>,
+    #[serde(default)]
+    #[ts(as = "Option<ExportFormat>", optional)]
+    pub format: ExportFormat,
+    /// Target of `INSERT INTO` in the SQL format, already quoted.
+    pub table: Option<String>,
 }
 
 #[derive(Deserialize, TS)]
@@ -108,6 +168,8 @@ pub struct SessionArg {
 #[serde(rename_all = "camelCase")]
 pub struct QueryResult {
     pub results: Vec<ResultSet>,
+    /// The session has a transaction open (manual commit, or BEGIN by hand).
+    pub in_transaction: bool,
 }
 
 /// The server's own message, without sqlx's wrapper repeating it.
@@ -137,6 +199,8 @@ impl Service {
             backends: Default::default(),
             session_schema: Default::default(),
             typed_passwords: Default::default(),
+            typed_ssh: Default::default(),
+            in_transaction: Default::default(),
         }
     }
 
@@ -172,14 +236,76 @@ impl Service {
     }
 
     fn public(c: &ConnectionConfig) -> SavedConnection {
-        let has_password = c.password.as_deref().is_some_and(|p| !p.is_empty());
+        let filled = |p: &Option<String>| p.as_deref().is_some_and(|p| !p.is_empty());
+        let has_password = filled(&c.password);
+        let has_ssh_secret = c
+            .ssh
+            .as_ref()
+            .is_some_and(|s| filled(&s.password) || filled(&s.passphrase));
         SavedConnection {
             config: ConnectionConfig {
                 password: None,
+                ssh: c.ssh.clone().map(|s| SshConfig {
+                    password: None,
+                    passphrase: None,
+                    ..s
+                }),
                 ..c.clone()
             },
             has_password,
+            has_ssh_secret,
         }
+    }
+
+    /// Fills in the SSH secrets saved or typed earlier when these are empty.
+    fn fill_ssh_secrets(&self, cfg: &mut ConnectionConfig, saved: Option<&ConnectionConfig>) {
+        let Some(ssh) = cfg.ssh.as_mut() else { return };
+        let typed = self
+            .typed_ssh
+            .lock()
+            .unwrap()
+            .get(&cfg.id)
+            .cloned()
+            .unwrap_or_default();
+        let saved = saved.and_then(|c| c.ssh.clone()).unwrap_or_default();
+        let empty = |p: &Option<String>| p.as_deref().unwrap_or("").is_empty();
+        if empty(&ssh.password) {
+            ssh.password = saved.password.filter(|p| !p.is_empty()).or(typed.password);
+        }
+        if empty(&ssh.passphrase) {
+            ssh.passphrase = saved
+                .passphrase
+                .filter(|p| !p.is_empty())
+                .or(typed.passphrase);
+        }
+    }
+
+    /// Connects, through the SSH tunnel when the connection has one. The
+    /// server key seen the first time is saved with the connection, so a
+    /// later change is refused.
+    async fn connect(
+        &self,
+        cfg: &ConnectionConfig,
+    ) -> Result<(Pool, Option<crate::tunnel::Tunnel>)> {
+        let ssh = cfg
+            .ssh
+            .as_ref()
+            .filter(|s| !s.host.trim().is_empty() && cfg.driver != Dialect::Sqlite);
+        let Some(ssh) = ssh else {
+            return Ok((driver::connect(cfg).await?, None));
+        };
+        let tunnel = crate::tunnel::open(ssh, cfg).await?;
+        let pool = driver::connect(&crate::tunnel::through(cfg, tunnel.local_port)).await?;
+        if ssh.host_key.as_deref().unwrap_or("").is_empty() && !tunnel.host_key.is_empty() {
+            let mut list = self.load();
+            if let Some(saved) = list.iter_mut().find(|c| c.id == cfg.id) {
+                if let Some(s) = saved.ssh.as_mut().filter(|s| s.host == ssh.host) {
+                    s.host_key = Some(tunnel.host_key.clone());
+                    self.save_all(&list)?;
+                }
+            }
+        }
+        Ok((pool, Some(tunnel)))
     }
 
     // ------------------------------------------------------------ pools
@@ -202,13 +328,18 @@ impl Service {
         } else if cfg.password.as_deref().unwrap_or("").is_empty() {
             cfg.password = self.typed_passwords.lock().unwrap().get(id).cloned();
         }
+        self.fill_ssh_secrets(&mut cfg, None);
         self.close(id).await;
-        let pool = driver::connect(&cfg).await?;
+        let (pool, tunnel) = self.connect(&cfg).await?;
         let info = pool.server_info().await?;
-        self.open
-            .lock()
-            .await
-            .insert(id.to_string(), Arc::new(Open { pool, config: cfg }));
+        self.open.lock().await.insert(
+            id.to_string(),
+            Arc::new(Open {
+                pool,
+                config: cfg,
+                _tunnel: tunnel,
+            }),
+        );
         Ok(info)
     }
 
@@ -226,6 +357,10 @@ impl Service {
             .lock()
             .unwrap()
             .retain(|k, _| !k.starts_with(&prefix));
+        self.in_transaction
+            .lock()
+            .unwrap()
+            .retain(|k| !k.starts_with(&prefix));
         if let Some(o) = self.open.lock().await.remove(id) {
             // Closing waits for borrowed connections to come back; a query that
             // is still running must not hold up the caller.
@@ -250,7 +385,7 @@ impl Service {
 
     // ------------------------------------------------------------ query
 
-    pub async fn query(&self, a: QueryArg) -> Result<Vec<ResultSet>> {
+    pub async fn query(&self, a: QueryArg) -> Result<QueryResult> {
         let open = self.pool(&a.id).await?;
         let dialect = open.pool.dialect();
         let stmts: Vec<split::Statement> = match a.mode.as_str() {
@@ -268,12 +403,15 @@ impl Service {
             }
             _ => split::split(&a.sql, dialect),
         };
+        let key = format!("{}\u{1}{}", a.id, a.session);
         if stmts.is_empty() {
-            return Ok(vec![]);
+            return Ok(QueryResult {
+                results: vec![],
+                in_transaction: self.in_transaction.lock().unwrap().contains(&key),
+            });
         }
         let session = self.session(&a.id, &a.session).await?;
         let mut conn = session.lock().await;
-        let key = format!("{}\u{1}{}", a.id, a.session);
         if let Some(schema) = a.schema.as_deref().filter(|s| !s.is_empty()) {
             let current = self.session_schema.lock().unwrap().get(&key).cloned();
             // A failure (for example inside an aborted transaction) is left
@@ -285,17 +423,48 @@ impl Service {
                     .insert(key.clone(), schema.to_string());
             }
         }
-        let opts = ExecOptions {
+        let mut opts = ExecOptions {
             limit: a.limit.unwrap_or(1000).clamp(1, 1_000_000),
             offset: a.offset,
             read_only: open.config.read_only,
+            in_transaction: false,
         };
         let mut out = vec![];
         for s in stmts {
             let mut s = s;
             s.start += a.base;
             s.end += a.base;
+            let mut open_txn = self.in_transaction.lock().unwrap().contains(&key);
+            if a.manual_commit
+                && !open_txn
+                && dialect != Dialect::Clickhouse
+                && !opts.read_only
+                && driver::is_write(&s.text, dialect)
+                && driver::transaction_control(&s.text, dialect).is_none()
+            {
+                if let Err(e) = conn.run_simple(edit::begin(dialect)).await {
+                    out.push(ResultSet::failed(
+                        &s,
+                        format!("Não consegui abrir a transação: {e:#}"),
+                    ));
+                    break;
+                }
+                open_txn = true;
+            }
+            opts.in_transaction = open_txn;
             let rs = conn.execute(&s, &opts).await;
+            match driver::transaction_control(&s.text, dialect) {
+                Some(begins) if rs.error.is_none() => open_txn = begins,
+                _ => {}
+            }
+            {
+                let mut t = self.in_transaction.lock().unwrap();
+                if open_txn {
+                    t.insert(key.clone());
+                } else {
+                    t.remove(&key);
+                }
+            }
             let failed = rs.error.is_some();
             let broken = rs
                 .error
@@ -308,35 +477,128 @@ impl Service {
                 drop(conn);
                 self.sessions.lock().await.remove(&key);
                 self.session_schema.lock().unwrap().remove(&key);
+                self.in_transaction.lock().unwrap().remove(&key);
                 break;
             }
             if failed && !a.continue_on_error {
                 break;
             }
         }
-        Ok(out)
+        Ok(QueryResult {
+            results: out,
+            in_transaction: self.in_transaction.lock().unwrap().contains(&key),
+        })
     }
 
-    pub async fn export_csv<W: std::io::Write + Send>(
-        &self,
-        id: &str,
-        sql: &str,
-        schema: Option<&str>,
-        w: W,
-    ) -> Result<u64> {
-        let open = self.pool(id).await?;
+    async fn end_transaction(&self, a: &EndTransactionArg) -> Result<()> {
+        let key = format!("{}\u{1}{}", a.id, a.session);
+        let session = self.sessions.lock().await.get(&key).cloned();
+        let Some(session) = session else {
+            self.in_transaction.lock().unwrap().remove(&key);
+            return Ok(());
+        };
+        let mut conn = session.lock().await;
+        let r = conn
+            .run_simple(if a.commit { "COMMIT" } else { "ROLLBACK" })
+            .await;
+        if r.is_err() && !a.commit {
+            // A connection that can't roll back can't be trusted; start over.
+            conn.close_on_drop();
+            drop(conn);
+            self.sessions.lock().await.remove(&key);
+        }
+        self.in_transaction.lock().unwrap().remove(&key);
+        r.map_err(plain_error)
+    }
+
+    /// Saves the grid's changes in one transaction, or only lists the
+    /// statements when `dry_run` is set.
+    pub async fn save_changes(&self, a: SaveChangesArg) -> Result<SaveResult> {
+        let open = self.pool(&a.id).await?;
         let dialect = open.pool.dialect();
-        if open.config.read_only && driver::is_write(sql, dialect) {
+        if open.config.read_only {
+            return Err(anyhow!(
+                "Conexão somente leitura: as alterações não foram salvas."
+            ));
+        }
+        if dialect == Dialect::Clickhouse {
+            return Err(anyhow!(
+                "O ClickHouse não altera linhas uma a uma; use INSERT ou ALTER TABLE … UPDATE no editor SQL."
+            ));
+        }
+        let table = format!(
+            "{}.{}",
+            driver::quote_ident(&a.schema, dialect),
+            driver::quote_ident(&a.table, dialect)
+        );
+        let statements = edit::statements(dialect, &table, &a.columns, &a.changes);
+        let mut result = SaveResult {
+            statements: statements.clone(),
+            saved: false,
+            error: None,
+            failed: None,
+        };
+        if a.dry_run || statements.is_empty() {
+            return Ok(result);
+        }
+        let mut conn = open.pool.acquire().await?;
+        conn.run_simple(edit::begin(dialect)).await?;
+        for (i, (sql, change)) in statements.iter().zip(&a.changes).enumerate() {
+            let problem = match conn.run_statement(sql).await {
+                Err(e) => Some(e),
+                Ok(n) if edit::needs_one_row(change) && n != Some(1) => Some(DbError {
+                    message: match n.unwrap_or(0) {
+                        0 => format!("A linha da alteração {} não foi encontrada; ela pode ter sido mudada por outra pessoa. Nada foi salvo.", i + 1),
+                        n => format!("A alteração {} mudaria {n} linhas em vez de uma, porque a tabela não tem chave que identifique a linha. Nada foi salvo.", i + 1),
+                    },
+                    ..Default::default()
+                }),
+                Ok(_) => None,
+            };
+            if let Some(e) = problem {
+                if conn.run_simple("ROLLBACK").await.is_err() {
+                    conn.close_on_drop();
+                }
+                result.error = Some(e);
+                result.failed = Some(i);
+                return Ok(result);
+            }
+        }
+        if let Err(e) = conn.run_simple("COMMIT").await {
+            conn.close_on_drop();
+            result.error = Some(DbError {
+                message: format!("{e:#}"),
+                ..Default::default()
+            });
+            return Ok(result);
+        }
+        result.saved = true;
+        Ok(result)
+    }
+
+    /// Writes the complete result of `sql` in `format`. `table` names the
+    /// target of SQL `INSERT`s.
+    pub async fn export<W: std::io::Write + Send>(&self, req: &ExportArg, w: W) -> Result<u64> {
+        let open = self.pool(&req.id).await?;
+        let dialect = open.pool.dialect();
+        if open.config.read_only && driver::is_write(&req.sql, dialect) {
             return Err(anyhow!("Conexão somente leitura"));
         }
         let mut conn = open.pool.acquire().await?;
-        if let Some(schema) = schema.filter(|s| !s.is_empty()) {
+        if let Some(schema) = req.schema.as_deref().filter(|s| !s.is_empty()) {
             // The connection goes back closed, so the switch can't leak into
             // other work that borrows it from the pool.
             conn.close_on_drop();
             conn.use_schema(schema).await;
         }
-        conn.export_csv(sql, w).await.map_err(plain_error)
+        let table = req.table.clone().unwrap_or_else(|| "resultado".into());
+        let mut sink = export::sink(req.format, w, dialect, &table);
+        let n = conn
+            .export(&req.sql, &mut *sink)
+            .await
+            .map_err(plain_error)?;
+        sink.finish()?;
+        Ok(n)
     }
 
     // ------------------------------------------------------------ dispatch
@@ -350,7 +612,15 @@ impl Service {
         let previous = list.iter().find(|c| c.id == cfg.id).cloned();
         // An empty password field keeps the saved one.
         if cfg.password.as_deref().unwrap_or("").is_empty() {
-            cfg.password = previous.and_then(|p| p.password);
+            cfg.password = previous.as_ref().and_then(|p| p.password.clone());
+        }
+        self.fill_ssh_secrets(&mut cfg, previous.as_ref());
+        // A key learned for one SSH server says nothing about another.
+        let before = previous.as_ref().and_then(|p| p.ssh.as_ref());
+        if let Some(ssh) = cfg.ssh.as_mut() {
+            if before.is_none_or(|b| b.host != ssh.host || b.port != ssh.port) {
+                ssh.host_key = None;
+            }
         }
         if !cfg.save_password {
             if let Some(p) = cfg.password.take().filter(|p| !p.is_empty()) {
@@ -358,6 +628,16 @@ impl Service {
                     .lock()
                     .unwrap()
                     .insert(cfg.id.clone(), p);
+            }
+            if let Some(ssh) = cfg.ssh.as_mut() {
+                let secrets = SshSecrets {
+                    password: ssh.password.take(),
+                    passphrase: ssh.passphrase.take(),
+                };
+                self.typed_ssh
+                    .lock()
+                    .unwrap()
+                    .insert(cfg.id.clone(), secrets);
             }
         }
         if let Some(i) = list.iter().position(|c| c.id == cfg.id) {
@@ -377,7 +657,9 @@ impl Service {
                 .and_then(|c| c.password)
                 .or_else(|| self.typed_passwords.lock().unwrap().get(&cfg.id).cloned());
         }
-        let pool = driver::connect(&cfg).await?;
+        let saved = self.find(&cfg.id).ok();
+        self.fill_ssh_secrets(&mut cfg, saved.as_ref());
+        let (pool, _tunnel) = self.connect(&cfg).await?;
         let info = pool.server_info().await;
         pool.close().await;
         info
@@ -387,6 +669,7 @@ impl Service {
         let key = format!("{}\u{1}{}", a.id, a.session);
         self.backends.lock().unwrap().remove(&key);
         self.session_schema.lock().unwrap().remove(&key);
+        self.in_transaction.lock().unwrap().remove(&key);
     }
 }
 
@@ -461,7 +744,13 @@ rpc_methods! {
         split::split(&a.sql, a.dialect)
     }
     "query" => |s, a: QueryArg| -> QueryResult {
-        QueryResult { results: s.query(a).await? }
+        s.query(a).await?
+    }
+    "endTransaction" => |s, a: EndTransactionArg| -> () {
+        s.end_transaction(&a).await?;
+    }
+    "saveChanges" => |s, a: SaveChangesArg| -> SaveResult {
+        s.save_changes(a).await?
     }
     "cancel" => |s, a: SessionArg| -> () {
         let key = format!("{}\u{1}{}", a.id, a.session);
@@ -471,7 +760,16 @@ rpc_methods! {
     }
     "closeSession" => |s, a: SessionArg| -> () {
         let key = format!("{}\u{1}{}", a.id, a.session);
-        s.sessions.lock().await.remove(&key);
+        let session = s.sessions.lock().await.remove(&key);
+        if s.in_transaction.lock().unwrap().contains(&key) {
+            // Closing the tab drops what was not committed.
+            if let Some(session) = session {
+                let mut conn = session.lock().await;
+                if conn.run_simple("ROLLBACK").await.is_err() {
+                    conn.close_on_drop();
+                }
+            }
+        }
         s.forget_session(&a);
     }
 }

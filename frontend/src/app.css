@@ -26,6 +26,21 @@
   --font: 'Red Hat Text', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --display: 'Red Hat Display', 'Red Hat Text', system-ui, sans-serif;
   --mono: 'Red Hat Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --editor-font: 13.5px;
+  --grid-font: 12.5px;
+  --cm-kw: #8f9cff;
+  --cm-str: #f7e463;
+  --cm-num: #ff9b7d;
+  --cm-comment: #6b77a6;
+  --cm-type: #4fc1c6;
+  --cm-punct: #9aa3c9;
+  --cm-var: #e7a6ff;
+  --cm-ident: #e7ebf8;
+  --cm-stmt-bg: rgba(98, 115, 242, 0.07);
+  --cm-stmt-edge: rgba(98, 115, 242, 0.75);
+  --cm-selection: rgba(98, 115, 242, 0.35);
+  --edit: rgba(247, 228, 99, 0.16);
+  --edit-line: #f7e463;
 }
 
 :root[data-theme='light'] {
@@ -51,6 +66,19 @@
   --row-alt: rgba(11, 20, 51, 0.022);
   --row-hover: rgba(11, 20, 51, 0.035);
   --shadow: 0 18px 50px rgba(11, 20, 51, 0.18);
+  --cm-kw: #3b4fd8;
+  --cm-str: #8a6d00;
+  --cm-num: #c2410c;
+  --cm-comment: #8e97bb;
+  --cm-type: #13797e;
+  --cm-punct: #5b6590;
+  --cm-var: #9b2bbf;
+  --cm-ident: #0b1433;
+  --cm-stmt-bg: rgba(59, 79, 216, 0.05);
+  --cm-stmt-edge: rgba(59, 79, 216, 0.6);
+  --cm-selection: rgba(59, 79, 216, 0.2);
+  --edit: rgba(196, 150, 0, 0.14);
+  --edit-line: #b58900;
 }
 
 * {
@@ -226,4 +254,75 @@ select {
 select option {
   background: var(--panel-2);
   color: var(--ink);
+}
+
+/* Dialogs */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 8, 24, 0.55);
+  z-index: 40;
+  animation: fade 0.12s ease-out;
+}
+.modal {
+  position: fixed;
+  z-index: 41;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
+  width: min(var(--w, 440px), calc(100vw - 24px));
+  max-height: calc(100vh - 40px);
+  display: flex;
+  flex-direction: column;
+  padding: 20px 22px 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  animation: rise 0.14s ease-out;
+}
+.modal h2 {
+  margin: 0 0 6px;
+  font: 600 16px var(--display);
+}
+.modal .lead {
+  margin: 0 0 12px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+.modal .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.modal pre.sql {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 280px;
+  overflow: auto;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 12.5px/1.55 var(--mono);
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 6px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal,
+  .modal-backdrop {
+    animation: none;
+  }
 }

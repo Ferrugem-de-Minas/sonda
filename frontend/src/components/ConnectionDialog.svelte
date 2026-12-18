@@ -2,6 +2,7 @@
   import { app } from '../lib/state.svelte';
   import { rpc, isTauri, isDemo } from '../lib/api';
   import type { ConnectionConfig, Dialect, SavedConnection, ServerInfo } from '../lib/types';
+  import type { SshConfig } from '../lib/generated/SshConfig';
   import Icon from './Icon.svelte';
 
   let { config }: { config: Partial<SavedConnection> | null } = $props();
@@ -52,7 +53,22 @@
     file: initial?.file ?? '',
     color: initial?.color ?? COLORS[0],
     readOnly: initial?.readOnly ?? false,
+    ssh: null,
   });
+
+  // SSH tunnel: kept apart from the form so switching it off keeps what was typed.
+  let sshOn = $state(!!initial?.ssh?.host);
+  let ssh = $state<SshConfig>({
+    host: initial?.ssh?.host ?? '',
+    port: initial?.ssh?.port ?? 22,
+    user: initial?.ssh?.user ?? '',
+    password: '',
+    keyFile: initial?.ssh?.keyFile ?? '',
+    passphrase: '',
+    hostKey: initial?.ssh?.hostKey ?? null,
+  });
+  let sshAuth = $state<'password' | 'key'>(initial?.ssh?.keyFile ? 'key' : 'password');
+  const hadSshSecret = !!initial?.hasSshSecret;
   const editing = !!initial?.id;
   const hadPassword = !!initial?.hasPassword;
   const sslOptions = $derived(form.driver === 'clickhouse' ? CH_SSL : SSL);
@@ -119,7 +135,19 @@
   }
 
   function payload(): ConnectionConfig {
-    const p: ConnectionConfig = { ...form, password: form.password || null };
+    const p: ConnectionConfig = { ...form, password: form.password || null, ssh: null };
+    if (sshOn && form.driver !== 'sqlite' && ssh.host.trim()) {
+      const key = sshAuth === 'key';
+      p.ssh = {
+        host: ssh.host.trim(),
+        port: ssh.port || 22,
+        user: ssh.user.trim(),
+        password: !key ? ssh.password || null : null,
+        keyFile: key ? ssh.keyFile?.trim() || null : null,
+        passphrase: key ? ssh.passphrase || null : null,
+        hostKey: ssh.hostKey,
+      };
+    }
     if (!p.name.trim()) p.name = form.driver === 'sqlite' ? (form.file?.split(/[\\/]/).pop() ?? 'SQLite') : `${form.database || form.host}`;
     return p;
   }
@@ -158,6 +186,13 @@
       form.file = f;
       if (!form.name) form.name = f.split(/[\\/]/).pop() ?? '';
     }
+  }
+
+  async function browseKey() {
+    if (!isTauri) return;
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const f = await open({ multiple: false, title: 'Chave privada SSH' });
+    if (typeof f === 'string') ssh.keyFile = f;
   }
 
   function close() {
@@ -247,6 +282,62 @@
         </label>
       {/if}
 
+      {#if form.driver !== 'sqlite'}
+        <label class="check full">
+          <input type="checkbox" bind:checked={sshOn} />
+          <span>Conectar por um túnel SSH<small>Para bancos que só aceitam conexões de dentro da rede, através de um servidor de acesso.</small></span>
+        </label>
+        {#if sshOn}
+          <fieldset class="full ssh">
+            <legend class="sr">Túnel SSH</legend>
+            <label class="host">
+              <span>Servidor SSH</span>
+              <input class="input mono" bind:value={ssh.host} placeholder="bastiao.empresa.com" required />
+            </label>
+            <label class="port">
+              <span>Porta</span>
+              <input class="input mono" type="number" bind:value={ssh.port} min="1" max="65535" />
+            </label>
+            <label class="full">
+              <span>Usuário SSH</span>
+              <input class="input mono" bind:value={ssh.user} autocomplete="off" placeholder={form.user ? `${form.user} (o mesmo do banco)` : 'o mesmo do banco'} />
+            </label>
+            <div class="full seg" role="radiogroup" aria-label="Como entrar no servidor SSH">
+              <button type="button" role="radio" aria-checked={sshAuth === 'password'} class:on={sshAuth === 'password'} onclick={() => (sshAuth = 'password')}>Senha</button>
+              <button type="button" role="radio" aria-checked={sshAuth === 'key'} class:on={sshAuth === 'key'} onclick={() => (sshAuth = 'key')}>Chave privada</button>
+            </div>
+            {#if sshAuth === 'password'}
+              <label class="full">
+                <span>Senha SSH</span>
+                <input class="input mono" type="password" bind:value={ssh.password} autocomplete="new-password" placeholder={hadSshSecret ? 'Deixe em branco para manter a salva' : ''} />
+              </label>
+            {:else}
+              <label class="full">
+                <span>Arquivo da chave</span>
+                <div class="row">
+                  <input class="input mono" bind:value={ssh.keyFile} placeholder="~/.ssh/id_ed25519" required />
+                  {#if isTauri}<button type="button" class="btn" onclick={browseKey}>Escolher…</button>{/if}
+                </div>
+              </label>
+              <label class="full">
+                <span>Senha da chave</span>
+                <input class="input mono" type="password" bind:value={ssh.passphrase} autocomplete="new-password" placeholder={hadSshSecret ? 'Deixe em branco para manter a salva' : 'Só se a chave tiver uma'} />
+              </label>
+            {/if}
+            <div class="full hostkey">
+              {#if ssh.hostKey}
+                <Icon name="lock" size={13} />
+                <span>Chave do servidor conferida: <code>{ssh.hostKey}</code></span>
+                <button type="button" class="btn ghost small" title="Use se o servidor trocou de chave de propósito" onclick={() => (ssh.hostKey = null)}>Esquecer</button>
+              {:else}
+                <Icon name="info" size={13} />
+                <span>A chave do servidor fica guardada na primeira conexão. Se ela mudar depois, o Sonda avisa e não conecta.</span>
+              {/if}
+            </div>
+          </fieldset>
+        {/if}
+      {/if}
+
       <div class="full colors">
         <span>Cor</span>
         <div class="swatches">
@@ -277,6 +368,103 @@
 </div>
 
 <style>
+  .ssh {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 14px;
+    margin: -4px 0 2px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--bg) 55%, transparent);
+    min-width: 0;
+    animation: open 0.18s ease-out;
+  }
+  .ssh > label {
+    display: grid;
+    gap: 5px;
+  }
+  .ssh > label > span:first-child {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .ssh .host {
+    grid-column: span 1;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .seg {
+    display: inline-flex;
+    justify-self: start;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+  }
+  .seg button {
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12.5px;
+    padding: 5px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .seg button:hover {
+    color: var(--ink);
+  }
+  .seg button.on {
+    background: var(--panel);
+    color: var(--ink);
+    box-shadow: 0 0 0 1px var(--line);
+  }
+  .seg button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .hostkey {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .hostkey :global(svg) {
+    flex: none;
+  }
+  .hostkey span {
+    flex: 1;
+    min-width: 0;
+  }
+  .hostkey code {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink);
+    word-break: break-all;
+  }
+  .btn.small {
+    padding: 3px 8px;
+    font-size: 12px;
+  }
+  @keyframes open {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ssh {
+      animation: none;
+    }
+  }
   .backdrop {
     position: fixed;
     inset: 0;
