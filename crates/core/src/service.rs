@@ -14,6 +14,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 use ts_rs::TS;
 
+use crate::design;
 use crate::driver::{self, ExecOptions, Pool, Session};
 use crate::edit::{self, RowChange, SaveResult};
 use crate::export::{self, ExportFormat};
@@ -134,6 +135,18 @@ pub struct SaveChangesArg {
     pub columns: Vec<ColumnInfo>,
     pub changes: Vec<RowChange>,
     /// Only build the statements (the "show SQL" preview).
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub dry_run: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignArg {
+    pub id: String,
+    pub design: design::TableDesign,
+    /// Only build the statements.
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub dry_run: bool,
@@ -576,6 +589,109 @@ impl Service {
         Ok(result)
     }
 
+    /// Creates or alters a table to match the editor's design.
+    pub async fn design_table(&self, a: DesignArg) -> Result<design::DesignResult> {
+        let open = self.pool(&a.id).await?;
+        let d = open.pool.dialect();
+        if open.config.read_only {
+            return Err(anyhow!(
+                "Conexão somente leitura: a tabela não foi alterada."
+            ));
+        }
+        let plan = match a.design.original.as_deref().filter(|o| !o.is_empty()) {
+            Some(orig) => {
+                let current = open.pool.table_details(&a.design.schema, orig).await?;
+                design::alter(&current, &a.design, d)
+            }
+            None => design::create(&a.design, d),
+        };
+        let transactional = matches!(d, Dialect::Postgres | Dialect::Sqlite);
+        let mut result = design::DesignResult {
+            transactional,
+            ..Default::default()
+        };
+        let plan = match plan {
+            Ok(p) => p,
+            Err(message) => {
+                result.error = Some(DbError {
+                    message,
+                    ..Default::default()
+                });
+                return Ok(result);
+            }
+        };
+        result.statements = plan.all();
+        result.note = plan.note.clone().or_else(|| {
+            (!transactional && plan.statements.len() > 1).then(|| {
+                "Este banco aplica cada comando na hora: se um falhar no meio, os anteriores já valeram.".to_string()
+            })
+        });
+        if a.dry_run || plan.statements.is_empty() {
+            return Ok(result);
+        }
+        let mut conn = open.pool.acquire().await?;
+        let mut i = 0;
+        let fail = |e: DbError, i: usize, r: &mut design::DesignResult| {
+            r.error = Some(e);
+            r.failed = Some(i);
+        };
+        for sql in &plan.before {
+            if let Err(e) = conn.run_statement(sql).await {
+                fail(e, i, &mut result);
+                return Ok(result);
+            }
+            i += 1;
+        }
+        if transactional {
+            conn.run_simple(edit::begin(d)).await?;
+        }
+        let mut ok = true;
+        for sql in &plan.statements {
+            let r = if sql.contains("foreign_key_check") {
+                match conn.fetch(sql, 5).await {
+                    Ok(rows) if !rows.is_empty() => Err(DbError {
+                        message: "Algumas linhas apontam para registros que não existem nas tabelas de destino das chaves estrangeiras. Nada foi alterado.".into(),
+                        ..Default::default()
+                    }),
+                    Ok(_) => Ok(None),
+                    Err(e) => Err(e),
+                }
+            } else {
+                conn.run_statement(sql).await
+            };
+            if let Err(e) = r {
+                fail(e, i, &mut result);
+                ok = false;
+                break;
+            }
+            i += 1;
+        }
+        if transactional {
+            let end = if ok { "COMMIT" } else { "ROLLBACK" };
+            if let Err(e) = conn.run_simple(end).await {
+                conn.close_on_drop();
+                if ok {
+                    fail(
+                        DbError {
+                            message: format!("{e:#}"),
+                            ..Default::default()
+                        },
+                        i,
+                        &mut result,
+                    );
+                    ok = false;
+                }
+            }
+        }
+        for sql in &plan.after {
+            if conn.run_statement(sql).await.is_err() {
+                conn.close_on_drop();
+            }
+        }
+        result.saved = ok;
+        Ok(result)
+    }
+
     /// Writes the complete result of `sql` in `format`. `table` names the
     /// target of SQL `INSERT`s.
     pub async fn export<W: std::io::Write + Send>(&self, req: &ExportArg, w: W) -> Result<u64> {
@@ -751,6 +867,15 @@ rpc_methods! {
     }
     "saveChanges" => |s, a: SaveChangesArg| -> SaveResult {
         s.save_changes(a).await?
+    }
+    "tableDesign" => |s, a: SchemaArg| -> design::TableDesign {
+        let name = a.name.context("name")?;
+        let open = s.pool(&a.id).await?;
+        let t = open.pool.table_details(&a.schema, &name).await?;
+        design::from_details(&t, open.pool.dialect())
+    }
+    "designTable" => |s, a: DesignArg| -> design::DesignResult {
+        s.design_table(a).await?
     }
     "cancel" => |s, a: SessionArg| -> () {
         let key = format!("{}\u{1}{}", a.id, a.session);

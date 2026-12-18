@@ -1,6 +1,7 @@
 import { rpc, exportResult as exportFile } from './api';
 import type { Cell, ConnectionConfig, ObjectInfo, SavedConnection, ResultSet, SchemaInfo, ServerInfo, TableDetails } from './types';
 import type { ExportFormat } from './generated/ExportFormat';
+import type { TableDesign } from './generated/TableDesign';
 import { DEFAULT_THEME } from './themes';
 
 export interface SqlTab {
@@ -64,7 +65,22 @@ export interface SessionsTab {
   onlyActive: boolean;
 }
 
-export type Tab = SqlTab | TableTab | SessionsTab;
+/** The table editor: a new table when `original` is null. */
+export interface DesignTab {
+  id: string;
+  kind: 'design';
+  title: string;
+  connId: string;
+  schema: string;
+  original: string | null;
+  design: TableDesign | null;
+  /** The design as last loaded or saved, to tell when there are changes. */
+  saved: string;
+  loading: boolean;
+  error: string | null;
+}
+
+export type Tab = SqlTab | TableTab | SessionsTab | DesignTab;
 
 export interface Settings {
   /** A theme id from themes.ts, or 'auto' to follow the system. */
@@ -376,6 +392,48 @@ class AppState {
     this.activeTabId = tab.id;
   }
 
+  /** Opens the table editor; `name` null starts a new table. */
+  openDesign(connId: string, schema: string, name: string | null) {
+    const existing = name && this.tabs.find((t) => t.kind === 'design' && t.connId === connId && t.schema === schema && t.original === name);
+    if (existing) {
+      this.activeTabId = existing.id;
+      return;
+    }
+    const tab: DesignTab = {
+      id: uid('d'),
+      kind: 'design',
+      title: name ? `Estrutura · ${name}` : 'Nova tabela',
+      connId,
+      schema,
+      original: name,
+      design: null,
+      saved: '',
+      loading: true,
+      error: null,
+    };
+    this.tabs.push(tab);
+    this.activeTabId = tab.id;
+    const live = this.tabs.find((t) => t.id === tab.id) as DesignTab;
+    void this.loadDesign(live);
+  }
+
+  async loadDesign(tab: DesignTab) {
+    tab.loading = true;
+    tab.error = null;
+    try {
+      if (!(await this.ensureConnected(tab.connId))) throw new Error('Sem conexão');
+      const design: TableDesign = tab.original
+        ? await rpc('tableDesign', { id: tab.connId, schema: tab.schema, name: tab.original })
+        : { schema: tab.schema, original: null, name: '', comment: null, columns: [], primaryKey: [], indexes: [], foreignKeys: [] };
+      tab.design = design;
+      tab.saved = JSON.stringify(design);
+    } catch (e) {
+      tab.error = String((e as Error).message ?? e);
+    } finally {
+      tab.loading = false;
+    }
+  }
+
   /** Closes a tab, asking first when work would be lost. */
   requestClose(id: string) {
     const t = this.tabs.find((x) => x.id === id);
@@ -396,6 +454,14 @@ class AppState {
       this.confirm({
         title: 'Alterações não salvas',
         body: `${t.title} tem ${n} ${n === 1 ? 'alteração que não foi salva' : 'alterações que não foram salvas'} na grade.`,
+        buttons: [{ label: 'Descartar e fechar', tone: 'danger', action: () => this.closeTab(id) }],
+      });
+      return;
+    }
+    if (t.kind === 'design' && t.design && JSON.stringify(t.design) !== t.saved) {
+      this.confirm({
+        title: 'Estrutura não salva',
+        body: `${t.title} tem mudanças na estrutura que não foram salvas.`,
         buttons: [{ label: 'Descartar e fechar', tone: 'danger', action: () => this.closeTab(id) }],
       });
       return;

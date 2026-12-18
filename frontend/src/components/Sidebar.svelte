@@ -220,8 +220,14 @@
         items.push({ label: 'Gerar DELETE', icon: 'snippet', action: () => generate(c, schema, o.name, 'delete') });
       }
       items.push({ label: 'Abrir DDL no editor', icon: 'braces', action: () => generate(c, schema, o.name, 'ddl') });
+      if (writable && (o.kind !== 'partitioned' || c.driver === 'postgres')) {
+        items.push({ label: c.readOnly ? 'Ver estrutura' : 'Editar estrutura…', icon: 'edit', action: () => app.openDesign(c.id, schema, o.name) });
+      }
     } else {
       items.push({ label: 'Ver definição', icon: 'braces', action: () => app.openTable(c.id, schema, o.name, o.kind) });
+      if ((o.kind === 'function' || o.kind === 'procedure') && !c.readOnly && c.driver !== 'sqlite') {
+        items.push({ label: 'Editar código', icon: 'edit', action: () => editRoutine(c, schema, o) });
+      }
     }
     items.push('-');
     items.push({ label: 'Copiar nome', icon: 'copy', action: () => navigator.clipboard?.writeText(q).catch(() => {}) });
@@ -236,6 +242,35 @@
     menu = { x: e.clientX, y: e.clientY, items };
   }
 
+  /** Opens a routine's source ready to run again: what saving it means in each database. */
+  async function editRoutine(c: SavedConnection, schema: string, o: ObjectInfo) {
+    let d;
+    try {
+      d = await app.tableDetails(c.id, schema, o.name, true);
+    } catch (e) {
+      app.notify(String((e as Error).message ?? e), 'error');
+      return;
+    }
+    const ddl = (d.ddl ?? '').trim();
+    if (!ddl || ddl.startsWith('--')) {
+      app.notify(ddl.replace(/^--\s*/gm, '') || 'O servidor não mostrou o código deste objeto.', 'error');
+      return;
+    }
+    const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
+    let sql = ddl;
+    if (c.driver === 'mysql') {
+      const what = o.kind === 'procedure' ? 'PROCEDURE' : 'FUNCTION';
+      sql = `-- O MySQL não tem CREATE OR REPLACE para rotinas: rodar o script todo (Ctrl+Shift+Enter)\n-- apaga a versão atual e cria a nova.\nDROP ${what} IF EXISTS ${q};\n\n${ddl.replace(/;\s*$/, '')};\n`;
+    } else if (c.driver === 'clickhouse') {
+      sql = ddl.replace(/^CREATE FUNCTION/i, 'CREATE OR REPLACE FUNCTION');
+    } else {
+      sql = ddl.replace(/^CREATE (FUNCTION|PROCEDURE)/i, 'CREATE OR REPLACE $1');
+      if (!/;\s*$/.test(sql)) sql += ';';
+      sql = `-- Rode com Ctrl+Enter para salvar a nova versão.\n${sql}\n`;
+    }
+    app.newSqlTab(c.id, sql, schema);
+  }
+
   function schemaMenu(e: MouseEvent, c: SavedConnection, schema: string) {
     e.preventDefault();
     menu = {
@@ -243,6 +278,7 @@
       y: e.clientY,
       items: [
         { label: 'Novo editor SQL neste esquema', icon: 'sql', action: () => app.newSqlTab(c.id, '', schema) },
+        ...(c.readOnly ? [] : [{ label: 'Nova tabela…', icon: 'table', action: () => app.openDesign(c.id, schema, null) }]),
         { label: 'Atualizar', icon: 'refresh', action: () => app.loadObjects(c.id, schema, true) },
         { label: 'Copiar nome', icon: 'copy', action: () => navigator.clipboard?.writeText(schema).catch(() => {}) },
       ],

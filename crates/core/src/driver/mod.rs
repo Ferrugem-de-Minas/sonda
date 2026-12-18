@@ -246,6 +246,29 @@ impl Session {
     pub async fn run_simple(&mut self, sql: &str) -> Result<()> {
         each_session!(self, s => s.run_simple(sql).await)
     }
+
+    /// Runs a statement and gives up to `limit` of its rows.
+    pub async fn fetch(
+        &mut self,
+        sql: &str,
+        limit: usize,
+    ) -> Result<Vec<Vec<serde_json::Value>>, DbError> {
+        let mut rs = ResultSet {
+            statement: sql.to_string(),
+            start: 0,
+            end: 0,
+            columns: vec![],
+            rows: vec![],
+            rows_affected: None,
+            truncated: false,
+            offset: 0,
+            duration_ms: 0.0,
+            error: None,
+            is_query: true,
+        };
+        each_session!(self, s => s.run(sql, limit, &mut rs).await)?;
+        Ok(rs.rows)
+    }
 }
 
 // ---------------------------------------------------------------- execution
