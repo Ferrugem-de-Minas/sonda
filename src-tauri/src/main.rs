@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value;
+use sonda_core::service::ExportArg;
 use sonda_core::Service;
 use tauri::{Manager, State};
 
@@ -20,25 +21,34 @@ async fn rpc(app: State<'_, App>, method: String, params: Value) -> Result<Value
         .map_err(|e| format!("{e:#}"))
 }
 
-/// Writes the complete result of `sql` to `path`. The path comes from the
-/// save dialog, which only the user can fill in.
+/// Writes the complete result of a query to `path`. The path comes from
+/// the save dialog, which only the user can fill in.
 #[tauri::command]
-async fn export_csv(
-    app: State<'_, App>,
-    id: String,
-    sql: String,
-    schema: Option<String>,
-    path: PathBuf,
-) -> Result<u64, String> {
+async fn export_file(app: State<'_, App>, req: Value, path: PathBuf) -> Result<u64, String> {
+    let req: ExportArg = serde_json::from_value(req).map_err(|e| e.to_string())?;
     let file = File::create(&path).map_err(|e| format!("Não consegui criar o arquivo: {e}"))?;
-    let result = app
-        .export_csv(&id, &sql, schema.as_deref(), BufWriter::new(file))
-        .await;
+    let result = app.export(&req, BufWriter::new(file)).await;
     result.map_err(|e| {
         // Don't leave a half-written file behind.
         let _ = std::fs::remove_file(&path);
         format!("{e:#}")
     })
+}
+
+/// Opens a .sql file the user picked in the open dialog.
+#[tauri::command]
+fn read_text_file(path: PathBuf) -> Result<String, String> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("Não consegui abrir o arquivo: {e}"))?;
+    if bytes.len() > 50 << 20 {
+        return Err("O arquivo tem mais de 50 MB.".into());
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Saves the editor text to the path the user picked in the save dialog.
+#[tauri::command]
+fn write_text_file(path: PathBuf, text: String) -> Result<(), String> {
+    std::fs::write(&path, text).map_err(|e| format!("Não consegui salvar o arquivo: {e}"))
 }
 
 fn main() {
@@ -51,7 +61,12 @@ fn main() {
             app.manage(service);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![rpc, export_csv])
+        .invoke_handler(tauri::generate_handler![
+            rpc,
+            export_file,
+            read_text_file,
+            write_text_file
+        ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Sonda");
 }

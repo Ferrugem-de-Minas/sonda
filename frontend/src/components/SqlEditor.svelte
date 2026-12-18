@@ -4,7 +4,7 @@
   import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, drawSelection, Decoration, ViewPlugin, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view';
   import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from '@codemirror/commands';
   import { sql, PostgreSQL, MySQL, SQLite, SQLDialect } from '@codemirror/lang-sql';
-  import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
+  import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, snippetCompletion, type CompletionContext } from '@codemirror/autocomplete';
   import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
   import { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput } from '@codemirror/language';
   import { tags as t } from '@lezer/highlight';
@@ -19,6 +19,7 @@
     error = null,
     onChange,
     onRun,
+    onCommand,
   }: {
     value: string;
     dialect: Dialect;
@@ -27,7 +28,32 @@
     error?: { from: number; to: number } | null;
     onChange: (v: string) => void;
     onRun: (mode: 'current' | 'all' | 'selection', cursor: number, selection?: { from: number; to: number; text: string }) => void;
+    /** Editor shortcuts handled by the tab: Ctrl+S, Ctrl+O, Ctrl+Shift+F, Ctrl+E. */
+    onCommand?: (c: 'save' | 'open' | 'format' | 'explain') => void;
   } = $props();
+
+  // Code templates, offered with the table and column names.
+  const SNIPPETS = [
+    ['sel', 'SELECT com filtro', 'SELECT ${*}\nFROM ${tabela}\nWHERE ${condição};'],
+    ['cnt', 'contar linhas', 'SELECT count(*) FROM ${tabela};'],
+    ['grp', 'agrupar e contar', 'SELECT ${coluna}, count(*) AS n\nFROM ${tabela}\nGROUP BY ${coluna}\nORDER BY n DESC;'],
+    ['dup', 'achar duplicados', 'SELECT ${coluna}, count(*) AS n\nFROM ${tabela}\nGROUP BY ${coluna}\nHAVING count(*) > 1;'],
+    ['join', 'juntar duas tabelas', 'SELECT *\nFROM ${tabela_a} a\nJOIN ${tabela_b} b ON b.${id} = a.${chave};'],
+    ['ins', 'inserir uma linha', 'INSERT INTO ${tabela} (${colunas})\nVALUES (${valores});'],
+    ['upd', 'atualizar com filtro', 'UPDATE ${tabela}\nSET ${coluna} = ${valor}\nWHERE ${condição};'],
+    ['del', 'excluir com filtro', 'DELETE FROM ${tabela}\nWHERE ${condição};'],
+    ['cte', 'consulta com WITH', 'WITH ${nome} AS (\n  ${consulta}\n)\nSELECT * FROM ${nome};'],
+    ['ctab', 'criar tabela', 'CREATE TABLE ${nome} (\n  id ${bigint} PRIMARY KEY,\n  ${coluna} ${text} NOT NULL\n);'],
+  ].map(([label, detail, body]) => snippetCompletion(body, { label, detail, type: 'text', boost: -1 }));
+
+  function snippetSource(ctx: CompletionContext) {
+    const w = ctx.matchBefore(/\w+/);
+    if (!w || (w.from === w.to && !ctx.explicit)) return null;
+    // Only at the start of a statement, where a template makes sense.
+    const before = ctx.state.sliceDoc(Math.max(0, w.from - 200), w.from);
+    if (!/(^|;)\s*$/.test(before)) return null;
+    return { from: w.from, options: SNIPPETS, validFor: /^\w*$/ };
+  }
 
   let host: HTMLDivElement;
   let view: EditorView | null = null;
@@ -123,6 +149,23 @@
     return true;
   }
 
+  /** The selection, or else the statement under the cursor. */
+  export function current(): { text: string; from: number; to: number } | null {
+    if (!view) return null;
+    const sel = view.state.selection.main;
+    if (!sel.empty) return { text: view.state.sliceDoc(sel.from, sel.to), from: sel.from, to: sel.to };
+    const s = currentStatement(view.state);
+    if (!s) return null;
+    return { text: view.state.sliceDoc(s.start, s.end), from: s.start, to: s.end };
+  }
+
+  /** Replaces a range as one undoable change. */
+  export function replace(from: number, to: number, text: string) {
+    if (!view) return;
+    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
+    view.focus();
+  }
+
   export function runCurrent() {
     run('current');
   }
@@ -151,7 +194,7 @@
   ]);
 
   const theme = EditorView.theme({
-    '&': { height: '100%', fontSize: '13.5px', backgroundColor: 'var(--panel)' },
+    '&': { height: '100%', fontSize: 'var(--editor-font, 13.5px)', backgroundColor: 'var(--panel)' },
     '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.65' },
     '.cm-content': { caretColor: 'var(--teal)', padding: '10px 0' },
     '.cm-cursor': { borderLeftColor: 'var(--teal)', borderLeftWidth: '2px' },
@@ -210,6 +253,10 @@
               { key: 'Mod-Shift-Enter', run: () => run('all') },
               { key: 'Alt-x', run: () => run('all') },
               { key: 'Mod-/', run: toggleComment },
+              { key: 'Mod-s', run: () => (onCommand?.('save'), true) },
+              { key: 'Mod-o', run: () => (onCommand?.('open'), true) },
+              { key: 'Mod-Shift-f', run: () => (onCommand?.('format'), true) },
+              { key: 'Mod-e', run: () => (onCommand?.('explain'), true) },
             ]),
           ),
           lineNumbers(),
@@ -223,6 +270,7 @@
           highlightSelectionMatches(),
           syntaxHighlighting(highlight),
           lang.of(langExt()),
+          EditorState.languageData.of(() => [{ autocomplete: snippetSource }]),
           statementsField,
           band,
           errorField,
@@ -273,29 +321,5 @@
   .editor {
     height: 100%;
     overflow: hidden;
-    --cm-kw: #8f9cff;
-    --cm-str: #f7e463;
-    --cm-num: #ff9b7d;
-    --cm-comment: #6b77a6;
-    --cm-type: #4fc1c6;
-    --cm-punct: #9aa3c9;
-    --cm-var: #e7a6ff;
-    --cm-ident: #e7ebf8;
-    --cm-stmt-bg: rgba(98, 115, 242, 0.07);
-    --cm-stmt-edge: rgba(98, 115, 242, 0.75);
-    --cm-selection: rgba(98, 115, 242, 0.35);
-  }
-  :global([data-theme='light']) .editor {
-    --cm-kw: #3b4fd8;
-    --cm-str: #8a6d00;
-    --cm-num: #c2410c;
-    --cm-comment: #8e97bb;
-    --cm-type: #13797e;
-    --cm-punct: #5b6590;
-    --cm-var: #9b2bbf;
-    --cm-ident: #0b1433;
-    --cm-stmt-bg: rgba(59, 79, 216, 0.05);
-    --cm-stmt-edge: rgba(59, 79, 216, 0.6);
-    --cm-selection: rgba(59, 79, 216, 0.2);
   }
 </style>

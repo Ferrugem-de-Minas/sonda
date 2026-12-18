@@ -1,11 +1,14 @@
 // Gerado pelo Rust (crates/core/src/service.rs). Não edite: rode `cargo test -p sonda-core`.
 
 import type { ConnectionConfig } from './ConnectionConfig';
+import type { EndTransactionArg } from './EndTransactionArg';
 import type { IdArg } from './IdArg';
 import type { NoArgs } from './NoArgs';
 import type { ObjectInfo } from './ObjectInfo';
 import type { QueryArg } from './QueryArg';
 import type { QueryResult } from './QueryResult';
+import type { SaveChangesArg } from './SaveChangesArg';
+import type { SaveResult } from './SaveResult';
 import type { SavedConnection } from './SavedConnection';
 import type { SchemaArg } from './SchemaArg';
 import type { SchemaInfo } from './SchemaInfo';
@@ -28,6 +31,8 @@ export interface RpcMethods {
   completion: { params: SchemaArg; result: { [key in string]: Array<string> } };
   split: { params: SplitArg; result: Array<Statement> };
   query: { params: QueryArg; result: QueryResult };
+  endTransaction: { params: EndTransactionArg; result: null };
+  saveChanges: { params: SaveChangesArg; result: SaveResult };
   cancel: { params: SessionArg; result: null };
   closeSession: { params: SessionArg; result: null };
 }

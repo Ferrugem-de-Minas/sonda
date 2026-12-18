@@ -7,6 +7,11 @@
   import TableTabView from './components/TableTabView.svelte';
   import ConnectionDialog from './components/ConnectionDialog.svelte';
   import PasswordDialog from './components/PasswordDialog.svelte';
+  import ConfirmDialog from './components/ConfirmDialog.svelte';
+  import VariablesDialog from './components/VariablesDialog.svelte';
+  import SettingsDialog from './components/SettingsDialog.svelte';
+  import SessionsTabView from './components/SessionsTabView.svelte';
+  import { applyTheme } from './lib/themes';
   import Icon from './components/Icon.svelte';
 
   let sideW = $state(Number(localStorage.getItem('sonda.side') ?? 280));
@@ -17,8 +22,21 @@
   const activeConn = $derived(app.conn(active?.connId ?? app.activeConnId));
   const server = $derived(activeConn ? app.servers[activeConn.id] : undefined);
 
+  // Theme and text sizes. "Automático" follows the system as it changes.
+  let systemDark = $state(window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true);
   $effect(() => {
-    document.documentElement.dataset.theme = app.theme;
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const on = (e: MediaQueryListEvent) => (systemDark = e.matches);
+    mq?.addEventListener('change', on);
+    return () => mq?.removeEventListener('change', on);
+  });
+  $effect(() => {
+    if (app.dialog?.kind !== 'settings') applyTheme(app.settings.theme, systemDark);
+  });
+  $effect(() => {
+    const root = document.documentElement.style;
+    root.setProperty('--editor-font', `${app.settings.editorFont}px`);
+    root.setProperty('--grid-font', `${app.settings.gridFont}px`);
   });
 
   onMount(async () => {
@@ -61,7 +79,10 @@
       app.newSqlTab();
     } else if (k === 'w' && app.activeTabId) {
       e.preventDefault();
-      app.closeTab(app.activeTabId);
+      app.requestClose(app.activeTabId);
+    } else if (k === ',') {
+      e.preventDefault();
+      app.dialog = { kind: 'settings' };
     } else if (e.key === 'Tab' && app.tabs.length > 1) {
       e.preventDefault();
       const i = app.tabs.findIndex((t) => t.id === app.activeTabId);
@@ -71,7 +92,9 @@
   }
 
   function tabIcon(t: (typeof app.tabs)[number]) {
-    return t.kind === 'sql' ? 'sql' : t.objKind === 'system' ? 'table' : t.objKind;
+    if (t.kind === 'sql') return t.filePath ? 'snippet' : 'sql';
+    if (t.kind === 'sessions') return 'activity';
+    return t.objKind === 'system' ? 'table' : t.objKind;
   }
 
   let dragging = $state<string | null>(null);
@@ -112,8 +135,8 @@
 
     <div class="tools">
       <button class="btn sm ghost" onclick={() => app.newSqlTab()} title="Novo editor SQL (Ctrl+T)"><Icon name="plus" size={14} />Editor SQL</button>
-      <button class="btn icon ghost" aria-label="Trocar tema" title={app.theme === 'dark' ? 'Tema claro' : 'Tema escuro'} onclick={() => app.setTheme(app.theme === 'dark' ? 'light' : 'dark')}>
-        <Icon name={app.theme === 'dark' ? 'sun' : 'moon'} />
+      <button class="btn icon ghost" aria-label="Tema e preferências" title="Tema e preferências (Ctrl+,)" onclick={() => (app.dialog = { kind: 'settings' })}>
+        <Icon name="gear" />
       </button>
     </div>
   </header>
@@ -140,14 +163,15 @@
             ondrop={() => dropOn(t.id)}
             onclick={() => (app.activeTabId = t.id)}
             onkeydown={(e) => e.key === 'Enter' && (app.activeTabId = t.id)}
-            onauxclick={(e) => e.button === 1 && app.closeTab(t.id)}
+            onauxclick={(e) => e.button === 1 && app.requestClose(t.id)}
             style:--c={c?.color ?? 'var(--faint)'}
-            title={c ? `${c.name}${t.kind === 'table' ? ' · ' + t.schema + '.' + t.name : ''}` : ''}
+            title={c ? `${c.name}${t.kind === 'table' ? ' · ' + t.schema + '.' + t.name : t.kind === 'sql' && t.filePath ? ' · ' + t.filePath : ''}` : ''}
           >
             <span class="ticon"><Icon name={tabIcon(t)} size={14} /></span>
             <span class="tname">{t.title}</span>
             {#if t.kind === 'sql' && t.running}<span class="spin"></span>{/if}
-            <button class="x" aria-label="Fechar aba" onclick={(e) => (e.stopPropagation(), app.closeTab(t.id))}><Icon name="close" size={12} /></button>
+            {#if (t.kind === 'sql' && t.inTransaction) || (t.kind === 'table' && (Object.keys(t.edits.changed).length || t.edits.deleted.length || t.edits.added.length))}<span class="unsaved" title="Alterações pendentes"></span>{:else if t.kind === 'sql' && t.dirty && t.filePath}<span class="unsaved file" title="Arquivo não salvo"></span>{/if}
+            <button class="x" aria-label="Fechar aba" onclick={(e) => (e.stopPropagation(), app.requestClose(t.id))}><Icon name="close" size={12} /></button>
           </div>
         {/each}
         <button class="newtab" aria-label="Novo editor" title="Novo editor SQL (Ctrl+T)" onclick={() => app.newSqlTab()}><Icon name="plus" size={15} /></button>
@@ -155,7 +179,7 @@
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else}<TableTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else}<SessionsTabView tab={t} />{/if}
           </div>
         {/each}
       </div>
@@ -167,7 +191,7 @@
           <p>{loadError}</p>
         {:else if app.connections.length === 0}
           <h1>Conecte seu primeiro banco</h1>
-          <p>PostgreSQL, MySQL ou SQLite. Cole um endereço de conexão ou preencha os campos.</p>
+          <p>PostgreSQL, MySQL, SQLite ou ClickHouse. Cole um endereço de conexão ou preencha os campos.</p>
           <button class="btn primary lg" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" />Nova conexão</button>
         {:else}
           <h1>Escolha uma conexão</h1>
@@ -178,6 +202,7 @@
           <span><kbd>Ctrl</kbd> <kbd>T</kbd> novo editor</span>
           <span><kbd>Ctrl</kbd> <kbd>W</kbd> fecha a aba</span>
           <span><kbd>Ctrl</kbd> <kbd>Tab</kbd> próxima aba</span>
+          <span><kbd>Ctrl</kbd> <kbd>,</kbd> tema e preferências</span>
         </div>
       </div>
     {/if}
@@ -188,6 +213,12 @@
   <ConnectionDialog config={app.dialog.config} />
 {:else if app.dialog?.kind === 'password'}
   <PasswordDialog connId={app.dialog.connId} />
+{:else if app.dialog?.kind === 'confirm'}
+  {#key app.dialog}<ConfirmDialog d={app.dialog} />{/key}
+{:else if app.dialog?.kind === 'variables'}
+  <VariablesDialog names={app.dialog.names} values={app.dialog.values} resolve={app.dialog.resolve} />
+{:else if app.dialog?.kind === 'settings'}
+  <SettingsDialog />
 {/if}
 
 {#if app.toast}
@@ -201,6 +232,17 @@
 {/if}
 
 <style>
+  .unsaved {
+    width: 7px;
+    height: 7px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--yellow);
+  }
+  .unsaved.file {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--muted);
+  }
   .shell {
     display: grid;
     grid-template-columns: var(--side) 0 1fr;
@@ -541,7 +583,7 @@
   .toast {
     position: fixed;
     right: 16px;
-    bottom: 16px;
+    bottom: 52px;
     z-index: 60;
     display: flex;
     align-items: flex-start;

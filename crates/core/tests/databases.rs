@@ -88,6 +88,21 @@ impl Db {
         serde_json::from_value(last["rows"].clone()).unwrap()
     }
 
+    async fn export(
+        &self,
+        sql: &str,
+        schema: Option<&str>,
+        format: &str,
+    ) -> anyhow::Result<(u64, String)> {
+        let req: sonda_core::service::ExportArg = serde_json::from_value(json!({
+            "id": self.id, "sql": sql, "schema": schema, "format": format, "table": "t"
+        }))
+        .unwrap();
+        let mut buf = Vec::new();
+        let n = self.svc.export(&req, &mut buf).await?;
+        Ok((n, String::from_utf8(buf).unwrap()))
+    }
+
     async fn call(&self, method: &str, extra: Value) -> Value {
         let mut p = json!({ "id": self.id });
         for (k, v) in extra.as_object().unwrap() {
@@ -322,23 +337,196 @@ async fn pg_csv_export_has_every_row_and_follows_the_schema() {
         return;
     }
     let db = Db::pg(55432, false).await;
-    let mut buf = Vec::new();
-    let n = db
-        .svc
-        .export_csv(&db.id, "select * from pedidos", Some("loja"), &mut buf)
+    let (n, text) = db
+        .export("select * from pedidos", Some("loja"), "csv")
         .await
         .unwrap();
     assert_eq!(n, 20000);
-    let text = String::from_utf8(buf).unwrap();
     assert_eq!(text.lines().count(), 20001);
     assert!(text.starts_with("id,cliente_id,status,total"));
 
     let err = db
-        .svc
-        .export_csv(&db.id, "select * from pedidos", Some("public"), Vec::new())
+        .export("select * from pedidos", Some("public"), "csv")
         .await
         .unwrap_err();
     assert_eq!(format!("{err:#}"), "relation \"pedidos\" does not exist");
+
+    // JSON keeps types; SQL INSERTs load back into the same table.
+    let (_, json) = db
+        .export(
+            "select 9223372036854775807::int8 as big, 1.50::numeric as n, true as b, null::text as t, '{\"a\":1}'::jsonb as j",
+            None,
+            "json",
+        )
+        .await
+        .unwrap();
+    let v: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v[0]["b"], json!(true));
+    assert_eq!(v[0]["t"], json!(null));
+    assert!(json.contains("\"big\": 9223372036854775807"), "{json}");
+    let (_, sql) = db
+        .export("select 1 as id, 'O''Hara \\ x' as nome", None, "sql")
+        .await
+        .unwrap();
+    assert_eq!(
+        sql,
+        "INSERT INTO t (id, nome) VALUES (1, E'O''Hara \\\\ x');\n"
+    );
+}
+
+/// Grid edits: each change by key, all in one transaction.
+async fn edit_roundtrip(db: &Db, schema: &str, table: &str, create: &str) {
+    let rs = db.run(create, json!({ "schema": schema })).await;
+    assert!(rs.iter().all(|r| r["error"].is_null()), "{rs:?}");
+    let cols = json!([
+        { "name": "id", "typeName": "int4", "kind": "number" },
+        { "name": "nome", "typeName": "text", "kind": "text" },
+        { "name": "valor", "typeName": "numeric", "kind": "number" }
+    ]);
+    let save = |changes: Value, dry: bool| {
+        db.call(
+            "saveChanges",
+            json!({ "schema": schema, "table": table, "columns": cols, "changes": changes, "dryRun": dry }),
+        )
+    };
+    let odd = "O'Hara \\ ; -- \"x\" ção";
+    let r = save(
+        json!([
+            { "kind": "insert", "values": [{ "column": "id", "value": 1 }, { "column": "nome", "value": odd }, { "column": "valor", "value": "12.50" }] },
+            { "kind": "insert", "values": [{ "column": "id", "value": 2 }, { "column": "nome", "value": null }, { "column": "valor", "value": null }] },
+        ]),
+        false,
+    )
+    .await;
+    assert_eq!(r["saved"], json!(true), "{r}");
+    let r = save(
+        json!([
+            { "kind": "update", "key": [{ "column": "id", "value": 2 }], "values": [{ "column": "nome", "value": "dois" }] },
+            { "kind": "delete", "key": [{ "column": "id", "value": 1 }] },
+        ]),
+        false,
+    )
+    .await;
+    assert_eq!(r["saved"], json!(true), "{r}");
+    let rows = db
+        .rows(
+            &format!("select id, nome from {table} order by id"),
+            json!({ "schema": schema }),
+        )
+        .await;
+    assert_eq!(rows, vec![vec![json!(2), json!("dois")]]);
+
+    // A row that is gone: nothing is saved, not even the change before it.
+    let r = save(
+        json!([
+            { "kind": "update", "key": [{ "column": "id", "value": 2 }], "values": [{ "column": "nome", "value": "não fica" }] },
+            { "kind": "delete", "key": [{ "column": "id", "value": 99 }] },
+        ]),
+        false,
+    )
+    .await;
+    assert_eq!(r["saved"], json!(false));
+    assert_eq!(r["failed"], json!(1));
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("não foi encontrada"),
+        "{r}"
+    );
+    let rows = db
+        .rows(
+            &format!("select nome from {table}"),
+            json!({ "schema": schema }),
+        )
+        .await;
+    assert_eq!(rows, vec![vec![json!("dois")]]);
+
+    // The odd text goes in and comes back unchanged.
+    let r = save(
+        json!([{ "kind": "update", "key": [{ "column": "id", "value": "2" }], "values": [{ "column": "nome", "value": odd }] }]),
+        false,
+    )
+    .await;
+    assert_eq!(r["saved"], json!(true), "{r}");
+    let rows = db
+        .rows(
+            &format!("select nome from {table}"),
+            json!({ "schema": schema }),
+        )
+        .await;
+    assert_eq!(rows[0][0], json!(odd));
+
+    let r = save(
+        json!([{ "kind": "delete", "key": [{ "column": "id", "value": 2 }] }]),
+        true,
+    )
+    .await;
+    assert_eq!(r["saved"], json!(false));
+    assert_eq!(r["statements"].as_array().unwrap().len(), 1);
+    db.run(&format!("drop table {table}"), json!({ "schema": schema }))
+        .await;
+}
+
+#[tokio::test]
+async fn pg_grid_edits_and_manual_commit() {
+    if !enabled() {
+        return;
+    }
+    let db = Db::pg(55432, false).await;
+    let t = format!("edit_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    edit_roundtrip(
+        &db,
+        "public",
+        &t,
+        &format!("create table {t} (id int primary key, nome text, valor numeric(10,2))"),
+    )
+    .await;
+
+    // Manual commit: the INSERT opens a transaction that other sessions
+    // don't see until it is committed.
+    db.run(&format!("create table {t} (id int)"), no_schema())
+        .await;
+    let manual = json!({ "manualCommit": true });
+    let mut p = json!({ "id": db.id, "session": "m", "sql": format!("insert into {t} values (1)"), "mode": "all", "manualCommit": true });
+    let r = db.svc.call("query", p.clone()).await.unwrap();
+    assert_eq!(r["inTransaction"], json!(true));
+    let seen = db
+        .rows(&format!("select count(*) from {t}"), no_schema())
+        .await;
+    assert_eq!(seen[0][0], json!(0));
+    // A statement that fails as a paged query still runs, and the
+    // transaction survives the failed attempt.
+    p["sql"] = json!(format!("select 1 as v into {t}_b"));
+    let r = db.svc.call("query", p.clone()).await.unwrap();
+    assert!(r["results"][0]["error"].is_null(), "{r}");
+    assert_eq!(r["inTransaction"], json!(true));
+    db.call("endTransaction", json!({ "session": "m", "commit": false }))
+        .await;
+    let seen = db
+        .rows(&format!("select count(*) from {t}"), no_schema())
+        .await;
+    assert_eq!(seen[0][0], json!(0));
+    p["sql"] = json!(format!("insert into {t} values (2)"));
+    db.svc.call("query", p.clone()).await.unwrap();
+    db.call("endTransaction", json!({ "session": "m", "commit": true }))
+        .await;
+    let seen = db
+        .rows(&format!("select count(*) from {t}"), no_schema())
+        .await;
+    assert_eq!(seen[0][0], json!(1));
+    // Reads alone open nothing; BEGIN typed by hand is tracked.
+    p["sql"] = json!("select 1");
+    let r = db.svc.call("query", p.clone()).await.unwrap();
+    assert_eq!(r["inTransaction"], json!(false));
+    p["sql"] = json!("begin; select 1");
+    let r = db.svc.call("query", p.clone()).await.unwrap();
+    assert_eq!(r["inTransaction"], json!(true));
+    p["sql"] = json!("rollback");
+    let r = db.svc.call("query", p).await.unwrap();
+    assert_eq!(r["inTransaction"], json!(false));
+    let _ = manual;
+    db.run(&format!("drop table {t}"), no_schema()).await;
 }
 
 // ---------------------------------------------------------------- MySQL
@@ -379,6 +567,15 @@ async fn mysql_values_names_and_counts() {
         .as_str()
         .unwrap()
         .starts_with("CREATE TABLE `tabela com espaço`"));
+
+    let t = format!("edit_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    edit_roundtrip(
+        &db,
+        "loja",
+        &t,
+        &format!("create table {t} (id int primary key, nome text, valor decimal(10,2))"),
+    )
+    .await;
 }
 
 // ---------------------------------------------------------------- ClickHouse
@@ -541,6 +738,43 @@ async fn clickhouse_cancel_stops_a_running_query() {
     assert!(msg.contains("QUERY_WAS_CANCELLED"), "{}", rs[0]["error"]);
 }
 
+/// A query stopped from outside must not run again as written: the paged
+/// form failing used to trigger the plain retry, which restarted it.
+#[tokio::test]
+async fn cancel_is_not_undone_by_the_plain_retry() {
+    if !enabled() {
+        return;
+    }
+    for (name, db, sql) in [
+        (
+            "postgres",
+            Db::pg(55432, false).await,
+            "SELECT pg_sleep(20) AS dormiu",
+        ),
+        ("mysql", Db::mysql().await, "SELECT SLEEP(20) AS dormiu"),
+    ] {
+        let db = std::sync::Arc::new(db);
+        let runner = db.clone();
+        let started = std::time::Instant::now();
+        let task = tokio::spawn(async move { runner.run(sql, no_schema()).await });
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        db.call("cancel", json!({ "session": "t" })).await;
+        let rs = tokio::time::timeout(std::time::Duration::from_secs(10), task)
+            .await
+            .unwrap_or_else(|_| panic!("{name}: a consulta voltou a rodar depois de cancelada"))
+            .unwrap();
+        assert!(
+            started.elapsed().as_secs() < 8,
+            "{name}: {:?}",
+            started.elapsed()
+        );
+        // MySQL's SLEEP returns 1 when interrupted instead of failing; either way it stopped.
+        if name == "postgres" {
+            assert_eq!(rs[0]["error"]["code"], json!("57014"), "{}", rs[0]);
+        }
+    }
+}
+
 #[tokio::test]
 async fn clickhouse_tree_details_and_export() {
     if !enabled() {
@@ -652,19 +886,11 @@ async fn clickhouse_tree_details_and_export() {
         .unwrap()
         .contains("somente leitura"));
 
-    let mut buf = Vec::new();
-    let n = db
-        .svc
-        .export_csv(
-            &db.id,
-            "SELECT id, obs, tags FROM pedidos ORDER BY id",
-            None,
-            &mut buf,
-        )
+    let (n, text) = db
+        .export("SELECT id, obs, tags FROM pedidos ORDER BY id", None, "csv")
         .await
         .unwrap();
     assert_eq!(n, 100000);
-    let text = String::from_utf8(buf).unwrap();
     assert!(
         text.starts_with("id,obs,tags\n1,,\"['a','b;c']\"\n2,ok,[]\n"),
         "{}",
@@ -672,15 +898,17 @@ async fn clickhouse_tree_details_and_export() {
     );
     assert!(text.contains("\"linha 1\nlinha 2\""));
     let e = db
-        .svc
-        .export_csv(
-            &db.id,
-            "SELECT * FROM pedidos_x",
-            Some("loja"),
-            &mut Vec::new(),
-        )
+        .export("SELECT * FROM pedidos_x", Some("loja"), "csv")
         .await
         .unwrap_err();
+    let (_, md) = db
+        .export("SELECT 1 AS n, 'a|b' AS s, NULL AS z", None, "markdown")
+        .await
+        .unwrap();
+    assert_eq!(
+        md,
+        "| n | s | z |\n| ---: | --- | --- |\n| 1 | a\\|b | NULL |\n"
+    );
     assert!(e.to_string().contains("pedidos_x"), "{e}");
 }
 
@@ -715,6 +943,13 @@ async fn sqlite_fixture_script_runs_through_the_splitter() {
 
     let r = db.rows("select count(*) from clientes", no_schema()).await;
     assert_eq!(r[0][0], json!(2000));
+    edit_roundtrip(
+        &db,
+        "main",
+        "edicao",
+        "create table edicao (id integer primary key, nome text, valor numeric)",
+    )
+    .await;
     let r = db
         .rows(
             "select count(*) from pedidos where obs in ('grande', 'pequeno')",
@@ -746,4 +981,85 @@ async fn sqlite_fixture_script_runs_through_the_splitter() {
         .map(|i| i["name"].as_str().unwrap())
         .collect();
     assert!(idx.contains(&"pedidos_expr"), "{idx:?}");
+}
+
+#[tokio::test]
+async fn ssh_tunnel_reaches_every_server_and_pins_the_host_key() {
+    if !enabled() {
+        return;
+    }
+    let ssh = json!({ "host": "127.0.0.1", "port": 52222, "user": "sonda", "password": "sonda" });
+    let store = temp_dir().join("connections.json");
+    let svc = Service::new(Some(store.clone()));
+    let mut ids = vec![];
+    for (driver, host, port, sql) in [
+        (
+            "postgres",
+            "postgres",
+            5432,
+            "select count(*) as n from loja.clientes",
+        ),
+        ("mysql", "mysql", 3306, "select count(*) as n from clientes"),
+        (
+            "clickhouse",
+            "clickhouse",
+            8123,
+            "select count() as n from pedidos",
+        ),
+    ] {
+        let saved = svc
+            .call(
+                "saveConnection",
+                json!({
+                    "id": "", "name": driver, "driver": driver, "host": host, "port": port,
+                    "database": "loja", "user": "sonda", "password": "sonda", "savePassword": true,
+                    "sslMode": "disable", "ssh": ssh
+                }),
+            )
+            .await
+            .expect("saveConnection");
+        let id = saved["id"].as_str().unwrap().to_string();
+        svc.call("connect", json!({ "id": id }))
+            .await
+            .expect(driver);
+        let r = svc
+            .call(
+                "query",
+                json!({ "id": id, "session": "t", "sql": sql, "mode": "all" }),
+            )
+            .await
+            .expect(driver);
+        let rs = &r["results"][0];
+        assert!(rs["error"].is_null(), "{driver}: {rs}");
+        assert_eq!(rs["rows"].as_array().unwrap().len(), 1, "{driver}");
+        ids.push(id);
+    }
+
+    // The server key was learned, and the secrets don't leave the backend.
+    let list = svc.call("listConnections", json!({})).await.unwrap();
+    for c in list.as_array().unwrap() {
+        assert!(
+            c["ssh"]["hostKey"].as_str().unwrap().starts_with("SHA256:"),
+            "{c}"
+        );
+        assert!(c["ssh"]["password"].is_null(), "{c}");
+        assert_eq!(c["hasSshSecret"], true);
+    }
+
+    // Another key for the same server is refused.
+    let raw = std::fs::read_to_string(&store).unwrap();
+    let mut saved: Value = serde_json::from_str(&raw).unwrap();
+    saved[0]["ssh"]["hostKey"] = json!("SHA256:outra-chave");
+    std::fs::write(&store, saved.to_string()).unwrap();
+    let err = svc
+        .call("connect", json!({ "id": ids[0] }))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("mudou"), "{err}");
+
+    // A wrong SSH password says so.
+    let mut cfg = saved[1].clone();
+    cfg["ssh"]["password"] = json!("errada");
+    let err = svc.call("testConnection", cfg).await.unwrap_err();
+    assert!(err.to_string().contains("recusou"), "{err}");
 }

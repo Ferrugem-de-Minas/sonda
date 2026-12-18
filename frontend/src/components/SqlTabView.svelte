@@ -1,9 +1,14 @@
 <script lang="ts">
   import { app, formatMs, type SqlTab } from '../lib/state.svelte';
+  import { FORMATS } from '../lib/api';
+  import type { SelectionStats } from '../lib/format';
   import type { ResultSet } from '../lib/types';
   import SqlEditor from './SqlEditor.svelte';
   import Grid from './Grid.svelte';
   import Icon from './Icon.svelte';
+  import PlanView from './PlanView.svelte';
+  import StatsBar from './StatsBar.svelte';
+  import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
 
   let { tab }: { tab: SqlTab } = $props();
 
@@ -65,6 +70,86 @@
     return `${i + 1} · ${kw}`;
   }
 
+  let stats = $state<SelectionStats | null>(null);
+  let recordView = $state(false);
+  let menu = $state<{ x: number; y: number; items: (MenuItem | '-')[] } | null>(null);
+  const canTransact = $derived(dialect !== 'clickhouse' && !conn?.readOnly);
+
+  function below(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: r.left, y: r.bottom + 4 };
+  }
+
+  function exportMenu(e: MouseEvent, r: ResultSet) {
+    const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = {
+      x: b.left,
+      y: b.top - 8 - FORMATS.length * 32,
+      items: FORMATS.map((f) => ({ label: f.label, hint: f.note, action: () => app.exportResult(tab.connId, r, f.id, 'resultado', schemaName) })),
+    };
+  }
+
+  async function format() {
+    const cur = editor?.current();
+    const whole = !cur || cur.from === cur.to || cur.text === tab.sql;
+    const sel = editor && cur && !whole ? cur : null;
+    const text = sel ? sel.text : tab.sql;
+    if (!text.trim()) return;
+    try {
+      const { format: fmt } = await import('sql-formatter');
+      const language = dialect === 'postgres' ? 'postgresql' : dialect;
+      const out = fmt(text, {
+        language,
+        keywordCase: 'upper',
+        tabWidth: 2,
+        linesBetweenQueries: 2,
+        paramTypes: { custom: [{ regex: String.raw`\$\{\s*[A-Za-z_][\w.]*\s*\}` }, { regex: String.raw`:[A-Za-z_]\w*` }] },
+      });
+      if (sel) editor?.replace(sel.from, sel.to, out);
+      else editor?.replace(0, tab.sql.length, out + (tab.sql.endsWith('\n') ? '\n' : ''));
+    } catch (e) {
+      app.notify(`Não consegui formatar: ${String((e as Error).message ?? e).split('\n')[0]}`, 'error');
+    }
+  }
+
+  function explain(analyze = false) {
+    const cur = editor?.current();
+    if (!cur || !cur.text.trim()) {
+      app.notify('Coloque o cursor num comando para ver o plano.', 'info');
+      return;
+    }
+    const isRead = /^\s*(\(|select|with|values|table|show)\b/i.test(cur.text.replace(/^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*/, ''));
+    if (analyze && dialect === 'postgres' && !isRead) {
+      app.confirm({
+        title: 'O plano com execução roda o comando',
+        body: 'EXPLAIN ANALYZE executa o comando de verdade para medir o tempo. Num comando que altera dados, as alterações acontecem.',
+        sql: cur.text.trim(),
+        buttons: [{ label: 'Executar e medir', tone: 'danger', action: () => app.explain(tab, cur.text, true) }],
+      });
+      return;
+    }
+    void app.explain(tab, cur.text, analyze);
+  }
+
+  function command(c: 'save' | 'open' | 'format' | 'explain') {
+    if (c === 'save') void app.saveFile(tab);
+    else if (c === 'open') void app.openFile(tab);
+    else if (c === 'format') void format();
+    else explain();
+  }
+
+  function moreMenu(e: MouseEvent) {
+    const items: (MenuItem | '-')[] = [
+      { label: 'Abrir arquivo .sql', icon: 'folder', hint: 'Ctrl+O', action: () => app.openFile(tab) },
+      { label: tab.filePath ? 'Salvar' : 'Salvar como arquivo', icon: 'save', hint: 'Ctrl+S', action: () => app.saveFile(tab) },
+    ];
+    if (tab.filePath) items.push({ label: 'Salvar como…', action: () => app.saveFile(tab, true) });
+    items.push('-', { label: 'Formatar SQL', icon: 'wand', hint: 'Ctrl+Shift+F', action: format });
+    items.push({ label: 'Plano de execução', icon: 'plan', hint: 'Ctrl+E', action: () => explain() });
+    if (dialect !== 'sqlite') items.push({ label: dialect === 'clickhouse' ? 'Plano do pipeline' : 'Plano com execução real', icon: 'activity', action: () => explain(true) });
+    menu = { ...below(e), items };
+  }
+
   const history = $derived(app.history.filter((h) => h.connId === tab.connId).slice(0, 60));
   function ago(t: number) {
     const s = Math.round((Date.now() - t) / 1000);
@@ -85,6 +170,11 @@
       <button class="btn" disabled={tab.running} onclick={() => editor?.runAll()} title="Executar o script inteiro (Ctrl+Shift+Enter)">
         <Icon name="playall" size={14} />Script
       </button>
+      <button class="btn" disabled={tab.running} onclick={() => explain()} title="Plano de execução do comando sob o cursor (Ctrl+E)">
+        <Icon name="plan" size={14} />Plano
+      </button>
+      <button class="btn icon ghost" onclick={format} title="Formatar SQL (Ctrl+Shift+F)" aria-label="Formatar SQL"><Icon name="wand" size={15} /></button>
+      <button class="btn icon ghost" onclick={moreMenu} title="Arquivo e mais opções" aria-label="Mais opções"><Icon name="dots" size={15} /></button>
       {#if tab.running}
         <button class="btn danger" onclick={() => app.cancel(tab)} disabled={dialect === 'sqlite'} title={dialect === 'sqlite' ? 'O SQLite não permite cancelar' : 'Cancelar o comando em andamento'}>
           <Icon name="stop" size={13} />Cancelar
@@ -92,9 +182,20 @@
       {/if}
     </div>
     <div class="right">
+      {#if canTransact}
+        <div class="commit" class:manual={tab.manualCommit} role="group" aria-label="Modo de confirmação">
+          <button class:on={!tab.manualCommit} onclick={() => app.setManualCommit(tab, false)} title="Cada comando é salvo na hora">Auto</button>
+          <button class:on={tab.manualCommit} onclick={() => app.setManualCommit(tab, true)} title="As alterações esperam você confirmar ou desfazer">Manual</button>
+        </div>
+        {#if tab.inTransaction}
+          <span class="txn" title="Há alterações que só valem depois de confirmar"><span class="pip"></span>Transação aberta</span>
+          <button class="btn sm primary" onclick={() => app.endTransaction(tab, true)} disabled={tab.running}><Icon name="check" size={13} />Confirmar</button>
+          <button class="btn sm" onclick={() => app.endTransaction(tab, false)} disabled={tab.running}><Icon name="undo" size={13} />Desfazer</button>
+        {/if}
+      {/if}
       <label class="target" title="Conexão deste editor">
         <span class="dot" style:background={conn?.color ?? 'var(--faint)'}></span>
-        <select bind:value={tab.connId} aria-label="Conexão">
+        <select bind:value={tab.connId} aria-label="Conexão" disabled={tab.inTransaction}>
           {#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
         </select>
       </label>
@@ -120,7 +221,11 @@
           {completion}
           defaultSchema={schemaName}
           error={errorRange(rs)}
-          onChange={(v) => (tab.sql = v)}
+          onChange={(v) => {
+            if (v !== tab.sql) tab.dirty = true;
+            tab.sql = v;
+          }}
+          onCommand={command}
           onRun={(mode, cursor, sel) => app.run(tab, mode, cursor, sel)}
         />
       </div>
@@ -150,7 +255,9 @@
       {/if}
 
       <div class="rbody">
-        {#if tab.running && !rs}
+        {#if tab.plan}
+          <PlanView plan={tab.plan} onClose={() => (tab.plan = null)} />
+        {:else if tab.running && !rs}
           <div class="state"><span class="pulse"></span>Executando… {formatMs(now - tab.startedAt)}</div>
         {:else if !rs}
           <div class="state idle">
@@ -169,7 +276,7 @@
             <pre>{rs.statement}</pre>
           </div>
         {:else if rs.isQuery}
-          <Grid columns={rs.columns} rows={rs.rows} truncated={rs.truncated} loading={tab.running} onLoadMore={() => app.loadMore(tab)} emptyText="A consulta não retornou linhas" />
+          <Grid columns={rs.columns} rows={rs.rows} truncated={rs.truncated} loading={tab.running} onLoadMore={() => app.loadMore(tab)} emptyText="A consulta não retornou linhas" {dialect} bind:stats bind:recordView />
         {:else}
           <div class="state done">
             <Icon name="info" size={16} />
@@ -180,21 +287,88 @@
         {#if tab.running && rs}<div class="busy"></div>{/if}
       </div>
 
-      {#if rs && rs.isQuery && !rs.error}
+      {#if rs && rs.isQuery && !rs.error && !tab.plan}
         <footer class="rfoot">
           <span><b>{rs.rows.length.toLocaleString('pt-BR')}</b> {rs.rows.length === 1 ? 'linha' : 'linhas'}{rs.truncated ? ', há mais' : ''}</span>
           <span class="muted">{formatMs(rs.durationMs)}</span>
           {#if rs.truncated}<button class="btn sm ghost" disabled={tab.running} onclick={() => app.loadMore(tab)}>Carregar mais {app.rowLimit.toLocaleString('pt-BR')}</button>{/if}
           <span class="grow"></span>
-          <span class="muted tip">Clique duplo abre o valor · Ctrl+C copia</span>
-          <button class="btn sm" onclick={() => app.exportResult(tab.connId, rs, 'resultado', schemaName)} title="Exporta o resultado completo, não só as linhas carregadas"><Icon name="download" size={14} />CSV</button>
+          {#if stats}<StatsBar {stats} />{:else}<span class="muted tip">Clique duplo abre o valor · botão direito copia como JSON, INSERT e mais</span>{/if}
+          <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title="Ver uma linha por vez"><Icon name="record" size={13} />Registro</button>
+          <button class="btn sm" onclick={(e) => exportMenu(e, rs)} title="Exporta o resultado completo, não só as linhas carregadas"><Icon name="download" size={14} />Exportar</button>
         </footer>
       {/if}
     </div>
   </div>
 </section>
 
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />
+{/if}
+
 <style>
+  .commit {
+    display: inline-flex;
+    height: 30px;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel-2);
+  }
+  .commit button {
+    all: unset;
+    padding: 0 10px;
+    border-radius: 5px;
+    font-size: 12.5px;
+    color: var(--muted);
+    cursor: pointer;
+    line-height: 24px;
+  }
+  .commit button:hover {
+    color: var(--ink);
+  }
+  .commit button:focus-visible {
+    outline: 2px solid var(--accent);
+  }
+  .commit button.on {
+    background: var(--panel-3);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .commit.manual button.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .txn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--yellow);
+    font-weight: 600;
+  }
+  .pip {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--yellow);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--yellow) 60%, transparent);
+    animation: pip 1.8s ease-out infinite;
+  }
+  @keyframes pip {
+    70% {
+      box-shadow: 0 0 0 6px transparent;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pip {
+      animation: none;
+    }
+  }
+  .btn.on {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
   .sqltab {
     display: flex;
     flex-direction: column;

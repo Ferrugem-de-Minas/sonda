@@ -12,4 +12,9 @@ base?: number, limit?: number | null, offset?: number, continueOnError?: boolean
 /**
  * Schema picked in the editor's toolbar; unqualified names resolve there.
  */
-schema?: string | null, };
+schema?: string | null, 
+/**
+ * Manual commit: a statement that changes data opens a transaction,
+ * which stays open until `endTransaction`.
+ */
+manualCommit?: boolean, };

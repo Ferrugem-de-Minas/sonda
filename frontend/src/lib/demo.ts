@@ -239,7 +239,23 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
     case 'disconnect':
     case 'closeSession':
     case 'cancel':
+    case 'endTransaction':
       return null;
+    case 'saveChanges': {
+      // The prototype has no database to change: it shows the statements and keeps the rows as they were.
+      const q = (v: unknown) => (v === null ? 'NULL' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
+      const kv = (cs: { column: string; value: unknown }[], sep: string) => cs.map((c) => `${c.column} = ${q(c.value)}`).join(sep);
+      const t = `${p.schema}.${p.table}`;
+      const statements = (p.changes as any[]).map((c) =>
+        c.kind === 'update'
+          ? `UPDATE ${t} SET ${kv(c.values, ', ')} WHERE ${kv(c.key, ' AND ')}`
+          : c.kind === 'delete'
+            ? `DELETE FROM ${t} WHERE ${kv(c.key, ' AND ')}`
+            : `INSERT INTO ${t} (${c.values.map((v: any) => v.column).join(', ')}) VALUES (${c.values.map((v: any) => q(v.value)).join(', ')})`,
+      );
+      if (p.dryRun) return { statements, saved: false };
+      return { statements, saved: false, error: { message: 'Este protótipo usa dados de exemplo e não grava alterações.', code: null, position: null, detail: null, hint: null }, failed: 0 };
+    }
     case 'testConnection':
     case 'connect': {
       await wait(350);
@@ -294,7 +310,7 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
         results.push({ ...r, statement: st.text, start: st.start + (p.base ?? 0), end: st.end + (p.base ?? 0) });
         if (r.error && !p.continueOnError) break;
       }
-      return { results };
+      return { results, inTransaction: false };
     }
   }
   throw new Error(`método desconhecido: ${method}`);

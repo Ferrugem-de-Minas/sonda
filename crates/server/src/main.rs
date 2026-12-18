@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use sonda_core::service::ExportArg;
 use sonda_core::Service;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -78,16 +79,20 @@ async fn export(State(app): State<App>, headers: HeaderMap, Json(params): Json<V
     if let Err(r) = local_only(&headers) {
         return r;
     }
-    let id = params["id"].as_str().unwrap_or_default().to_string();
-    let sql = params["sql"].as_str().unwrap_or_default().to_string();
-    let schema = params["schema"].as_str().map(str::to_string);
+    let req: ExportArg = match serde_json::from_value(params) {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    };
     let mut buf: Vec<u8> = Vec::new();
-    match app.export_csv(&id, &sql, schema.as_deref(), &mut buf).await {
+    match app.export(&req, &mut buf).await {
         Ok(_) => Response::builder()
-            .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
+            .header(header::CONTENT_TYPE, req.format.mime())
             .header(
                 header::CONTENT_DISPOSITION,
-                "attachment; filename=\"resultado.csv\"",
+                format!(
+                    "attachment; filename=\"resultado.{}\"",
+                    req.format.extension()
+                ),
             )
             .body(Body::from(buf))
             .unwrap(),

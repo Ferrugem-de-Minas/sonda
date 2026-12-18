@@ -1,5 +1,7 @@
-import { rpc, exportCsv } from './api';
-import type { ConnectionConfig, ObjectInfo, SavedConnection, ResultSet, SchemaInfo, ServerInfo, TableDetails } from './types';
+import { rpc, exportResult as exportFile } from './api';
+import type { Cell, ConnectionConfig, ObjectInfo, SavedConnection, ResultSet, SchemaInfo, ServerInfo, TableDetails } from './types';
+import type { ExportFormat } from './generated/ExportFormat';
+import { DEFAULT_THEME } from './themes';
 
 export interface SqlTab {
   id: string;
@@ -13,6 +15,23 @@ export interface SqlTab {
   running: boolean;
   startedAt: number;
   lastMode: 'current' | 'all' | 'selection';
+  /** Changes wait for Confirmar or Desfazer instead of saving at once. */
+  manualCommit: boolean;
+  inTransaction: boolean;
+  /** File the text came from or was saved to (desktop). */
+  filePath: string | null;
+  /** The text differs from the file. */
+  dirty: boolean;
+  /** Plan of the last "Explicar". */
+  plan: { statement: string; dialect: string; result: ResultSet } | null;
+}
+
+/** Grid edits not yet saved, by row index of the loaded data. */
+export interface PendingEdits {
+  changed: Record<number, Record<number, Cell>>;
+  deleted: number[];
+  /** New rows; `set` lists the columns given a value (the rest take their default). */
+  added: { values: Cell[]; set: number[] }[];
 }
 
 export interface TableTab {
@@ -28,11 +47,50 @@ export interface TableTab {
   data: ResultSet | null;
   where: string;
   orderBy: string;
+  /** Header sort, turned into ORDER BY. */
+  sort: { col: string; dir: 1 | -1 } | null;
+  edits: PendingEdits;
   loading: boolean;
   error: string | null;
 }
 
-export type Tab = SqlTab | TableTab;
+export interface SessionsTab {
+  id: string;
+  kind: 'sessions';
+  title: string;
+  connId: string;
+  data: ResultSet | null;
+  loading: boolean;
+  onlyActive: boolean;
+}
+
+export type Tab = SqlTab | TableTab | SessionsTab;
+
+export interface Settings {
+  /** A theme id from themes.ts, or 'auto' to follow the system. */
+  theme: string;
+  editorFont: number;
+  gridFont: number;
+  density: 'compact' | 'normal' | 'comfortable';
+  rowLimit: number;
+  /** Start new editors in manual commit. */
+  manualCommit: boolean;
+}
+
+export const ROW_HEIGHT = { compact: 22, normal: 26, comfortable: 32 } as const;
+
+export interface ConfirmDialog {
+  kind: 'confirm';
+  title: string;
+  body: string;
+  sql?: string;
+  /** Text field asked before confirming (e.g. the new name). */
+  input?: { label: string; value: string };
+  buttons: { label: string; tone?: 'primary' | 'danger'; action: (input: string) => void | Promise<void> }[];
+}
+
+export const noEdits = (): PendingEdits => ({ changed: {}, deleted: [], added: [] });
+export const editCount = (e: PendingEdits) => Object.keys(e.changed).length + e.deleted.length + e.added.length;
 
 export interface HistoryItem {
   sql: string;
@@ -86,11 +144,26 @@ class AppState {
   activeTabId = $state<string | null>(null);
   activeConnId = $state<string | null>(null);
 
-  theme = $state<'dark' | 'light'>(store('sonda.theme', 'dark'));
+  settings = $state<Settings>(loadSettings());
   history = $state<HistoryItem[]>(store('sonda.history', []));
   toast = $state<{ text: string; tone: 'ok' | 'error' | 'info'; id: number } | null>(null);
-  dialog = $state<{ kind: 'connection'; config: Partial<SavedConnection> | null } | { kind: 'password'; connId: string } | null>(null);
-  rowLimit = $state<number>(store('sonda.rowLimit', 1000));
+  dialog = $state<
+    | { kind: 'connection'; config: Partial<SavedConnection> | null }
+    | { kind: 'password'; connId: string }
+    | { kind: 'settings' }
+    | ConfirmDialog
+    | { kind: 'variables'; names: string[]; values: Record<string, string>; resolve: (v: Record<string, string> | null) => void }
+    | null
+  >(null);
+  /** Last values typed for ${name} and :name variables. */
+  variables = $state<Record<string, string>>(store('sonda.variables', {}));
+
+  get rowLimit() {
+    return this.settings.rowLimit;
+  }
+  get rowH() {
+    return ROW_HEIGHT[this.settings.density] ?? 26;
+  }
 
   get activeTab(): Tab | null {
     return this.tabs.find((t) => t.id === this.activeTabId) ?? null;
@@ -108,9 +181,18 @@ class AppState {
     }, tone === 'error' ? 7000 : 3500);
   }
 
-  setTheme(t: 'dark' | 'light') {
-    this.theme = t;
-    persist('sonda.theme', t);
+  setSettings(patch: Partial<Settings>) {
+    Object.assign(this.settings, patch);
+    persist('sonda.settings', $state.snapshot(this.settings));
+  }
+
+  rememberVariables(v: Record<string, string>) {
+    Object.assign(this.variables, v);
+    persist('sonda.variables', $state.snapshot(this.variables));
+  }
+
+  confirm(d: Omit<ConfirmDialog, 'kind'>) {
+    this.dialog = { kind: 'confirm', ...d };
   }
 
   // ------------------------------------------------------------ connections
@@ -221,16 +303,41 @@ class AppState {
       return;
     }
     const n = this.tabs.filter((t) => t.kind === 'sql').length + 1;
-    const tab: SqlTab = { id: uid('q'), kind: 'sql', title: `SQL ${n}`, connId: id, schema, sql, results: [], activeResult: 0, running: false, startedAt: 0, lastMode: 'current' };
+    const tab: SqlTab = {
+      id: uid('q'),
+      kind: 'sql',
+      title: `SQL ${n}`,
+      connId: id,
+      schema,
+      sql,
+      results: [],
+      activeResult: 0,
+      running: false,
+      startedAt: 0,
+      lastMode: 'current',
+      manualCommit: this.settings.manualCommit && this.conn(id)?.driver !== 'clickhouse',
+      inTransaction: false,
+      filePath: null,
+      dirty: false,
+      plan: null,
+    };
     this.tabs.push(tab);
     this.activeTabId = tab.id;
     return tab;
   }
 
-  openTable(connId: string, schema: string, name: string, objKind: string) {
-    const existing = this.tabs.find((t) => t.kind === 'table' && t.connId === connId && t.schema === schema && t.name === name);
+  openTable(connId: string, schema: string, name: string, objKind: string, where = '') {
+    const existing = this.tabs.find((t) => t.kind === 'table' && t.connId === connId && t.schema === schema && t.name === name) as TableTab | undefined;
     if (existing) {
       this.activeTabId = existing.id;
+      if (where && existing.where !== where) {
+        if (editCount(existing.edits) > 0) {
+          this.notify(`${name} tem alterações não salvas; salve ou descarte antes de filtrar.`, 'error');
+          return;
+        }
+        existing.where = where;
+        void this.reloadTableData(existing);
+      }
       return;
     }
     const routine = ['function', 'procedure', 'trigger', 'sequence'].includes(objKind);
@@ -245,8 +352,10 @@ class AppState {
       view: routine ? 'ddl' : 'data',
       details: null,
       data: null,
-      where: '',
+      where,
       orderBy: '',
+      sort: null,
+      edits: noEdits(),
       loading: true,
       error: null,
     };
@@ -256,11 +365,61 @@ class AppState {
     void this.refreshTable(live, !routine);
   }
 
+  openSessions(connId: string) {
+    const existing = this.tabs.find((t) => t.kind === 'sessions' && t.connId === connId);
+    if (existing) {
+      this.activeTabId = existing.id;
+      return;
+    }
+    const tab: SessionsTab = { id: uid('s'), kind: 'sessions', title: `Sessões · ${this.conn(connId)?.name ?? ''}`, connId, data: null, loading: false, onlyActive: false };
+    this.tabs.push(tab);
+    this.activeTabId = tab.id;
+  }
+
+  /** Closes a tab, asking first when work would be lost. */
+  requestClose(id: string) {
+    const t = this.tabs.find((x) => x.id === id);
+    if (!t) return;
+    if (t.kind === 'sql' && t.inTransaction) {
+      this.confirm({
+        title: 'Transação aberta',
+        body: `${t.title} tem alterações que ainda não foram confirmadas. O que faço com elas antes de fechar?`,
+        buttons: [
+          { label: 'Confirmar e fechar', tone: 'primary', action: async () => { if (await this.endTransaction(t, true)) this.closeTab(id); } },
+          { label: 'Desfazer e fechar', tone: 'danger', action: async () => { if (await this.endTransaction(t, false)) this.closeTab(id); } },
+        ],
+      });
+      return;
+    }
+    if (t.kind === 'table' && editCount(t.edits) > 0) {
+      const n = editCount(t.edits);
+      this.confirm({
+        title: 'Alterações não salvas',
+        body: `${t.title} tem ${n} ${n === 1 ? 'alteração que não foi salva' : 'alterações que não foram salvas'} na grade.`,
+        buttons: [{ label: 'Descartar e fechar', tone: 'danger', action: () => this.closeTab(id) }],
+      });
+      return;
+    }
+    if (t.kind === 'sql' && t.dirty && t.filePath) {
+      this.confirm({
+        title: 'Arquivo não salvo',
+        body: `${t.title} tem mudanças que não foram salvas no arquivo.`,
+        buttons: [
+          { label: 'Salvar e fechar', tone: 'primary', action: async () => { if (await this.saveFile(t)) this.closeTab(id); } },
+          { label: 'Fechar sem salvar', tone: 'danger', action: () => this.closeTab(id) },
+        ],
+      });
+      return;
+    }
+    this.closeTab(id);
+  }
+
   closeTab(id: string) {
     const i = this.tabs.findIndex((t) => t.id === id);
     if (i < 0) return;
     const t = this.tabs[i];
     if (t.kind === 'sql') void rpc('closeSession', { id: t.connId, session: t.id }).catch(() => {});
+    if (t.kind === 'sessions') void rpc('closeSession', { id: t.connId, session: t.id }).catch(() => {});
     this.tabs.splice(i, 1);
     if (this.activeTabId === id) this.activeTabId = this.tabs[Math.min(i, this.tabs.length - 1)]?.id ?? null;
   }
@@ -292,24 +451,50 @@ class AppState {
     return (list.find((s) => s.name === info?.database && !s.system) ?? list.find((s) => s.name === 'public') ?? list.find((s) => !s.system))?.name;
   }
 
+  /** Asks for the values of ${name} and :name variables; null when cancelled. */
+  askVariables(names: string[]): Promise<Record<string, string> | null> {
+    return new Promise((resolve) => {
+      const values: Record<string, string> = {};
+      for (const n of names) values[n] = this.variables[n] ?? '';
+      this.dialog = { kind: 'variables', names, values, resolve };
+    });
+  }
+
   async run(tab: SqlTab, mode: 'current' | 'all' | 'selection', cursor: number, selection?: { from: number; to: number; text: string }) {
     if (tab.running) return;
     if (!(await this.ensureConnected(tab.connId))) return;
-    tab.running = true;
-    tab.startedAt = performance.now();
-    tab.lastMode = mode;
-    const params =
+    const dialect = this.conn(tab.connId)?.driver ?? 'postgres';
+    let params: { sql: string; mode: string; base: number; cursor: number } =
       mode === 'selection' && selection
         ? { sql: selection.text, mode: 'all', base: selection.from, cursor: 0 }
         : { sql: tab.sql, mode, cursor, base: 0 };
+    // Variables: only the statement that runs is asked about.
+    if (mode === 'current') {
+      const stmts = await rpc('split', { sql: tab.sql, dialect });
+      const cur = stmts.find((s) => cursor >= s.start && cursor <= s.end + 1) ?? [...stmts].reverse().find((s) => s.start <= cursor) ?? stmts[0];
+      if (cur && findVariables(cur.text, dialect).length) params = { sql: cur.text, mode: 'all', base: cur.start, cursor: 0 };
+    }
+    const names = findVariables(params.sql, dialect);
+    if (names.length) {
+      const values = await this.askVariables(names);
+      if (!values) return;
+      this.rememberVariables(values);
+      params = { ...params, sql: substituteVariables(params.sql, values, dialect) };
+    }
+    tab.running = true;
+    tab.startedAt = performance.now();
+    tab.lastMode = mode;
     try {
       const r = await rpc('query', {
         id: tab.connId,
         session: tab.id,
         schema: this.sqlSchema(tab),
         limit: this.rowLimit,
+        manualCommit: tab.manualCommit,
         ...params,
       });
+      tab.inTransaction = r.inTransaction;
+      tab.plan = null;
       tab.results = r.results;
       const firstError = r.results.findIndex((x) => x.error);
       tab.activeResult = firstError >= 0 ? firstError : Math.max(0, r.results.length - 1);
@@ -353,6 +538,99 @@ class AppState {
     }
   }
 
+  /** Commits or rolls back the editor's open transaction. */
+  async endTransaction(tab: SqlTab, commit: boolean) {
+    try {
+      await rpc('endTransaction', { id: tab.connId, session: tab.id, commit });
+      tab.inTransaction = false;
+      this.notify(commit ? 'Alterações confirmadas' : 'Alterações desfeitas', 'ok');
+      return true;
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+      return false;
+    }
+  }
+
+  /** Switches between auto and manual commit, settling an open transaction first. */
+  setManualCommit(tab: SqlTab, on: boolean) {
+    if (!on && tab.inTransaction) {
+      this.confirm({
+        title: 'Transação aberta',
+        body: 'Para voltar ao modo automático, escolha o que fazer com as alterações em andamento.',
+        buttons: [
+          { label: 'Confirmar', tone: 'primary', action: async () => { if (await this.endTransaction(tab, true)) tab.manualCommit = false; } },
+          { label: 'Desfazer', tone: 'danger', action: async () => { if (await this.endTransaction(tab, false)) tab.manualCommit = false; } },
+        ],
+      });
+      return;
+    }
+    tab.manualCommit = on;
+  }
+
+  async explain(tab: SqlTab, statement: string, analyze: boolean) {
+    const dialect = this.conn(tab.connId)?.driver ?? 'postgres';
+    if (!(await this.ensureConnected(tab.connId))) return;
+    const body = statement.trim().replace(/;\s*$/, '');
+    const sql =
+      dialect === 'postgres'
+        ? `EXPLAIN (${analyze ? 'ANALYZE, BUFFERS, ' : ''}FORMAT JSON) ${body}`
+        : dialect === 'mysql'
+          ? `EXPLAIN ${analyze ? 'ANALYZE' : 'FORMAT=TREE'} ${body}`
+          : dialect === 'sqlite'
+            ? `EXPLAIN QUERY PLAN ${body}`
+            : `EXPLAIN ${analyze ? 'PIPELINE' : 'indexes = 1'} ${body}`;
+    tab.running = true;
+    tab.startedAt = performance.now();
+    try {
+      const r = await rpc('query', { id: tab.connId, session: tab.id, schema: this.sqlSchema(tab), sql, mode: 'exact', limit: 5000 });
+      const rs = r.results[0];
+      if (rs?.error) {
+        tab.results = r.results;
+        tab.activeResult = 0;
+        tab.plan = null;
+      } else if (rs) tab.plan = { statement: body, dialect, result: rs };
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    } finally {
+      tab.running = false;
+    }
+  }
+
+  async openFile(tab?: SqlTab) {
+    const { openSqlFile } = await import('./api');
+    try {
+      const f = await openSqlFile();
+      if (!f) return;
+      const target = tab && !tab.sql.trim() ? tab : this.newSqlTab();
+      if (!target) return;
+      const live = this.tabs.find((t) => t.id === target.id) as SqlTab;
+      live.sql = f.text;
+      live.title = f.name;
+      live.filePath = f.path;
+      live.dirty = false;
+      return live;
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
+  async saveFile(tab: SqlTab, saveAs = false) {
+    const { saveSqlFile } = await import('./api');
+    try {
+      const name = /\.sql$/i.test(tab.title) ? tab.title : `${tab.title.replace(/\s+/g, '-').toLowerCase()}.sql`;
+      const r = await saveSqlFile(tab.sql, saveAs ? null : tab.filePath, name);
+      if (!r) return false;
+      tab.filePath = r.path;
+      tab.title = r.name;
+      tab.dirty = false;
+      this.notify(r.path ? `Salvo em ${r.path}` : `${r.name} baixado`, 'ok');
+      return true;
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+      return false;
+    }
+  }
+
   async cancel(tab: SqlTab) {
     try {
       await rpc('cancel', { id: tab.connId, session: tab.id });
@@ -362,9 +640,9 @@ class AppState {
     }
   }
 
-  async exportResult(connId: string, rs: ResultSet, name = 'resultado', schema?: string) {
+  async exportResult(connId: string, rs: ResultSet, format: ExportFormat, name = 'resultado', schema?: string, table?: string) {
     try {
-      const msg = await exportCsv(connId, rs.statement, rs, `${name}.csv`, schema);
+      const msg = await exportFile({ id: connId, sql: rs.statement, schema: schema ?? null, format, table: table ?? null }, name);
       if (msg) this.notify(msg, 'ok');
     } catch (e) {
       this.notify(String((e as Error).message ?? e), 'error');
@@ -378,8 +656,12 @@ class AppState {
     const q = `${quoteIdent(tab.schema, driver)}.${quoteIdent(tab.name, driver)}`;
     let sql = `SELECT * FROM ${q}`;
     if (tab.where.trim()) sql += `\nWHERE ${tab.where.trim()}`;
-    if (tab.orderBy.trim()) sql += `\nORDER BY ${tab.orderBy.trim()}`;
-    else if (driver === 'clickhouse') {
+    if (tab.sort) sql += `\nORDER BY ${quoteIdent(tab.sort.col, driver)} ${tab.sort.dir === 1 ? 'ASC' : 'DESC'}`;
+    else if (tab.orderBy.trim()) sql += `\nORDER BY ${tab.orderBy.trim()}`;
+    else if (driver !== 'clickhouse' && tab.details?.columns.some((c) => c.primaryKey)) {
+      // Keeps rows in place after an edit and makes "load more" page without repeats.
+      sql += `\nORDER BY ${tab.details.columns.filter((c) => c.primaryKey).map((c) => quoteIdent(c.name, driver)).join(', ')}`;
+    } else if (driver === 'clickhouse') {
       // ClickHouse returns rows in no fixed order; page by the table's sort key
       // so "load more" neither repeats nor skips rows.
       const ix = tab.details?.indexes ?? [];
@@ -403,7 +685,20 @@ class AppState {
     }
   }
 
+  /** Reloads the data tab after a filter or sort change. */
+  async reloadTableData(tab: TableTab) {
+    tab.loading = true;
+    try {
+      await this.loadTableData(tab);
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    } finally {
+      tab.loading = false;
+    }
+  }
+
   async loadTableData(tab: TableTab, append = false) {
+    if (!append) tab.edits = noEdits();
     const offset = append && tab.data ? tab.data.offset + tab.data.rows.length : 0;
     const r = await rpc('query', {
       id: tab.connId,
@@ -421,6 +716,103 @@ class AppState {
       tab.data = rs ?? null;
     }
   }
+}
+
+function loadSettings(): Settings {
+  const s = store<Partial<Settings>>('sonda.settings', {});
+  const old = store<string | null>('sonda.theme', null);
+  return {
+    theme: s.theme ?? (old === 'light' ? 'dia' : DEFAULT_THEME),
+    editorFont: s.editorFont ?? 13.5,
+    gridFont: s.gridFont ?? 12.5,
+    density: s.density ?? 'normal',
+    rowLimit: s.rowLimit ?? store('sonda.rowLimit', 1000),
+    manualCommit: s.manualCommit ?? false,
+  };
+}
+
+/**
+ * Names of ${name} and :name variables, outside strings and comments.
+ * `::type` casts and `:=` assignments are not variables.
+ */
+export function findVariables(sql: string, dialect: string): string[] {
+  const names: string[] = [];
+  scanVariables(sql, dialect, (name) => {
+    if (!names.includes(name)) names.push(name);
+    return null;
+  });
+  return names;
+}
+
+export function substituteVariables(sql: string, values: Record<string, string>, dialect: string) {
+  return scanVariables(sql, dialect, (name) => values[name] ?? null);
+}
+
+function scanVariables(sql: string, dialect: string, f: (name: string) => string | null): string {
+  let out = '';
+  let i = 0;
+  const n = sql.length;
+  while (i < n) {
+    const c = sql[i];
+    const two = sql.slice(i, i + 2);
+    if (two === '--' || (c === '#' && dialect === 'mysql')) {
+      const e = sql.indexOf('\n', i);
+      const end = e < 0 ? n : e;
+      out += sql.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (two === '/*') {
+      const e = sql.indexOf('*/', i + 2);
+      const end = e < 0 ? n : e + 2;
+      out += sql.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === '`') {
+      let j = i + 1;
+      while (j < n) {
+        if (sql[j] === '\\' && dialect !== 'postgres' && dialect !== 'sqlite') j += 2;
+        else if (sql[j] === c && sql[j + 1] === c) j += 2;
+        else if (sql[j] === c) break;
+        else j++;
+      }
+      out += sql.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+    if (c === '$' && dialect === 'postgres') {
+      const m = /^\$([A-Za-z_]\w*)?\$/.exec(sql.slice(i));
+      if (m) {
+        const e = sql.indexOf(m[0], i + m[0].length);
+        const end = e < 0 ? n : e + m[0].length;
+        out += sql.slice(i, end);
+        i = end;
+        continue;
+      }
+    }
+    if (c === '$' && sql[i + 1] === '{') {
+      const m = /^\$\{\s*([A-Za-z_][\w.]*)\s*\}/.exec(sql.slice(i));
+      if (m) {
+        const v = f(m[1]);
+        out += v ?? m[0];
+        i += m[0].length;
+        continue;
+      }
+    }
+    if (c === ':' && sql[i + 1] !== ':' && sql[i - 1] !== ':' && /[\s(,=<>]/.test(sql[i - 1] ?? ' ')) {
+      const m = /^:([A-Za-z_]\w*)/.exec(sql.slice(i));
+      if (m && sql[i + m[0].length] !== '=') {
+        const v = f(m[1]);
+        out += v ?? m[0];
+        i += m[0].length;
+        continue;
+      }
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 export const app = new AppState();

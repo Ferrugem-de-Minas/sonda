@@ -1,0 +1,384 @@
+<script lang="ts">
+  import { app, ROW_HEIGHT, type Settings } from '../lib/state.svelte';
+  import { THEMES, swatch, applyTheme, themeById } from '../lib/themes';
+  import Icon from './Icon.svelte';
+
+  const systemDark = () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true;
+
+  // Pointing at a theme shows it on the whole app; leaving puts the chosen one back.
+  let preview = $state<string | null>(null);
+  $effect(() => {
+    applyTheme(preview ?? app.settings.theme, systemDark());
+  });
+
+  const options = [{ id: 'auto', name: 'Automático', note: 'Noite ou Dia, como o sistema' }, ...THEMES];
+
+  function pick(id: string) {
+    preview = null;
+    app.setSettings({ theme: id });
+  }
+
+  const density: { id: Settings['density']; label: string }[] = [
+    { id: 'compact', label: 'Compacta' },
+    { id: 'normal', label: 'Normal' },
+    { id: 'comfortable', label: 'Folgada' },
+  ];
+  const limits = [200, 500, 1000, 2000, 5000, 10000];
+
+  function sw(id: string) {
+    if (id === 'auto') return null;
+    return swatch(themeById(id));
+  }
+</script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (app.dialog = null)} />
+
+<div class="modal-backdrop" role="presentation" onclick={() => (app.dialog = null)}></div>
+<div class="modal settings" role="dialog" aria-modal="true" aria-labelledby="settitle" style:--w="720px">
+  <header>
+    <h2 id="settitle"><Icon name="gear" size={17} />Aparência e preferências</h2>
+    <button class="btn icon ghost" aria-label="Fechar" onclick={() => (app.dialog = null)}><Icon name="close" size={14} /></button>
+  </header>
+
+  <div class="body scroll-thin">
+    <section>
+      <h3>Tema</h3>
+      <!-- svelte-ignore a11y_interactive_supports_focus -->
+      <div class="themes" role="radiogroup" aria-label="Tema" onpointerleave={() => (preview = null)}>
+        {#each options as t (t.id)}
+          {@const s = sw(t.id)}
+          <button
+            class="theme"
+            class:on={app.settings.theme === t.id}
+            role="radio"
+            aria-checked={app.settings.theme === t.id}
+            onclick={() => pick(t.id)}
+            onpointerenter={() => (preview = t.id)}
+            onfocus={() => (preview = t.id)}
+            onblur={() => (preview = null)}
+          >
+            {#if s}
+              <span class="mini" style:--b={s.bg} style:--p={s.panel} style:--i={s.ink} style:--a={s.accent} style:--t={s.teal} style:--y={s.yellow} style:--l={s.line} aria-hidden="true">
+                <span class="side"><i></i><i></i><i class="hl"></i><i></i></span>
+                <span class="code">
+                  <i style="width:34%;background:var(--a)"></i><i style="width:46%;background:var(--i);opacity:.55"></i>
+                  <i style="width:22%;background:var(--a)"></i><i style="width:38%;background:var(--y)"></i>
+                  <i class="row"></i><i class="row sel"></i><i class="row"></i>
+                </span>
+              </span>
+            {:else}
+              <span class="mini auto" aria-hidden="true">
+                <span class="half dark"></span>
+                <span class="half light"></span>
+              </span>
+            {/if}
+            <span class="name">{t.name}{#if app.settings.theme === t.id}<Icon name="check" size={13} />{/if}</span>
+            <span class="note">{t.note}</span>
+          </button>
+        {/each}
+      </div>
+    </section>
+
+    <section class="two">
+      <div>
+        <h3>Texto</h3>
+        <label class="range">
+          <span>Editor SQL <b>{app.settings.editorFont}px</b></span>
+          <input type="range" min="11" max="20" step="0.5" value={app.settings.editorFont} oninput={(e) => app.setSettings({ editorFont: Number((e.target as HTMLInputElement).value) })} />
+        </label>
+        <label class="range">
+          <span>Grade de resultados <b>{app.settings.gridFont}px</b></span>
+          <input type="range" min="10.5" max="17" step="0.5" value={app.settings.gridFont} oninput={(e) => app.setSettings({ gridFont: Number((e.target as HTMLInputElement).value) })} />
+        </label>
+        <div class="sample" style:font-size="{app.settings.gridFont}px" style:--rh="{ROW_HEIGHT[app.settings.density]}px">
+          <span>id</span><span>nome</span><span class="n">total</span>
+          <span>1</span><span>Ana Souza</span><span class="n">1.250,00</span>
+          <span>2</span><span>Bruno Lima</span><span class="n">98,40</span>
+        </div>
+      </div>
+      <div>
+        <h3>Grade</h3>
+        <div class="seg" role="radiogroup" aria-label="Altura das linhas">
+          {#each density as o (o.id)}
+            <button role="radio" aria-checked={app.settings.density === o.id} class:on={app.settings.density === o.id} onclick={() => app.setSettings({ density: o.id })}>{o.label}</button>
+          {/each}
+        </div>
+        <label class="field">
+          <span>Linhas por consulta</span>
+          <select class="input" value={app.settings.rowLimit} onchange={(e) => app.setSettings({ rowLimit: Number((e.target as HTMLSelectElement).value) })}>
+            {#each limits as n (n)}<option value={n}>{n.toLocaleString('pt-BR')}</option>{/each}
+          </select>
+          <small>O resto chega ao rolar ou em “Carregar mais”.</small>
+        </label>
+        <h3 class="gap">Transações</h3>
+        <label class="check">
+          <input type="checkbox" checked={app.settings.manualCommit} onchange={(e) => app.setSettings({ manualCommit: (e.target as HTMLInputElement).checked })} />
+          <span>Novos editores começam no modo manual<small>As alterações esperam Confirmar ou Desfazer. Não vale para o ClickHouse.</small></span>
+        </label>
+      </div>
+    </section>
+  </div>
+</div>
+
+<style>
+  .settings {
+    padding: 0;
+    top: 50%;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 16px 12px 22px;
+    border-bottom: 1px solid var(--line);
+  }
+  header h2 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0;
+  }
+  .body {
+    overflow: auto;
+    padding: 6px 22px 22px;
+  }
+  h3 {
+    margin: 16px 0 10px;
+    font: 600 11.5px var(--font);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  h3.gap {
+    margin-top: 20px;
+  }
+  .themes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+    gap: 10px;
+  }
+  .theme {
+    all: unset;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 7px 7px 9px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    cursor: pointer;
+    transition:
+      border-color 0.12s,
+      transform 0.12s;
+  }
+  .theme:hover {
+    border-color: var(--faint);
+    transform: translateY(-1px);
+  }
+  .theme:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .theme.on {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .mini {
+    display: flex;
+    height: 70px;
+    margin-bottom: 6px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--b);
+    border: 1px solid var(--l);
+  }
+  .mini .side {
+    width: 30%;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 6px;
+    background: var(--p);
+    border-right: 1px solid var(--l);
+  }
+  .mini .side i {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--i);
+    opacity: 0.35;
+  }
+  .mini .side i.hl {
+    background: var(--a);
+    opacity: 1;
+  }
+  .mini .code {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 4px 5px;
+    padding: 8px;
+  }
+  .mini .code i {
+    height: 4px;
+    border-radius: 2px;
+  }
+  .mini .code i.row {
+    width: 100%;
+    height: 6px;
+    background: var(--p);
+    border-radius: 1px;
+  }
+  .mini .code i.row:first-of-type {
+    margin-top: 4px;
+  }
+  .mini .code i.sel {
+    background: color-mix(in srgb, var(--t) 35%, transparent);
+    box-shadow: inset 2px 0 0 var(--t);
+  }
+  .mini.auto {
+    border-color: var(--line);
+  }
+  .half {
+    flex: 1;
+  }
+  .half.dark {
+    background: linear-gradient(135deg, #0b1433 55%, #6273f2 55% 62%, #0b1433 62%);
+  }
+  .half.light {
+    background: linear-gradient(135deg, #eef0f7 55%, #3b4fd8 55% 62%, #eef0f7 62%);
+  }
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 3px;
+    font: 600 13px var(--font);
+    color: var(--ink);
+  }
+  .name :global(svg) {
+    color: var(--accent);
+  }
+  .note {
+    padding: 0 3px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .two {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 26px;
+  }
+  .range {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 12px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .range span {
+    display: flex;
+    justify-content: space-between;
+  }
+  .range b {
+    font: 600 12px var(--mono);
+    color: var(--accent);
+  }
+  input[type='range'] {
+    accent-color: var(--accent);
+    width: 100%;
+  }
+  .sample {
+    display: grid;
+    grid-template-columns: 34px 1fr auto;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    overflow: hidden;
+    font-family: var(--mono);
+    background: var(--panel);
+  }
+  .sample span {
+    padding: 0 9px;
+    line-height: var(--rh);
+    border-bottom: 1px solid var(--line-soft);
+    color: var(--ink-2);
+    white-space: nowrap;
+    transition: line-height 0.15s;
+  }
+  .sample span:nth-child(-n + 3) {
+    background: var(--panel-2);
+    font-family: var(--font);
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .sample .n {
+    text-align: right;
+  }
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel-2);
+    margin-bottom: 14px;
+  }
+  .seg button {
+    all: unset;
+    padding: 4px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .seg button:hover {
+    color: var(--ink);
+  }
+  .seg button:focus-visible {
+    outline: 2px solid var(--accent);
+  }
+  .seg button.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .field select {
+    width: 140px;
+  }
+  small {
+    display: block;
+    font-size: 11.5px;
+    color: var(--faint);
+  }
+  .check {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+    font-size: 13px;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .check input {
+    margin-top: 3px;
+    accent-color: var(--accent);
+  }
+  @media (max-width: 640px) {
+    .two {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .theme,
+    .sample span {
+      transition: none;
+    }
+  }
+</style>

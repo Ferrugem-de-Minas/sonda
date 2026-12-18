@@ -18,3 +18,31 @@ traz no código um comentário que aponta a classe de origem.
 | `crates/core/src/split.rs` | `org.jkiss.dbeaver.model.sql/…/parser/SQLScriptParser.java` | Casos de borda da divisão de scripts: `BEGIN;` como transação e não bloco, `END IF`/`END LOOP`/`END CASE` que não abrem bloco novo, `CASE … END` como expressão, `;` dentro de parênteses, e qual comando fica "sob o cursor". Os testes `dbeaver_block_cases` reproduzem esses casos |
 
 O texto completo da licença está em `LICENSE`.
+
+### Comportamentos conferidos no DBeaver, sem código adaptado
+
+Estes pontos foram escritos do zero, mas seguem o comportamento do DBeaver,
+consultado no mesmo commit:
+
+- Edição na grade: identificar a linha pela chave primária ou por um índice
+  único de colunas não nulas, e recusar salvar quando um comando atinge zero
+  ou mais de uma linha (`org.jkiss.dbeaver.model/…/data/…/ResultSetPersister`
+  e afins).
+- Sessões do servidor: as consultas a `pg_stat_activity`, `PROCESSLIST` e
+  `system.processes` e a diferença entre cancelar a consulta e encerrar a
+  sessão (`…/admin/sessions`).
+
+## Bibliotecas
+
+As dependências são baixadas pelos gerenciadores de pacotes (Cargo e npm) e
+seguem suas próprias licenças. As que mais pesam no produto:
+
+| Biblioteca | Licença | Uso |
+|---|---|---|
+| sqlx | MIT ou Apache-2.0 | PostgreSQL, MySQL e SQLite |
+| reqwest | MIT ou Apache-2.0 | ClickHouse pela interface HTTP |
+| russh | Apache-2.0 | Túnel SSH |
+| Tauri | MIT ou Apache-2.0 | Aplicativo de desktop |
+| Svelte | MIT | Interface |
+| CodeMirror 6 | MIT | Editor SQL |
+| sql-formatter | MIT | Formatar SQL |

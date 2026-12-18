@@ -1,7 +1,14 @@
 <script lang="ts">
-  import { app, formatBytes, formatCount, quoteIdent, type TableTab } from '../lib/state.svelte';
-  import Grid from './Grid.svelte';
+  import { app, editCount, formatBytes, formatCount, noEdits, quoteIdent, type TableTab } from '../lib/state.svelte';
+  import { rpc, FORMATS } from '../lib/api';
+  import { sqlLiteral, type SelectionStats } from '../lib/format';
+  import type { Cell } from '../lib/types';
+  import type { RowChange } from '../lib/generated/RowChange';
+  import type { CellValue } from '../lib/generated/CellValue';
+  import Grid, { type FilterOp } from './Grid.svelte';
   import Icon from './Icon.svelte';
+  import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
+  import StatsBar from './StatsBar.svelte';
 
   let { tab }: { tab: TableTab } = $props();
 
@@ -42,6 +49,8 @@
   });
 
   async function applyFilter() {
+    if (blockedByEdits()) return;
+    tab.sort = null;
     tab.where = whereDraft;
     tab.orderBy = orderDraft;
     tab.loading = true;
@@ -55,7 +64,8 @@
   }
 
   async function more() {
-    if (tab.loading) return;
+    // New rows sit after the loaded ones; loading more would move them.
+    if (tab.loading || tab.edits.added.length) return;
     tab.loading = true;
     try {
       await app.loadTableData(tab, true);
@@ -86,6 +96,237 @@
     for (const c of d?.constraints ?? []) if (c.kind === 'foreign' && c.columns.length === 1 && c.refTable) m[c.columns[0]] = `${c.refTable}.${c.refColumns[0] ?? ''}`;
     return m;
   });
+
+  // ------------------------------------------------------------ editing
+
+  const dialect = $derived(conn?.driver ?? 'postgres');
+  const quoted = $derived(`${quoteIdent(tab.schema, dialect)}.${quoteIdent(tab.name, dialect)}`);
+  const base = $derived(tab.data && !tab.data.error ? tab.data.rows : []);
+  const cols = $derived(tab.data?.columns ?? []);
+  const pending = $derived(editCount(tab.edits));
+  let stats = $state<SelectionStats | null>(null);
+  let recordView = $state(false);
+  let saving = $state(false);
+  let menu = $state<{ x: number; y: number; items: (MenuItem | '-')[] } | null>(null);
+
+  /** Why the grid is read-only, or null when it can be edited. */
+  const readOnlyReason = $derived.by(() => {
+    if (conn?.readOnly) return 'A conexão é somente leitura.';
+    if (dialect === 'clickhouse') return 'O ClickHouse não altera linhas uma a uma; use o editor SQL.';
+    if (!['table', 'partitioned', 'foreign'].includes(tab.objKind)) return 'Views e tabelas do sistema não são editáveis aqui.';
+    return null;
+  });
+
+  /**
+   * Columns that find a row again: the primary key, else a unique index on
+   * columns that can't be NULL, else every column that can be compared.
+   */
+  const keyInfo = $derived.by(() => {
+    const names = new Set(cols.map((c) => c.name));
+    const pk = d?.columns.filter((c) => c.primaryKey).map((c) => c.name) ?? [];
+    if (pk.length && pk.every((n) => names.has(n))) return { cols: pk, weak: false };
+    const notNull = new Set(d?.columns.filter((c) => !c.nullable).map((c) => c.name) ?? []);
+    const uq = d?.indexes.find((i) => i.unique && i.columns.length && i.columns.every((n) => notNull.has(n) && names.has(n)));
+    if (uq) return { cols: uq.columns, weak: false };
+    const comparable = cols.filter((c) => c.kind !== 'binary' && !(dialect === 'postgres' && c.typeName.toLowerCase() === 'json') && !/^(float|double|real)/i.test(c.typeName)).map((c) => c.name);
+    return { cols: comparable, weak: true };
+  });
+
+  const editable = $derived(!readOnlyReason && !!tab.data && !tab.data.error && keyInfo.cols.length > 0);
+
+  const autoColumn = (name: string) => {
+    const m = d?.columns.find((c) => c.name === name);
+    return !!m && (/identity|auto_increment|generated|autoincrement/i.test(m.extra ?? '') || /nextval\(/i.test(m.default ?? ''));
+  };
+
+  const shown = $derived.by(() => {
+    const e = tab.edits;
+    const rows = base.map((r, i) => (e.changed[i] ? r.map((v, c) => (c in e.changed[i] ? e.changed[i][c] : v)) : r));
+    for (const a of e.added) rows.push(a.values);
+    return rows;
+  });
+  const rowMarks = $derived.by(() => {
+    const m: Record<number, 'new' | 'del'> = {};
+    for (const i of tab.edits.deleted) m[i] = 'del';
+    tab.edits.added.forEach((_, j) => (m[base.length + j] = 'new'));
+    return m;
+  });
+  const editedCells = $derived.by(() => {
+    const set = new Set<string>();
+    for (const [r, cs] of Object.entries(tab.edits.changed)) for (const c of Object.keys(cs)) set.add(`${r}:${c}`);
+    tab.edits.added.forEach((a, j) => a.set.forEach((c) => set.add(`${base.length + j}:${c}`)));
+    return set;
+  });
+  const defaults = $derived.by(() => {
+    const set = new Set<string>();
+    tab.edits.added.forEach((a, j) => cols.forEach((_, c) => !a.set.includes(c) && set.add(`${base.length + j}:${c}`)));
+    return set;
+  });
+
+  function same(a: Cell, b: Cell) {
+    return a === b || (a !== null && b !== null && String(a) === String(b));
+  }
+
+  function onEdit(row: number, col: number, value: Cell) {
+    const e = tab.edits;
+    if (row >= base.length) {
+      const a = e.added[row - base.length];
+      if (!a) return;
+      a.values[col] = value;
+      if (!a.set.includes(col)) a.set.push(col);
+      return;
+    }
+    const orig = base[row][col];
+    const cur = { ...(e.changed[row] ?? {}) };
+    if (same(orig, value)) delete cur[col];
+    else cur[col] = value;
+    if (Object.keys(cur).length) e.changed[row] = cur;
+    else delete e.changed[row];
+  }
+
+  let grid: ReturnType<typeof Grid> | undefined = $state();
+
+  function addRow() {
+    tab.edits.added.push({ values: cols.map(() => null), set: [] });
+    recordView = false;
+    void grid?.reveal(shown.length - 1, Math.max(0, cols.findIndex((c) => !autoColumn(c.name))));
+  }
+
+  function duplicateRows(rows: number[]) {
+    for (const r of rows) {
+      const src = shown[r];
+      if (!src) continue;
+      const set = cols.map((_, i) => i).filter((i) => !autoColumn(cols[i].name));
+      tab.edits.added.push({ values: src.map((v, i) => (set.includes(i) ? v : null)), set });
+    }
+    void grid?.reveal(shown.length - 1, Math.max(0, cols.findIndex((c) => !autoColumn(c.name))));
+  }
+
+  function deleteRows(rows: number[]) {
+    const e = tab.edits;
+    const existing = rows.filter((r) => r < base.length);
+    const fresh = rows.filter((r) => r >= base.length).map((r) => r - base.length);
+    if (existing.length && existing.every((r) => e.deleted.includes(r))) {
+      e.deleted = e.deleted.filter((r) => !existing.includes(r));
+    } else {
+      for (const r of existing) if (!e.deleted.includes(r)) e.deleted.push(r);
+    }
+    for (const j of fresh.sort((a, b) => b - a)) e.added.splice(j, 1);
+  }
+
+  function discard() {
+    tab.edits = noEdits();
+  }
+
+  function changes(): RowChange[] {
+    const e = tab.edits;
+    const idx = (n: string) => cols.findIndex((c) => c.name === n);
+    const key = (r: number): CellValue[] => keyInfo.cols.map((n) => ({ column: n, value: base[r][idx(n)] }));
+    const out: RowChange[] = [];
+    for (const [r, cs] of Object.entries(e.changed)) {
+      const row = Number(r);
+      if (e.deleted.includes(row)) continue;
+      out.push({ kind: 'update', key: key(row), values: Object.entries(cs).map(([c, v]) => ({ column: cols[Number(c)].name, value: v })) });
+    }
+    for (const r of [...e.deleted].sort((a, b) => a - b)) out.push({ kind: 'delete', key: key(r) });
+    for (const a of e.added) out.push({ kind: 'insert', values: [...a.set].sort((x, y) => x - y).map((c) => ({ column: cols[c].name, value: a.values[c] })) });
+    return out;
+  }
+
+  async function save(dryRun = false) {
+    if (!pending || saving) return;
+    saving = true;
+    try {
+      const r = await rpc('saveChanges', { id: tab.connId, schema: tab.schema, table: tab.name, columns: cols, changes: changes(), dryRun });
+      if (dryRun) {
+        app.confirm({
+          title: `SQL de ${pending} ${pending === 1 ? 'alteração' : 'alterações'}`,
+          body: keyInfo.weak
+            ? `${tab.name} não tem chave primária, então cada linha é achada por todas as colunas. Se houver linhas iguais, o salvamento para sem mudar nada.`
+            : 'Tudo roda numa transação: se um comando falhar ou mudar mais de uma linha, nada é salvo.',
+          sql: r.statements.join(';\n') + ';',
+          buttons: [{ label: 'Salvar', tone: 'primary', action: () => save() }],
+        });
+        return;
+      }
+      if (r.saved) {
+        app.notify(`${pending} ${pending === 1 ? 'alteração salva' : 'alterações salvas'} em ${tab.name}`, 'ok');
+        await app.reloadTableData(tab);
+      } else if (r.error) {
+        app.notify(r.error.message, 'error');
+      }
+    } catch (e) {
+      app.notify(String((e as Error).message ?? e), 'error');
+    } finally {
+      saving = false;
+    }
+  }
+
+  function blockedByEdits() {
+    if (!pending) return false;
+    app.notify('Salve ou descarte as alterações antes de filtrar ou ordenar.', 'error');
+    return true;
+  }
+
+  function onSort(col: number, dir: 1 | -1 | null) {
+    if (blockedByEdits()) return;
+    tab.sort = dir ? { col: cols[col].name, dir } : null;
+    void app.reloadTableData(tab);
+  }
+  const sortState = $derived.by(() => {
+    const s = tab.sort;
+    if (!s) return null;
+    const i = cols.findIndex((c) => c.name === s.col);
+    return i >= 0 ? { col: i, dir: s.dir } : null;
+  });
+
+  function onFilter(col: number, op: FilterOp, value: Cell) {
+    if (blockedByEdits()) return;
+    const c = cols[col];
+    const name = quoteIdent(c.name, dialect);
+    const cond = op === 'null' ? `${name} IS NULL` : op === 'notnull' ? `${name} IS NOT NULL` : `${name} ${op} ${sqlLiteral(value, c, dialect)}`;
+    tab.where = tab.where.trim() ? `(${tab.where.trim()}) AND ${cond}` : cond;
+    whereDraft = tab.where;
+    void app.reloadTableData(tab);
+  }
+
+  const keyColumns = $derived.by(() => {
+    const m: Record<number, string> = {};
+    for (const c of d?.constraints ?? []) {
+      if (c.kind !== 'foreign' || c.columns.length !== 1 || !c.refTable) continue;
+      const i = cols.findIndex((x) => x.name === c.columns[0]);
+      if (i >= 0) m[i] = `${c.refTable}.${c.refColumns[0] ?? ''}`;
+    }
+    return m;
+  });
+
+  function followKey(col: number, value: Cell) {
+    const fk = d?.constraints.find((c) => c.kind === 'foreign' && c.columns.length === 1 && c.columns[0] === cols[col].name);
+    if (!fk?.refTable) return;
+    const refCol = fk.refColumns[0] ?? cols[col].name;
+    app.openTable(tab.connId, fk.refSchema ?? tab.schema, fk.refTable, 'table', `${quoteIdent(refCol, dialect)} = ${sqlLiteral(value, cols[col], dialect)}`);
+  }
+
+  function exportMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = {
+      x: r.left,
+      y: r.top - 8 - FORMATS.length * 32,
+      items: FORMATS.map((f) => ({
+        label: f.label,
+        hint: f.note,
+        action: () => tab.data && app.exportResult(tab.connId, { ...tab.data, statement: app.tableSql(tab) }, f.id, tab.name, undefined, quoted),
+      })),
+    };
+  }
+
+  function clearFilter() {
+    if (blockedByEdits()) return;
+    tab.where = whereDraft = '';
+    tab.sort = null;
+    tab.orderBy = orderDraft = '';
+    void app.reloadTableData(tab);
+  }
 
   const CONSTRAINT: Record<string, string> = { primary: 'Chave primária', foreign: 'Chave estrangeira', unique: 'Única', check: 'Verificação', exclusion: 'Exclusão' };
 </script>
@@ -139,17 +380,59 @@
         {#if tab.data?.error}
           <div class="err"><Icon name="warn" size={16} />{tab.data.error.message}</div>
         {:else if tab.data}
-          <Grid columns={tab.data.columns} rows={tab.data.rows} truncated={tab.data.truncated} loading={tab.loading} onLoadMore={more} />
+          <Grid
+            bind:this={grid}
+            columns={cols}
+            rows={shown}
+            truncated={tab.data.truncated}
+            loading={tab.loading}
+            onLoadMore={more}
+            {dialect}
+            tableName={quoted}
+            {sortState}
+            {onSort}
+            {editable}
+            {rowMarks}
+            {editedCells}
+            {defaults}
+            {onEdit}
+            onDeleteRows={deleteRows}
+            onDuplicateRows={duplicateRows}
+            onAddRow={addRow}
+            {onFilter}
+            {keyColumns}
+            onFollowKey={followKey}
+            bind:stats
+            bind:recordView
+          />
           {#if tab.loading}<div class="busy"></div>{/if}
         {/if}
       </div>
       {#if tab.data && !tab.data.error}
         <footer class="foot">
-          <span><b>{tab.data.rows.length.toLocaleString('pt-BR')}</b> {tab.data.rows.length === 1 ? 'carregada' : 'carregadas'}{d?.rowEstimate != null ? ` de ~${formatCount(d.rowEstimate)}` : ''}</span>
-          <span class="muted">{tab.data.durationMs < 1 ? '<1 ms' : `${Math.round(tab.data.durationMs)} ms`}</span>
-          {#if tab.data.truncated}<button class="btn sm ghost" onclick={more} disabled={tab.loading}>Carregar mais</button>{/if}
+          {#if pending}
+            <span class="pending"><b>{pending}</b> {pending === 1 ? 'alteração pendente' : 'alterações pendentes'}</span>
+            <button class="btn sm primary" onclick={() => save()} disabled={saving}><Icon name="save" size={13} />Salvar</button>
+            <button class="btn sm" onclick={() => save(true)} disabled={saving}><Icon name="sql" size={13} />Ver SQL</button>
+            <button class="btn sm ghost" onclick={discard} disabled={saving}><Icon name="undo" size={13} />Descartar</button>
+          {:else}
+            <span><b>{tab.data.rows.length.toLocaleString('pt-BR')}</b> {tab.data.rows.length === 1 ? 'carregada' : 'carregadas'}{d?.rowEstimate != null ? ` de ~${formatCount(d.rowEstimate)}` : ''}</span>
+            <span class="muted">{tab.data.durationMs < 1 ? '<1 ms' : `${Math.round(tab.data.durationMs)} ms`}</span>
+            {#if tab.data.truncated}<button class="btn sm ghost" onclick={more} disabled={tab.loading}>Carregar mais</button>{/if}
+            {#if tab.where || tab.sort}<button class="btn sm ghost" onclick={clearFilter}><Icon name="close" size={12} />{tab.where ? (tab.sort ? 'Limpar filtro e ordem' : 'Limpar filtro') : 'Limpar ordem'}</button>{/if}
+          {/if}
           <span class="grow"></span>
-          <button class="btn sm" onclick={() => tab.data && app.exportResult(tab.connId, { ...tab.data, statement: app.tableSql(tab) }, tab.name)}><Icon name="download" size={14} />CSV</button>
+          <StatsBar {stats} />
+          {#if editable}
+            <button class="btn sm ghost" onclick={addRow} title="Nova linha"><Icon name="plus" size={13} />Linha</button>
+          {:else if readOnlyReason}
+            <span class="muted ro" title={readOnlyReason}><Icon name="lock" size={12} />somente leitura</span>
+          {/if}
+          {#if editable && keyInfo.weak && pending}
+            <span class="weak" title="Sem chave primária, cada linha é achada por todas as colunas."><Icon name="warn" size={12} />sem chave</span>
+          {/if}
+          <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title="Ver uma linha por vez"><Icon name="record" size={13} />Registro</button>
+          <button class="btn sm" onclick={exportMenu}><Icon name="download" size={14} />Exportar</button>
         </footer>
       {/if}
     {:else if tab.view === 'columns' && d}
@@ -227,7 +510,31 @@
   </div>
 </section>
 
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />
+{/if}
+
 <style>
+  .pending {
+    color: var(--yellow);
+  }
+  .pending b {
+    color: var(--ink);
+  }
+  .ro,
+  .weak {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .weak {
+    color: var(--yellow);
+  }
+  .btn.on {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
   .tt {
     display: flex;
     flex-direction: column;

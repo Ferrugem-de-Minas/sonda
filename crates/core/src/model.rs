@@ -28,6 +28,25 @@ pub struct ConnectionConfig {
     pub color: Option<String>,
     /// Refuse statements that change data or schema.
     pub read_only: bool,
+    /// Reach the database through an SSH server.
+    pub ssh: Option<SshConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SshConfig {
+    pub host: String,
+    pub port: Option<u16>,
+    /// Empty means the database user.
+    pub user: String,
+    /// Kept on disk only when the connection saves passwords.
+    pub password: Option<String>,
+    /// Private key file; when set, the key is used instead of the password.
+    pub key_file: Option<String>,
+    pub passphrase: Option<String>,
+    /// SHA256 fingerprint of the server key, saved the first time it worked.
+    pub host_key: Option<String>,
 }
 
 impl ConnectionConfig {
@@ -46,7 +65,7 @@ pub struct ServerInfo {
     pub user: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
 #[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum ValueKind {
@@ -59,7 +78,7 @@ pub enum ValueKind {
     Array,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ColumnInfo {
@@ -101,6 +120,28 @@ pub struct ResultSet {
     pub error: Option<DbError>,
     /// The statement returned rows (even if zero).
     pub is_query: bool,
+}
+
+impl ResultSet {
+    /// A statement that failed before it reached the server.
+    pub fn failed(stmt: &crate::split::Statement, message: String) -> Self {
+        ResultSet {
+            statement: stmt.text.clone(),
+            start: stmt.start,
+            end: stmt.end,
+            columns: vec![],
+            rows: vec![],
+            rows_affected: None,
+            truncated: false,
+            offset: 0,
+            duration_ms: 0.0,
+            error: Some(DbError {
+                message,
+                ..Default::default()
+            }),
+            is_query: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -195,6 +236,8 @@ pub struct SavedConnection {
     #[serde(flatten)]
     pub config: ConnectionConfig,
     pub has_password: bool,
+    /// An SSH password or key passphrase is saved.
+    pub has_ssh_secret: bool,
 }
 
 /// Classifies a database type name into a display kind.
@@ -287,6 +330,9 @@ mod tests {
         let raw = r#"[{"name":"a","driver":null},{"name":"b"},{"driver":"clickhouse"}]"#;
         let list = ConnectionConfig::parse_saved(raw).unwrap();
         let drivers: Vec<_> = list.iter().map(|c| c.driver).collect();
-        assert_eq!(drivers, [Dialect::Postgres, Dialect::Postgres, Dialect::Clickhouse]);
+        assert_eq!(
+            drivers,
+            [Dialect::Postgres, Dialect::Postgres, Dialect::Clickhouse]
+        );
     }
 }

@@ -10,7 +10,6 @@
 //! arm in each of the two routing macros and in [`connect`], and the new
 //! [`Dialect`] in `split.rs`.
 
-use std::io::Write;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -74,14 +73,17 @@ pub trait DriverSession {
 
     /// Runs one internal statement, ignoring rows.
     async fn run_simple(&mut self, sql: &str) -> Result<()>;
-    /// Writes every row of `sql` to `out`, header first. Returns the row count.
-    async fn export_csv<W: Write + Send>(
-        &mut self,
-        sql: &str,
-        out: &mut csv::Writer<W>,
-    ) -> Result<u64>;
+    /// Sends every row of `sql` to `sink`, columns first. Returns the row count.
+    /// Values are the ones the grid shows.
+    async fn export(&mut self, sql: &str, sink: &mut dyn RowSink) -> Result<u64>;
     /// Closes the connection when it is dropped instead of reusing it.
     fn close_on_drop(&mut self) {}
+}
+
+/// Receives the rows of an export (see `crate::export` for the formats).
+pub trait RowSink: Send {
+    fn header(&mut self, columns: &[ColumnInfo]) -> Result<()>;
+    fn row(&mut self, cells: &[serde_json::Value]) -> Result<()>;
 }
 
 // ---------------------------------------------------------------- routing
@@ -217,12 +219,32 @@ impl Session {
         each_session!(self, s => execute_on(s, dialect, stmt, opts).await)
     }
 
-    /// Streams the whole result of `sql` to CSV, without a row limit.
-    pub async fn export_csv<W: Write + Send>(&mut self, sql: &str, w: W) -> Result<u64> {
-        let mut out = csv::WriterBuilder::new().from_writer(w);
-        let n = each_session!(self, s => s.export_csv(sql, &mut out).await)?;
-        out.flush()?;
-        Ok(n)
+    /// Streams the whole result of `sql` to `sink`, without a row limit.
+    pub async fn export(&mut self, sql: &str, sink: &mut dyn RowSink) -> Result<u64> {
+        each_session!(self, s => s.export(sql, sink).await)
+    }
+
+    /// Runs a statement that returns no rows; gives the rows it changed.
+    pub async fn run_statement(&mut self, sql: &str) -> Result<Option<u64>, DbError> {
+        let mut rs = ResultSet {
+            statement: sql.to_string(),
+            start: 0,
+            end: 0,
+            columns: vec![],
+            rows: vec![],
+            rows_affected: None,
+            truncated: false,
+            offset: 0,
+            duration_ms: 0.0,
+            error: None,
+            is_query: false,
+        };
+        each_session!(self, s => s.run(sql, 0, &mut rs).await)?;
+        Ok(rs.rows_affected)
+    }
+
+    pub async fn run_simple(&mut self, sql: &str) -> Result<()> {
+        each_session!(self, s => s.run_simple(sql).await)
     }
 }
 
@@ -232,6 +254,8 @@ pub struct ExecOptions {
     pub limit: usize,
     pub offset: usize,
     pub read_only: bool,
+    /// The session is inside a transaction the user opened.
+    pub in_transaction: bool,
 }
 
 async fn execute_on<S: DriverSession>(
@@ -267,9 +291,24 @@ async fn execute_on<S: DriverSession>(
     } else {
         stmt.text.clone()
     };
+    // In PostgreSQL a failed statement spoils the whole transaction, so the
+    // paged attempt gets a savepoint to fall back to before the plain run.
+    let guard = sql != stmt.text && opts.in_transaction && dialect == Dialect::Postgres;
+    if guard && s.run_simple("SAVEPOINT sonda_page").await.is_err() {
+        sql = stmt.text.clone();
+    }
+    let guard = guard && sql != stmt.text;
     let mut res = s.run(&sql, opts.limit, &mut rs).await;
+    if guard {
+        let undo = if res.is_err() {
+            "ROLLBACK TO SAVEPOINT sonda_page"
+        } else {
+            "RELEASE SAVEPOINT sonda_page"
+        };
+        let _ = s.run_simple(undo).await;
+    }
     if let Err(first) = &res {
-        if sql != stmt.text && s.retry_unwrapped(first) {
+        if sql != stmt.text && !interrupted(first) && s.retry_unwrapped(first) {
             let first = first.clone();
             rs.rows.clear();
             rs.columns.clear();
@@ -307,6 +346,18 @@ fn pageable(stmt: &str, dialect: Dialect) -> bool {
         return false;
     }
     true
+}
+
+/// The statement was stopped from outside (a cancel, a killed session, a lost
+/// connection). Running it again unwrapped would undo the stop.
+fn interrupted(err: &DbError) -> bool {
+    let code = err.code.as_deref().unwrap_or_default();
+    // PostgreSQL: query_canceled, admin shutdown, connection errors.
+    // MySQL: SQLSTATE 70100 is "query execution was interrupted".
+    // SQLite: SQLITE_INTERRUPT.
+    matches!(code, "57014" | "57P01" | "57P02" | "57P03" | "70100" | "9")
+        || code.starts_with("08")
+        || err.message.contains("Query execution was interrupted")
 }
 
 fn strip_trailing_semicolons(s: &str) -> &str {
@@ -350,6 +401,32 @@ pub fn is_write(stmt: &str, dialect: Dialect) -> bool {
     false
 }
 
+/// `Some(true)` for a statement that opens a transaction, `Some(false)` for
+/// one that ends it (COMMIT, ROLLBACK), `None` for anything else.
+pub fn transaction_control(stmt: &str, dialect: Dialect) -> Option<bool> {
+    let text = split::strip_comments(stmt, dialect).to_ascii_uppercase();
+    let mut words = text
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|w| !w.is_empty());
+    match (words.next()?, words.next()) {
+        (
+            "BEGIN",
+            None
+            | Some(
+                "TRANSACTION" | "WORK" | "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE" | "ISOLATION"
+                | "READ",
+            ),
+        ) => Some(true),
+        ("START", Some("TRANSACTION")) => Some(true),
+        ("COMMIT" | "END" | "ABORT", _) => Some(false),
+        // ROLLBACK TO SAVEPOINT keeps the transaction open.
+        ("ROLLBACK", Some("TO")) => None,
+        ("ROLLBACK", Some("WORK" | "TRANSACTION")) if words.next() == Some("TO") => None,
+        ("ROLLBACK", _) => Some(false),
+        _ => None,
+    }
+}
+
 /// Groups (table, column) pairs that come sorted by table.
 fn group_columns(pairs: impl IntoIterator<Item = (String, String)>) -> Vec<(String, Vec<String>)> {
     let mut out: Vec<(String, Vec<String>)> = vec![];
@@ -360,15 +437,6 @@ fn group_columns(pairs: impl IntoIterator<Item = (String, String)>) -> Vec<(Stri
         }
     }
     out
-}
-
-/// A grid value as CSV text.
-fn csv_cell(v: &serde_json::Value) -> String {
-    match v {
-        serde_json::Value::Null => String::new(),
-        serde_json::Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
 }
 
 #[cfg(test)]
@@ -391,6 +459,21 @@ mod tests {
         assert!(!pageable("update t set a=1", Dialect::Postgres));
         assert!(wrap_page("select 1 -- c", 10, 0).contains("-- c\n)"));
         assert!(wrap_page("x", 1, 0)[WRAP_PREFIX..].starts_with('x'));
+    }
+
+    #[test]
+    fn transaction_statements() {
+        let t = |s| transaction_control(s, Dialect::Postgres);
+        assert_eq!(t("begin"), Some(true));
+        assert_eq!(t("BEGIN ISOLATION LEVEL SERIALIZABLE"), Some(true));
+        assert_eq!(t("start transaction read only"), Some(true));
+        assert_eq!(t("-- fim\ncommit;"), Some(false));
+        assert_eq!(t("rollback"), Some(false));
+        assert_eq!(t("rollback to savepoint a"), None);
+        assert_eq!(t("rollback work to a"), None);
+        assert_eq!(t("end"), Some(false));
+        assert_eq!(t("select 1"), None);
+        assert_eq!(t("begin; select 1"), None);
     }
 
     #[test]

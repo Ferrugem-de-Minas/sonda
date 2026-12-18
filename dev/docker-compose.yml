@@ -24,3 +24,11 @@ services:
     ports: ["58123:8123"]
     volumes: ["./fixtures/clickhouse.sql:/docker-entrypoint-initdb.d/01.sql:ro"]
     healthcheck: { test: ["CMD", "clickhouse-client", "--user", "sonda", "--password", "sonda", "-q", "SELECT count() FROM loja.pedidos"], interval: 2s, retries: 90 }
+  # SSH server for the tunnel tests (user sonda, password sonda); reaches the
+  # databases by their service names.
+  ssh:
+    image: linuxserver/openssh-server:latest
+    environment: { PASSWORD_ACCESS: "true", USER_NAME: sonda, USER_PASSWORD: sonda, PUID: "1000", PGID: "1000" }
+    ports: ["52222:2222"]
+    volumes: ["./ssh/allow-forwarding.sh:/custom-cont-init.d/10-allow-forwarding.sh:ro"]
+    healthcheck: { test: ["CMD-SHELL", "nc -z 127.0.0.1 2222"], interval: 2s, retries: 60 }
