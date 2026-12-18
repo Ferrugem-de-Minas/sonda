@@ -1658,3 +1658,122 @@ async fn csv_import_and_copy_between_databases() {
     pg.exec(&my, "DROP TABLE loja.copia_my").await;
     pg.exec(&pg_id, "DROP TABLE loja.copia_origem").await;
 }
+
+#[tokio::test]
+async fn er_model_has_tables_and_foreign_keys() {
+    if !enabled() {
+        return;
+    }
+    let link = |m: &Value, from: &str, to: &str| -> Value {
+        m["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["from"] == from && l["to"] == to)
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let pg = Db::pg(55432, false).await;
+    let m = pg
+        .svc
+        .call("erModel", json!({ "id": pg.id, "schema": "loja" }))
+        .await
+        .unwrap();
+    assert!(m["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == "clientes"));
+    assert!(
+        !m["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["kind"] == "view"),
+        "views only on request"
+    );
+    let l = link(&m, "itens_pedido", "pedidos");
+    assert_eq!(l["fromColumns"], json!(["pedido_id"]), "{m}");
+    assert_eq!(l["optional"], json!(false));
+    assert!(!link(&m, "pedidos", "clientes").is_null());
+    let itens = m["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "itens_pedido")
+        .unwrap();
+    let pedido_id = itens["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "pedido_id")
+        .unwrap();
+    assert_eq!(pedido_id["foreignKey"], json!(true));
+    let with_views = pg
+        .svc
+        .call(
+            "erModel",
+            json!({ "id": pg.id, "schema": "loja", "views": true }),
+        )
+        .await
+        .unwrap();
+    assert!(with_views["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["kind"] == "view"));
+
+    let my = Db::mysql().await;
+    let m = my
+        .svc
+        .call("erModel", json!({ "id": my.id, "schema": "loja" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        link(&m, "pedidos", "clientes")["fromColumns"],
+        json!(["cliente_id"]),
+        "{m}"
+    );
+
+    let file = temp_dir().join(format!("er-{}.sqlite", uuid::Uuid::new_v4()));
+    std::fs::write(&file, b"").unwrap();
+    let lite = pg
+        .add(json!({
+            "id": "", "name": "lite", "driver": "sqlite", "host": "", "database": "", "user": "",
+            "savePassword": false, "file": file.to_string_lossy(), "readOnly": false
+        }))
+        .await;
+    pg.exec(
+        &lite,
+        "CREATE TABLE pais (id INTEGER PRIMARY KEY, nome TEXT)",
+    )
+    .await;
+    pg.exec(
+        &lite,
+        "CREATE TABLE perfil (pai_id INTEGER UNIQUE REFERENCES pais(id), bio TEXT)",
+    )
+    .await;
+    let m = pg
+        .svc
+        .call("erModel", json!({ "id": lite, "schema": "main" }))
+        .await
+        .unwrap();
+    let l = link(&m, "perfil", "pais");
+    assert_eq!(l["oneToOne"], json!(true), "{m}");
+    assert_eq!(l["optional"], json!(true));
+
+    let ch = pg
+        .add(json!({
+            "id": "", "name": "ch", "driver": "clickhouse", "host": "127.0.0.1", "port": 58123,
+            "database": "loja", "user": "sonda", "password": "sonda", "savePassword": false,
+            "sslMode": "disable", "readOnly": false
+        }))
+        .await;
+    let m = pg
+        .svc
+        .call("erModel", json!({ "id": ch, "schema": "loja" }))
+        .await
+        .unwrap();
+    assert!(!m["tables"].as_array().unwrap().is_empty());
+    assert!(m["links"].as_array().unwrap().is_empty());
+}

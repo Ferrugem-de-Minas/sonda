@@ -2,6 +2,7 @@ import { rpc, exportResult as exportFile } from './api';
 import type { Cell, ConnectionConfig, ObjectInfo, SavedConnection, ResultSet, SchemaInfo, ServerInfo, TableDetails } from './types';
 import type { ExportFormat } from './generated/ExportFormat';
 import type { TableDesign } from './generated/TableDesign';
+import type { ErModel } from './generated/ErModel';
 import { DEFAULT_THEME } from './themes';
 
 export interface SqlTab {
@@ -80,7 +81,19 @@ export interface DesignTab {
   error: string | null;
 }
 
-export type Tab = SqlTab | TableTab | SessionsTab | DesignTab;
+export interface ErTab {
+  id: string;
+  kind: 'er';
+  title: string;
+  connId: string;
+  schema: string;
+  model: ErModel | null;
+  views: boolean;
+  loading: boolean;
+  error: string | null;
+}
+
+export type Tab = SqlTab | TableTab | SessionsTab | DesignTab | ErTab;
 
 export interface Settings {
   /** A theme id from themes.ts, or 'auto' to follow the system. */
@@ -395,6 +408,31 @@ class AppState {
   }
 
   /** Opens the table editor; `name` null starts a new table. */
+  openDiagram(connId: string, schema: string) {
+    const existing = this.tabs.find((t) => t.kind === 'er' && t.connId === connId && t.schema === schema);
+    if (existing) {
+      this.activeTabId = existing.id;
+      return;
+    }
+    const tab: ErTab = { id: uid('e'), kind: 'er', title: `Diagrama · ${schema}`, connId, schema, model: null, views: false, loading: true, error: null };
+    this.tabs.push(tab);
+    this.activeTabId = tab.id;
+    void this.loadDiagram(this.tabs.find((t) => t.id === tab.id) as ErTab);
+  }
+
+  async loadDiagram(tab: ErTab) {
+    tab.loading = true;
+    tab.error = null;
+    try {
+      if (!(await this.ensureConnected(tab.connId))) throw new Error('Sem conexão');
+      tab.model = await rpc('erModel', { id: tab.connId, schema: tab.schema, views: tab.views });
+    } catch (e) {
+      tab.error = String((e as Error).message ?? e);
+    } finally {
+      tab.loading = false;
+    }
+  }
+
   openDesign(connId: string, schema: string, name: string | null) {
     const existing = name && this.tabs.find((t) => t.kind === 'design' && t.connId === connId && t.schema === schema && t.original === name);
     if (existing) {

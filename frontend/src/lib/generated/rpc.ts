@@ -8,6 +8,8 @@ import type { CsvPreviewArg } from './CsvPreviewArg';
 import type { DesignArg } from './DesignArg';
 import type { DesignResult } from './DesignResult';
 import type { EndTransactionArg } from './EndTransactionArg';
+import type { ErArg } from './ErArg';
+import type { ErModel } from './ErModel';
 import type { IdArg } from './IdArg';
 import type { ImportArg } from './ImportArg';
 import type { NoArgs } from './NoArgs';
@@ -44,6 +46,7 @@ export interface RpcMethods {
   saveChanges: { params: SaveChangesArg; result: SaveResult };
   tableDesign: { params: SchemaArg; result: TableDesign };
   designTable: { params: DesignArg; result: DesignResult };
+  erModel: { params: ErArg; result: ErModel };
   csvPreview: { params: CsvPreviewArg; result: CsvPreview };
   importCsv: { params: ImportArg; result: TransferResult };
   copyTables: { params: CopyArg; result: Array<CopyTableResult> };

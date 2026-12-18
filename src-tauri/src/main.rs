@@ -51,6 +51,20 @@ fn write_text_file(path: PathBuf, text: String) -> Result<(), String> {
     std::fs::write(&path, text).map_err(|e| format!("Não consegui salvar o arquivo: {e}"))
 }
 
+/// Saves a picture made in the page (a `data:` URL, base64) to the picked path.
+#[tauri::command]
+fn write_data_url(path: PathBuf, url: String) -> Result<(), String> {
+    use base64::Engine;
+    let data = url
+        .split_once(";base64,")
+        .map(|(_, d)| d)
+        .ok_or("Formato de imagem inesperado.")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("Imagem inválida: {e}"))?;
+    std::fs::write(&path, bytes).map_err(|e| format!("Não consegui salvar o arquivo: {e}"))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -65,7 +79,8 @@ fn main() {
             rpc,
             export_file,
             read_text_file,
-            write_text_file
+            write_text_file,
+            write_data_url
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Sonda");

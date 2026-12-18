@@ -172,6 +172,17 @@ pub struct ExportArg {
 #[derive(Deserialize, TS)]
 #[ts(export, optional_fields = nullable)]
 #[serde(rename_all = "camelCase")]
+pub struct ErArg {
+    pub id: String,
+    pub schema: String,
+    /// Draw views too.
+    #[serde(default)]
+    pub views: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
 pub struct CsvPreviewArg {
     pub id: String,
     pub text: String,
@@ -888,6 +899,10 @@ rpc_methods! {
     }
     "designTable" => |s, a: DesignArg| -> design::DesignResult {
         s.design_table(a).await?
+    }
+    "erModel" => |s, a: ErArg| -> crate::er::ErModel {
+        let open = s.pool(&a.id).await?;
+        crate::er::model(&open.pool, &a.schema, a.views).await?
     }
     "csvPreview" => |s, a: CsvPreviewArg| -> transfer::CsvPreview {
         let d = s.pool(&a.id).await?.pool.dialect();

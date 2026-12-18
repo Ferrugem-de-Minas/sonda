@@ -14,6 +14,7 @@
   import TableDesignView from './components/TableDesignView.svelte';
   import ImportDialog from './components/ImportDialog.svelte';
   import CopyDialog from './components/CopyDialog.svelte';
+  import ErTabView from './components/ErTabView.svelte';
   import { applyTheme } from './lib/themes';
   import Icon from './components/Icon.svelte';
 
@@ -98,6 +99,7 @@
     if (t.kind === 'sql') return t.filePath ? 'snippet' : 'sql';
     if (t.kind === 'sessions') return 'activity';
     if (t.kind === 'design') return 'edit';
+    if (t.kind === 'er') return 'diagram';
     return t.objKind === 'system' ? 'table' : t.objKind;
   }
 
@@ -183,7 +185,7 @@
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else}<SessionsTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else}<SessionsTabView tab={t} />{/if}
           </div>
         {/each}
       </div>

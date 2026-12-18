@@ -158,3 +158,20 @@ export async function saveSqlFile(text: string, path: string | null, suggested: 
   download(new Blob([text], { type: 'text/plain;charset=utf-8' }), suggested);
   return { path: null, name: suggested };
 }
+
+/** Saves a file made in the page: text, or a picture as a `data:` URL. Returns where, or null when cancelled. */
+export async function saveMadeFile(content: { text: string } | { dataUrl: string }, suggested: string, label: string): Promise<string | null> {
+  const ext = suggested.split('.').pop() ?? '';
+  if (isTauri) {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const { invoke } = await import('@tauri-apps/api/core');
+    const path = await save({ defaultPath: suggested, filters: [{ name: label, extensions: [ext] }] });
+    if (!path) return null;
+    if ('text' in content) await invoke('write_text_file', { path, text: content.text });
+    else await invoke('write_data_url', { path, url: content.dataUrl });
+    return path;
+  }
+  const blob = 'text' in content ? new Blob([content.text], { type: 'image/svg+xml;charset=utf-8' }) : await (await fetch(content.dataUrl)).blob();
+  download(blob, suggested);
+  return suggested;
+}
