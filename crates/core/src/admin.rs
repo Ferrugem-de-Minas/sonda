@@ -353,6 +353,8 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
                     "view" | "matview" | "function" | "procedure" | "trigger"
                 )
             })
+            // PostgreSQL's triggers are written with their tables below.
+            .filter(|x| !(d == Dialect::Postgres && x.kind == "trigger"))
             .filter(|x| {
                 // Picking tables keeps their views and triggers; functions
                 // come along only when nothing was picked.
@@ -372,6 +374,17 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
         sum.notes.push(format!(
             "Ficaram de fora porque dependem de outro servidor: {}.",
             skipped.join(", ")
+        ));
+    }
+    let events: Vec<&str> = objects
+        .iter()
+        .filter(|x| x.kind == "event" && o.tables.is_empty())
+        .map(|x| x.name.as_str())
+        .collect();
+    if o.code && !events.is_empty() {
+        sum.notes.push(format!(
+            "Os eventos agendados não entram no backup: {}.",
+            events.join(", ")
         ));
     }
 

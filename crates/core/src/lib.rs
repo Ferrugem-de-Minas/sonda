@@ -8,6 +8,7 @@ pub mod edit;
 pub mod er;
 pub mod export;
 pub mod model;
+pub mod search;
 pub mod service;
 pub mod split;
 pub mod transfer;

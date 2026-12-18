@@ -597,7 +597,77 @@ async fn pg_objects(p: &sqlx::PgPool, schema: &str) -> Result<Vec<ObjectInfo>> {
             detail: Some(r.get(2)),
         });
     }
+
+    // Triggers, listed by name with the table they watch (DBeaver:
+    // PostgreTableBase triggers); the ones that keep foreign keys stay out.
+    let rows = sqlx::query(
+        "SELECT t.tgname::text, c.relname::text, t.tgtype::int4, d.description::text
+         FROM pg_catalog.pg_trigger t
+         JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
+         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+         LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=t.oid AND d.classoid='pg_trigger'::regclass
+         WHERE n.nspname=$1 AND NOT t.tgisinternal
+         ORDER BY 1, 2",
+    )
+    .bind(schema)
+    .fetch_all(p)
+    .await
+    .unwrap_or_default();
+    for r in rows {
+        let table: String = r.get(1);
+        out.push(ObjectInfo {
+            name: r.get(0),
+            kind: "trigger".into(),
+            comment: r.get(3),
+            row_estimate: None,
+            detail: Some(format!("{} ON {table}", trigger_when(r.get(2)))),
+        });
+    }
+
+    // Extensions live in the schema that holds their objects.
+    let rows = sqlx::query(
+        "SELECT e.extname::text, e.extversion::text, d.description::text
+         FROM pg_catalog.pg_extension e
+         JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace
+         LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=e.oid AND d.classoid='pg_extension'::regclass
+         WHERE n.nspname=$1 ORDER BY 1",
+    )
+    .bind(schema)
+    .fetch_all(p)
+    .await
+    .unwrap_or_default();
+    for r in rows {
+        out.push(ObjectInfo {
+            name: r.get(0),
+            kind: "extension".into(),
+            comment: r.get(2),
+            row_estimate: None,
+            detail: Some(r.get(1)),
+        });
+    }
     Ok(out)
+}
+
+/// "BEFORE INSERT OR UPDATE" from pg_trigger.tgtype.
+fn trigger_when(tgtype: i32) -> String {
+    let timing = if tgtype & 64 != 0 {
+        "INSTEAD OF"
+    } else if tgtype & 2 != 0 {
+        "BEFORE"
+    } else {
+        "AFTER"
+    };
+    let events: Vec<&str> = [
+        (4, "INSERT"),
+        (16, "UPDATE"),
+        (8, "DELETE"),
+        (32, "TRUNCATE"),
+    ]
+    .iter()
+    .filter(|(bit, _)| tgtype & bit != 0)
+    .map(|(_, e)| *e)
+    .collect();
+    format!("{timing} {}", events.join(" OR "))
 }
 
 async fn pg_details(p: &sqlx::PgPool, schema: &str, name: &str) -> Result<TableDetails> {
@@ -813,7 +883,7 @@ async fn pg_routine_details(p: &sqlx::PgPool, schema: &str, name: &str) -> Resul
     .await
     .unwrap_or_default();
     if rows.is_empty() {
-        return Err(anyhow!("Objeto {schema}.{name} não encontrado"));
+        return pg_trigger_or_extension(p, schema, name).await;
     }
     let ddl = rows
         .iter()
@@ -828,6 +898,81 @@ async fn pg_routine_details(p: &sqlx::PgPool, schema: &str, name: &str) -> Resul
         ddl: Some(ddl),
         ..Default::default()
     })
+}
+
+async fn pg_trigger_or_extension(
+    p: &sqlx::PgPool,
+    schema: &str,
+    name: &str,
+) -> Result<TableDetails> {
+    let triggers = sqlx::query(
+        "SELECT pg_catalog.pg_get_triggerdef(t.oid, true)::text, d.description::text
+         FROM pg_catalog.pg_trigger t
+         JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
+         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+         LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=t.oid AND d.classoid='pg_trigger'::regclass
+         WHERE n.nspname=$1 AND t.tgname=$2 AND NOT t.tgisinternal ORDER BY c.relname",
+    )
+    .bind(schema)
+    .bind(name)
+    .fetch_all(p)
+    .await
+    .unwrap_or_default();
+    if !triggers.is_empty() {
+        let ddl = triggers
+            .iter()
+            .map(|r| format!("{};", r.get::<String, _>(0)))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        return Ok(TableDetails {
+            schema: schema.into(),
+            name: name.into(),
+            kind: "trigger".into(),
+            comment: triggers[0].get(1),
+            ddl: Some(ddl),
+            ..Default::default()
+        });
+    }
+    let ext = sqlx::query(
+        "SELECT e.extversion::text, d.description::text,
+                (SELECT count(*) FROM pg_catalog.pg_depend dep WHERE dep.refobjid=e.oid AND dep.deptype='e')::int8
+         FROM pg_catalog.pg_extension e
+         JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace
+         LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=e.oid AND d.classoid='pg_extension'::regclass
+         WHERE n.nspname=$1 AND e.extname=$2",
+    )
+    .bind(schema)
+    .bind(name)
+    .fetch_optional(p)
+    .await?;
+    let Some(r) = ext else {
+        return Err(anyhow!("Objeto {schema}.{name} não encontrado"));
+    };
+    let version: String = r.get(0);
+    let comment: Option<String> = r.get(1);
+    let owned: i64 = r.get(2);
+    let mut ddl = String::new();
+    if let Some(c) = &comment {
+        ddl.push_str(&format!("-- {c}\n"));
+    }
+    ddl.push_str(&format!(
+        "-- Versão {version}; a extensão traz {owned} objeto(s).\nCREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {} VERSION {};",
+        quote_ident(name, Dialect::Postgres),
+        quote_ident(schema, Dialect::Postgres),
+        string_literal_pg(&version)
+    ));
+    Ok(TableDetails {
+        schema: schema.into(),
+        name: name.into(),
+        kind: "extension".into(),
+        comment,
+        ddl: Some(ddl),
+        ..Default::default()
+    })
+}
+
+fn string_literal_pg(s: &str) -> String {
+    crate::export::string_literal(s, Dialect::Postgres)
 }
 
 /// pg_sequences exists since PG 10; older servers fall back to the table-like DDL.

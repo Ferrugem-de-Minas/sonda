@@ -15,6 +15,7 @@
   import ImportDialog from './components/ImportDialog.svelte';
   import CopyDialog from './components/CopyDialog.svelte';
   import ErTabView from './components/ErTabView.svelte';
+  import SearchTabView from './components/SearchTabView.svelte';
   import { applyTheme } from './lib/themes';
   import Icon from './components/Icon.svelte';
 
@@ -78,7 +79,12 @@
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || app.dialog) return;
     const k = e.key.toLowerCase();
-    if (k === 't' && !e.shiftKey) {
+    if (k === 'f' && e.shiftKey) {
+      const id = app.activeConnId ?? app.connections.find((c) => app.servers[c.id])?.id;
+      if (!id) return;
+      e.preventDefault();
+      app.openSearch(id);
+    } else if (k === 't' && !e.shiftKey) {
       e.preventDefault();
       app.newSqlTab();
     } else if (k === 'w' && app.activeTabId) {
@@ -100,6 +106,7 @@
     if (t.kind === 'sessions') return 'gear';
     if (t.kind === 'design') return 'edit';
     if (t.kind === 'er') return 'diagram';
+    if (t.kind === 'search') return 'search';
     return t.objKind === 'system' ? 'table' : t.objKind;
   }
 
@@ -185,7 +192,7 @@
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
           </div>
         {/each}
       </div>

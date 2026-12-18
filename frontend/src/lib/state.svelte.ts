@@ -68,6 +68,8 @@ export interface SessionsTab {
   view: AdminView;
   /** The schema the backup section starts on. */
   schema: string | null;
+  /** The account the users section opens on. */
+  pick?: string | null;
   data: ResultSet | null;
   loading: boolean;
   onlyActive: boolean;
@@ -100,7 +102,18 @@ export interface ErTab {
   error: string | null;
 }
 
-export type Tab = SqlTab | TableTab | SessionsTab | DesignTab | ErTab;
+/** Search across a connection: names in every schema, or text in one schema's tables. */
+export interface SearchTab {
+  id: string;
+  kind: 'search';
+  title: string;
+  connId: string;
+  /** The schema whose tables a text search reads. */
+  schema: string | null;
+  mode: 'names' | 'data';
+}
+
+export type Tab = SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab;
 
 export interface Settings {
   /** A theme id from themes.ts, or 'auto' to follow the system. */
@@ -378,7 +391,7 @@ class AppState {
       }
       return;
     }
-    const routine = ['function', 'procedure', 'trigger', 'sequence'].includes(objKind);
+    const routine = ['function', 'procedure', 'trigger', 'sequence', 'event', 'extension'].includes(objKind);
     const tab: TableTab = {
       id: uid('t'),
       kind: 'table',
@@ -404,11 +417,12 @@ class AppState {
   }
 
   /** Opens the administration tab of a connection, on one of its sections. */
-  openAdmin(connId: string, view: AdminView = 'painel', schema: string | null = null) {
+  openAdmin(connId: string, view: AdminView = 'painel', schema: string | null = null, pick: string | null = null) {
     const existing = this.tabs.find((t) => t.kind === 'sessions' && t.connId === connId) as SessionsTab | undefined;
     if (existing) {
       existing.view = view;
       if (schema) existing.schema = schema;
+      if (pick) existing.pick = pick;
       this.activeTabId = existing.id;
       return;
     }
@@ -419,10 +433,25 @@ class AppState {
       connId,
       view,
       schema,
+      pick,
       data: null,
       loading: false,
       onlyActive: false,
     };
+    this.tabs.push(tab);
+    this.activeTabId = tab.id;
+  }
+
+  /** Opens (or brings back) the search of a connection. */
+  openSearch(connId: string, schema: string | null = null, mode: 'names' | 'data' = schema ? 'data' : 'names') {
+    const existing = this.tabs.find((t) => t.kind === 'search' && t.connId === connId) as SearchTab | undefined;
+    if (existing) {
+      if (schema) existing.schema = schema;
+      existing.mode = mode;
+      this.activeTabId = existing.id;
+      return;
+    }
+    const tab: SearchTab = { id: uid('b'), kind: 'search', title: `Busca · ${this.conn(connId)?.name ?? ''}`, connId, schema, mode };
     this.tabs.push(tab);
     this.activeTabId = tab.id;
   }
@@ -573,7 +602,7 @@ class AppState {
   }
 
   /** The schema a SQL tab runs in: the one picked in its toolbar, else the connection's default. */
-  sqlSchema(tab: SqlTab): string | undefined {
+  sqlSchema(tab: { connId: string; schema?: string | null }): string | undefined {
     if (tab.schema) return tab.schema;
     const list = this.schemas[tab.connId];
     if (!list) return undefined;
@@ -807,7 +836,7 @@ class AppState {
     try {
       if (!(await this.ensureConnected(tab.connId))) return;
       tab.details = await this.tableDetails(tab.connId, tab.schema, tab.name, true);
-      if (withData && !['function', 'procedure', 'trigger', 'sequence'].includes(tab.objKind)) await this.loadTableData(tab);
+      if (withData && !['function', 'procedure', 'trigger', 'sequence', 'event', 'extension'].includes(tab.objKind)) await this.loadTableData(tab);
     } catch (e) {
       tab.error = String((e as Error).message ?? e);
     } finally {

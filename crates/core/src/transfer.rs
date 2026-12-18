@@ -1453,7 +1453,12 @@ async fn copy_table_inner(
                     o.name.eq_ignore_ascii_case(name)
                         && !matches!(
                             o.kind.as_str(),
-                            "function" | "procedure" | "sequence" | "trigger"
+                            "function"
+                                | "procedure"
+                                | "sequence"
+                                | "trigger"
+                                | "event"
+                                | "extension"
                         )
                 })
             });
