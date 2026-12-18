@@ -1063,3 +1063,260 @@ async fn ssh_tunnel_reaches_every_server_and_pins_the_host_key() {
     let err = svc.call("testConnection", cfg).await.unwrap_err();
     assert!(err.to_string().contains("recusou"), "{err}");
 }
+
+// ---------------------------------------------------------------- table editor
+
+struct Types {
+    int: &'static str,
+    text: &'static str,
+    num: &'static str,
+    fk: bool,
+    index: bool,
+    comments: bool,
+}
+
+async fn design_roundtrip(db: &Db, schema: &str, t: Types) {
+    for name in ["sonda_design2", "sonda_design", "sonda_design_pai"] {
+        db.run(
+            &format!("DROP TABLE IF EXISTS {schema}.{name}"),
+            no_schema(),
+        )
+        .await;
+    }
+    let col = |name: &str, ty: &str, nullable: bool| json!({ "name": name, "dataType": ty, "nullable": nullable });
+    let save = |design: Value, dry: bool| {
+        let p = json!({ "design": design, "dryRun": dry });
+        async move {
+            let r = db.call("designTable", p).await;
+            assert!(
+                r["error"].is_null(),
+                "{}: {:#}",
+                r["error"],
+                r["statements"]
+            );
+            r
+        }
+    };
+    save(
+        json!({ "schema": schema, "name": "sonda_design_pai",
+            "columns": [col("id", t.int, false), col("nome", t.text, true)],
+            "primaryKey": ["id"], "indexes": [], "foreignKeys": [] }),
+        false,
+    )
+    .await;
+    let fks = if t.fk {
+        json!([{ "name": "", "columns": ["pai_id"], "refSchema": schema, "refTable": "sonda_design_pai",
+                 "refColumns": ["id"], "onDelete": "CASCADE" }])
+    } else {
+        json!([])
+    };
+    let idx = if t.index {
+        json!([{ "name": "", "columns": ["nome"], "unique": false }])
+    } else {
+        json!([])
+    };
+    let r = save(
+        json!({ "schema": schema, "name": "sonda_design",
+            "columns": [col("id", t.int, false), col("pai_id", t.int, false), col("nome", t.text, true)],
+            "primaryKey": ["id"], "indexes": idx, "foreignKeys": fks }),
+        false,
+    )
+    .await;
+    assert_eq!(r["saved"], true, "{r}");
+    db.rows(
+        &format!("INSERT INTO {schema}.sonda_design_pai (id, nome) VALUES (1, 'a')"),
+        no_schema(),
+    )
+    .await;
+    db.rows(
+        &format!("INSERT INTO {schema}.sonda_design (id, pai_id, nome) VALUES (1, 1, 'x')"),
+        no_schema(),
+    )
+    .await;
+
+    // Rename a column, make it required with a default, add one, swap the
+    // index for a unique one and rename the table.
+    let mut d = db
+        .call(
+            "tableDesign",
+            json!({ "schema": schema, "name": "sonda_design" }),
+        )
+        .await;
+    let empty = save(d.clone(), true).await;
+    assert_eq!(empty["statements"], json!([]), "{schema}: nada mudou");
+    let nome = d["columns"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|c| c["name"] == "nome")
+        .unwrap();
+    nome["name"] = json!("titulo");
+    nome["nullable"] = json!(false);
+    nome["default"] = json!("'sem'");
+    if t.comments {
+        nome["comment"] = json!("o título");
+    }
+    d["columns"].as_array_mut().unwrap().push(json!({
+        "name": "valor", "dataType": t.num, "nullable": false, "default": "0"
+    }));
+    if t.index {
+        d["indexes"] = json!([{ "name": "", "columns": ["titulo"], "unique": true }]);
+    }
+    d["name"] = json!("sonda_design2");
+    let preview = save(d.clone(), true).await;
+    assert!(!preview["statements"].as_array().unwrap().is_empty());
+    let r = save(d, false).await;
+    assert_eq!(r["saved"], true, "{r}");
+
+    let after = db
+        .call(
+            "table",
+            json!({ "schema": schema, "name": "sonda_design2" }),
+        )
+        .await;
+    let titulo = after["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "titulo")
+        .expect("titulo");
+    assert_eq!(titulo["nullable"], false, "{schema}: {titulo}");
+    if t.comments {
+        assert_eq!(titulo["comment"], "o título");
+    }
+    assert!(after["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "valor"));
+    if t.index {
+        assert!(
+            after["indexes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["unique"] == true && i["columns"] == json!(["titulo"])),
+            "{schema}: {}",
+            after["indexes"]
+        );
+    }
+    if t.fk {
+        assert!(
+            after["constraints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["kind"] == "foreign" && c["refTable"] == "sonda_design_pai"),
+            "{schema}: {}",
+            after["constraints"]
+        );
+    }
+    let rows = db
+        .rows(
+            &format!("SELECT id, titulo FROM {schema}.sonda_design2"),
+            no_schema(),
+        )
+        .await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][1], "x");
+    // The design read back is what is there now: no statements.
+    let d = db
+        .call(
+            "tableDesign",
+            json!({ "schema": schema, "name": "sonda_design2" }),
+        )
+        .await;
+    let again = save(d.clone(), true).await;
+    assert_eq!(again["statements"], json!([]), "{schema}");
+
+    // A broken change is undone where the database allows it.
+    if matches!(schema, "loja" | "main") && t.fk && t.comments {
+        let mut bad = d.clone();
+        bad["columns"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "z", "dataType": t.int, "nullable": true }));
+        bad["columns"][0]["dataType"] = json!("tipo_que_nao_existe");
+        let r = db.call("designTable", json!({ "design": bad })).await;
+        assert_eq!(r["saved"], false);
+        assert!(!r["error"].is_null());
+    }
+    for name in ["sonda_design2", "sonda_design_pai"] {
+        db.rows(&format!("DROP TABLE {schema}.{name}"), no_schema())
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn table_editor_creates_and_alters_on_every_database() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    design_roundtrip(
+        &pg,
+        "loja",
+        Types {
+            int: "integer",
+            text: "text",
+            num: "numeric(10,2)",
+            fk: true,
+            index: true,
+            comments: true,
+        },
+    )
+    .await;
+    // The failed change above left no column z behind.
+    let my = Db::mysql().await;
+    design_roundtrip(
+        &my,
+        "loja",
+        Types {
+            int: "int",
+            text: "varchar(80)",
+            num: "decimal(10,2)",
+            fk: true,
+            index: true,
+            comments: true,
+        },
+    )
+    .await;
+    let ch = Db::clickhouse(false).await;
+    design_roundtrip(
+        &ch,
+        "loja",
+        Types {
+            int: "UInt32",
+            text: "String",
+            num: "Decimal(10,2)",
+            fk: false,
+            index: false,
+            comments: true,
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn table_editor_rebuilds_sqlite_tables() {
+    let file = temp_dir().join("design.sqlite");
+    std::fs::write(&file, b"").unwrap();
+    let db = Db::open(json!({
+        "id": "", "name": "lite", "driver": "sqlite", "host": "", "database": "", "user": "",
+        "savePassword": false, "file": file.to_string_lossy(), "readOnly": false
+    }))
+    .await;
+    design_roundtrip(
+        &db,
+        "main",
+        Types {
+            int: "INTEGER",
+            text: "TEXT",
+            num: "NUMERIC",
+            fk: true,
+            index: true,
+            comments: false,
+        },
+    )
+    .await;
+}

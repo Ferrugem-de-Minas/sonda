@@ -348,6 +348,9 @@
       </div>
     </div>
     <div class="actions">
+      {#if ['table', 'partitioned'].includes(tab.objKind)}
+        <button class="btn sm" onclick={() => app.openDesign(tab.connId, tab.schema, tab.name)}><Icon name="edit" size={14} />{app.conn(tab.connId)?.readOnly ? 'Ver estrutura' : 'Editar estrutura'}</button>
+      {/if}
       <button class="btn sm" onclick={openInEditor}><Icon name="sql" size={14} />Abrir no editor</button>
       <button class="btn sm icon ghost" title="Atualizar" aria-label="Atualizar" onclick={() => app.refreshTable(tab, tab.view === 'data')}><Icon name="refresh" size={15} /></button>
     </div>

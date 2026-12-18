@@ -1,6 +1,7 @@
 //! Sonda core: drivers, metadata, SQL splitting and export, shared by the
 //! desktop app (Tauri) and the web server.
 
+pub mod design;
 pub mod driver;
 pub mod edit;
 pub mod export;

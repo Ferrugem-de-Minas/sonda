@@ -11,6 +11,7 @@
   import VariablesDialog from './components/VariablesDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
   import SessionsTabView from './components/SessionsTabView.svelte';
+  import TableDesignView from './components/TableDesignView.svelte';
   import { applyTheme } from './lib/themes';
   import Icon from './components/Icon.svelte';
 
@@ -94,6 +95,7 @@
   function tabIcon(t: (typeof app.tabs)[number]) {
     if (t.kind === 'sql') return t.filePath ? 'snippet' : 'sql';
     if (t.kind === 'sessions') return 'activity';
+    if (t.kind === 'design') return 'edit';
     return t.objKind === 'system' ? 'table' : t.objKind;
   }
 
@@ -170,7 +172,7 @@
             <span class="ticon"><Icon name={tabIcon(t)} size={14} /></span>
             <span class="tname">{t.title}</span>
             {#if t.kind === 'sql' && t.running}<span class="spin"></span>{/if}
-            {#if (t.kind === 'sql' && t.inTransaction) || (t.kind === 'table' && (Object.keys(t.edits.changed).length || t.edits.deleted.length || t.edits.added.length))}<span class="unsaved" title="Alterações pendentes"></span>{:else if t.kind === 'sql' && t.dirty && t.filePath}<span class="unsaved file" title="Arquivo não salvo"></span>{/if}
+            {#if (t.kind === 'sql' && t.inTransaction) || (t.kind === 'table' && (Object.keys(t.edits.changed).length || t.edits.deleted.length || t.edits.added.length)) || (t.kind === 'design' && !!t.design && JSON.stringify(t.design) !== t.saved)}<span class="unsaved" title="Alterações pendentes"></span>{:else if t.kind === 'sql' && t.dirty && t.filePath}<span class="unsaved file" title="Arquivo não salvo"></span>{/if}
             <button class="x" aria-label="Fechar aba" onclick={(e) => (e.stopPropagation(), app.requestClose(t.id))}><Icon name="close" size={12} /></button>
           </div>
         {/each}
@@ -179,7 +181,7 @@
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else}<SessionsTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else}<SessionsTabView tab={t} />{/if}
           </div>
         {/each}
       </div>

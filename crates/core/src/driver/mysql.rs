@@ -280,6 +280,50 @@ fn value(col: &ColumnInfo, bytes: &[u8]) -> serde_json::Value {
 
 /// Reads a column as text whatever its declared type, which avoids the
 /// VARBINARY/BLOB mismatches of information_schema in MySQL 8.
+/// `COLUMN_DEFAULT` gives a text default without its quotes and an
+/// expression without its parentheses; this turns both back into SQL, the
+/// way `SHOW CREATE TABLE` writes them.
+pub(crate) fn default_sql(raw: &str, extra: &str, column_type: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if extra.contains("DEFAULT_GENERATED") {
+        let now = [
+            "current_timestamp",
+            "now(",
+            "localtimestamp",
+            "current_date",
+            "curdate(",
+        ];
+        return if now.iter().any(|n| lower.starts_with(n)) {
+            raw.to_string()
+        } else {
+            format!("({raw})")
+        };
+    }
+    let ty = column_type.to_ascii_lowercase();
+    let base = ty.split(['(', ' ']).next().unwrap_or("");
+    let numeric = matches!(
+        base,
+        "tinyint"
+            | "smallint"
+            | "mediumint"
+            | "int"
+            | "integer"
+            | "bigint"
+            | "decimal"
+            | "numeric"
+            | "float"
+            | "double"
+            | "real"
+            | "bool"
+            | "boolean"
+    );
+    if (numeric && raw.parse::<f64>().is_ok()) || (ty.starts_with("bit") && lower.starts_with("b'"))
+    {
+        return raw.to_string();
+    }
+    format!("'{}'", raw.replace('\\', "\\\\").replace('\'', "''"))
+}
+
 fn my_str(r: &MySqlRow, i: usize) -> Option<String> {
     let raw = r.try_get_raw(i).ok()?;
     if raw.is_null() {
@@ -422,14 +466,20 @@ async fn my_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Result<Tab
             position: my_str(r, 1).and_then(|s| s.parse().ok()).unwrap_or(0),
             data_type: my_str(r, 2).unwrap_or_default(),
             nullable: my_str(r, 3).as_deref() == Some("YES"),
-            default: my_str(r, 4),
+            default: my_str(r, 4).map(|d| {
+                default_sql(
+                    &d,
+                    my_str(r, 7).as_deref().unwrap_or(""),
+                    &my_str(r, 2).unwrap_or_default(),
+                )
+            }),
             comment: my_str(r, 5).filter(|c| !c.is_empty()),
             primary_key: my_str(r, 6).as_deref() == Some("PRI"),
             extra: my_str(r, 7).filter(|c| !c.is_empty()),
         });
     }
     let rows = sqlx::query(
-        "SELECT CAST(INDEX_NAME AS CHAR), NON_UNIQUE, CAST(COLUMN_NAME AS CHAR), CAST(INDEX_TYPE AS CHAR), CAST(EXPRESSION AS CHAR)
+        "SELECT CAST(INDEX_NAME AS CHAR), CAST(NON_UNIQUE AS CHAR), CAST(COLUMN_NAME AS CHAR), CAST(INDEX_TYPE AS CHAR), CAST(EXPRESSION AS CHAR)
          FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY INDEX_NAME='PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX",
     )
     .bind(schema)
@@ -440,7 +490,7 @@ async fn my_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Result<Tab
     let rows = match rows {
         Ok(r) => r,
         Err(_) => sqlx::query(
-            "SELECT CAST(INDEX_NAME AS CHAR), NON_UNIQUE, CAST(COLUMN_NAME AS CHAR), CAST(INDEX_TYPE AS CHAR), NULL
+            "SELECT CAST(INDEX_NAME AS CHAR), CAST(NON_UNIQUE AS CHAR), CAST(COLUMN_NAME AS CHAR), CAST(INDEX_TYPE AS CHAR), NULL
              FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY INDEX_NAME='PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX",
         )
         .bind(schema)

@@ -289,6 +289,27 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
         return { schema: p.schema, name: p.name, kind: 'function', comment: null, columns: [], indexes: [], constraints: [], ddl: `CREATE OR REPLACE FUNCTION loja.${p.name}(p_cliente bigint)\n RETURNS numeric\n LANGUAGE sql\n STABLE\nAS $function$\n  SELECT coalesce(sum(total), 0) FROM loja.pedidos WHERE cliente_id = p_cliente;\n$function$;`, rowEstimate: null, sizeBytes: null, engine: null };
       }
       return details(p.name);
+    case 'tableDesign': {
+      const t = details(p.name);
+      return {
+        schema: t.schema,
+        original: t.name,
+        name: t.name,
+        comment: t.comment,
+        columns: t.columns.map((c) => ({ original: c.name, name: c.name, dataType: c.dataType, nullable: c.nullable, default: c.default, comment: c.comment })),
+        primaryKey: t.columns.filter((c) => c.primaryKey).map((c) => c.name),
+        indexes: t.indexes.filter((i) => !i.primary).map((i) => ({ original: i.name, name: i.name, columns: i.columns, unique: i.unique })),
+        foreignKeys: t.constraints.filter((c) => c.kind === 'foreign').map((c) => ({ original: c.name, name: c.name, columns: c.columns, refSchema: c.refSchema ?? t.schema, refTable: c.refTable ?? '', refColumns: c.refColumns, onDelete: c.onDelete, onUpdate: c.onUpdate })),
+      };
+    }
+    case 'designTable': {
+      // The prototype has no database to alter: it shows what the editor would send.
+      const d = p.design;
+      const statements = d.original ? [] : [`CREATE TABLE ${d.schema}.${d.name} (\n  ${d.columns.map((c: any) => `${c.name} ${c.dataType}${c.nullable ? '' : ' NOT NULL'}${c.default ? ` DEFAULT ${c.default}` : ''}`).join(',\n  ')}${d.primaryKey.length ? `,\n  PRIMARY KEY (${d.primaryKey.join(', ')})` : ''}\n)`];
+      const note = d.original ? 'No protótipo, o SQL de ALTER TABLE aparece só no aplicativo conectado a um banco.' : null;
+      if (p.dryRun) return { statements, saved: false, note, transactional: true };
+      return { statements, saved: false, transactional: true, error: { message: 'Este protótipo usa dados de exemplo e não grava alterações.', code: null, position: null, detail: null, hint: null }, failed: 0 };
+    }
     case 'completion': {
       const m: Record<string, string[]> = {};
       for (const t of T()) m[t.name] = t.cols.map((c) => c[0]);
