@@ -282,6 +282,7 @@
       y: e.clientY,
       items: [
         { label: 'Novo editor SQL neste esquema', icon: 'sql', action: () => app.newSqlTab(c.id, '', schema) },
+        { label: 'Diagrama de tabelas', icon: 'diagram', action: () => app.openDiagram(c.id, schema) },
         ...(c.readOnly ? [] : [{ label: 'Nova tabela…', icon: 'table', action: () => app.openDesign(c.id, schema, null) }]),
         ...(c.readOnly ? [] : [{ label: 'Importar CSV para nova tabela…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
         { label: 'Copiar tabelas…', icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [] }) },

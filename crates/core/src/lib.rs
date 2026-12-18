@@ -4,6 +4,7 @@
 pub mod design;
 pub mod driver;
 pub mod edit;
+pub mod er;
 pub mod export;
 pub mod model;
 pub mod service;

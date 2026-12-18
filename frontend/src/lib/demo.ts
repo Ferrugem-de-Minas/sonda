@@ -310,6 +310,36 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
       if (p.dryRun) return { statements, saved: false, note, transactional: true };
       return { statements, saved: false, transactional: true, error: { message: 'Este protótipo usa dados de exemplo e não grava alterações.', code: null, position: null, detail: null, hint: null }, failed: 0 };
     }
+    case 'erModel': {
+      await wait(200);
+      if (p.schema !== 'loja') return { schema: p.schema, tables: [], links: [], skipped: 0, failed: [], outside: 0 };
+      const list = T().filter((t) => p.views || t.kind !== 'view');
+      const all = list.map((t) => details(t.name));
+      const links = all.flatMap((d) =>
+        d.constraints
+          .filter((c) => c.kind === 'foreign' && list.some((t) => t.name === c.refTable))
+          .map((c) => ({
+            name: c.name,
+            from: d.name,
+            fromColumns: c.columns,
+            to: c.refTable!,
+            toColumns: c.refColumns,
+            optional: c.columns.every((n) => d.columns.find((x) => x.name === n)?.nullable),
+            oneToOne: false,
+          })),
+      );
+      const tables = all.map((d, i) => {
+        const fk = new Set(d.constraints.filter((c) => c.kind === 'foreign').flatMap((c) => c.columns));
+        return {
+          name: d.name,
+          kind: list[i].kind,
+          comment: d.comment,
+          rowEstimate: d.rowEstimate,
+          columns: d.columns.map((c) => ({ name: c.name, dataType: c.dataType, nullable: c.nullable, primaryKey: c.primaryKey, foreignKey: fk.has(c.name), unique: c.primaryKey })),
+        };
+      });
+      return { schema: p.schema, tables, links, skipped: 0, failed: [], outside: 0 };
+    }
     case 'csvPreview': {
       // A small reader for the prototype; the app uses the full one on the Rust side.
       const lines = String(p.text).replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
