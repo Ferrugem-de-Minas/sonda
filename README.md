@@ -77,7 +77,8 @@ servidor.
 
 | Pasta | O que tem |
 |---|---|
-| `crates/core` | Núcleo em Rust (sqlx; ClickHouse pela interface HTTP): conexões, metadados, execução, divisão de scripts, CSV |
+| `crates/core` | Núcleo em Rust: conexões, metadados, execução, divisão de scripts, CSV. Cada banco tem um arquivo em `crates/core/src/driver/` (sqlx para PostgreSQL, MySQL e SQLite; ClickHouse pela interface HTTP), todos com a mesma interface |
+| `frontend/src/lib/generated` | Tipos TypeScript e lista de métodos gerados a partir do Rust com `npm run types`; o CI falha se ficarem desatualizados |
 | `crates/server` | Modo navegador (axum), o mesmo núcleo por HTTP local |
 | `src-tauri` | App de desktop |
 | `frontend` | Interface em Svelte 5 |

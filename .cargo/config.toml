@@ -1,0 +1,5 @@
+# TypeScript types for the frontend come from the Rust model (ts-rs).
+# `cargo test -p sonda-core` writes them to frontend/src/lib/generated.
+[env]
+TS_RS_EXPORT_DIR = { value = "frontend/src/lib/generated", relative = true }
+TS_RS_LARGE_INT = "number"

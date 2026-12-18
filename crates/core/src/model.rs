@@ -1,14 +1,18 @@
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::split::Dialect;
 
 /// A saved connection profile.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ConnectionConfig {
     pub id: String,
     pub name: String,
-    pub driver: Option<Dialect>,
+    /// Older files may hold `null` here, which meant PostgreSQL;
+    /// [`ConnectionConfig::parse_saved`] reads those.
+    pub driver: Dialect,
     pub host: String,
     pub port: Option<u16>,
     pub database: String,
@@ -28,11 +32,12 @@ pub struct ConnectionConfig {
 
 impl ConnectionConfig {
     pub fn dialect(&self) -> Dialect {
-        self.driver.unwrap_or(Dialect::Postgres)
+        self.driver
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInfo {
     pub dialect: Dialect,
@@ -41,7 +46,8 @@ pub struct ServerInfo {
     pub user: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, TS)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum ValueKind {
     Number,
@@ -53,7 +59,8 @@ pub enum ValueKind {
     Array,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ColumnInfo {
     pub name: String,
@@ -61,8 +68,10 @@ pub struct ColumnInfo {
     pub kind: ValueKind,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct DbError {
     pub message: String,
     pub code: Option<String>,
@@ -72,7 +81,8 @@ pub struct DbError {
     pub hint: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ResultSet {
     pub statement: String,
@@ -80,6 +90,7 @@ pub struct ResultSet {
     pub start: usize,
     pub end: usize,
     pub columns: Vec<ColumnInfo>,
+    #[ts(type = "Array<Array<string | number | boolean | null>>")]
     pub rows: Vec<Vec<serde_json::Value>>,
     /// Set for statements that do not return rows.
     pub rows_affected: Option<u64>,
@@ -92,7 +103,8 @@ pub struct ResultSet {
     pub is_query: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct SchemaInfo {
     pub name: String,
@@ -100,7 +112,8 @@ pub struct SchemaInfo {
     pub comment: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectInfo {
     pub name: String,
@@ -112,7 +125,8 @@ pub struct ObjectInfo {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ColumnMeta {
     pub name: String,
@@ -126,7 +140,8 @@ pub struct ColumnMeta {
     pub extra: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexMeta {
     pub name: String,
@@ -137,7 +152,8 @@ pub struct IndexMeta {
     pub definition: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ConstraintMeta {
     pub name: String,
@@ -152,7 +168,8 @@ pub struct ConstraintMeta {
     pub definition: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct TableDetails {
     pub schema: String,
@@ -167,6 +184,17 @@ pub struct TableDetails {
     pub size_bytes: Option<i64>,
     /// Storage engine (MySQL, ClickHouse).
     pub engine: Option<String>,
+}
+
+/// A saved connection as the connection list shows it: the password is
+/// never sent back, only whether one is saved.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedConnection {
+    #[serde(flatten)]
+    pub config: ConnectionConfig,
+    pub has_password: bool,
 }
 
 /// Classifies a database type name into a display kind.
@@ -231,5 +259,34 @@ pub fn text_to_json(kind: &ValueKind, type_name: &str, s: &str) -> serde_json::V
             Value::String(s.to_string())
         }
         _ => Value::String(s.to_string()),
+    }
+}
+
+impl ConnectionConfig {
+    /// Reads the saved connections file, including older files whose
+    /// `driver` is `null` (which meant PostgreSQL).
+    pub fn parse_saved(raw: &str) -> serde_json::Result<Vec<Self>> {
+        let mut list: Vec<serde_json::Value> = serde_json::from_str(raw)?;
+        for item in &mut list {
+            if let Some(obj) = item.as_object_mut() {
+                if obj.get("driver").is_some_and(|d| d.is_null()) {
+                    obj.remove("driver");
+                }
+            }
+        }
+        list.into_iter().map(serde_json::from_value).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_files_without_a_driver_still_load() {
+        let raw = r#"[{"name":"a","driver":null},{"name":"b"},{"driver":"clickhouse"}]"#;
+        let list = ConnectionConfig::parse_saved(raw).unwrap();
+        let drivers: Vec<_> = list.iter().map(|c| c.driver).collect();
+        assert_eq!(drivers, [Dialect::Postgres, Dialect::Postgres, Dialect::Clickhouse]);
     }
 }

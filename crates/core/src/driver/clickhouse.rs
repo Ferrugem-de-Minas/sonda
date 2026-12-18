@@ -12,7 +12,9 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 
+use super::{group_columns, quote_ident, Driver, DriverSession};
 use crate::model::*;
+use crate::split::Dialect;
 
 pub struct Client {
     http: reqwest::Client,
@@ -406,14 +408,6 @@ impl Client {
 }
 
 impl Session {
-    pub fn tag(&self) -> i64 {
-        self.tag
-    }
-
-    pub fn set_database(&mut self, db: &str) {
-        self.pending_db = Some(db.to_string());
-    }
-
     async fn send(&self, sql: &str) -> Result<reqwest::Response, DbError> {
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
         let params = [
@@ -428,10 +422,7 @@ impl Session {
         // The `database` URL parameter lasts one request, so switch with USE,
         // which the session keeps.
         if let Some(db) = self.pending_db.take() {
-            let use_db = format!(
-                "USE {}",
-                crate::meta::quote_ident(&db, crate::split::Dialect::Clickhouse)
-            );
+            let use_db = format!("USE {}", quote_ident(&db, Dialect::Clickhouse));
             if let Err(e) = self.send(&use_db).await {
                 if sql.trim().is_empty() {
                     return Err(e);
@@ -442,19 +433,14 @@ impl Session {
     }
 
     /// Runs a statement in the session, ignoring its result.
-    pub async fn run_simple(&mut self, sql: &str) -> Result<()> {
+    async fn command(&mut self, sql: &str) -> Result<()> {
         let resp = self.start(sql).await.map_err(ChError)?;
         let _ = resp.bytes().await;
         Ok(())
     }
 
     /// Runs one statement and collects at most `limit` rows into `rs`.
-    pub async fn run(
-        &mut self,
-        sql: &str,
-        limit: usize,
-        rs: &mut ResultSet,
-    ) -> Result<(), DbError> {
+    async fn query(&mut self, sql: &str, limit: usize, rs: &mut ResultSet) -> Result<(), DbError> {
         let resp = self.start(sql).await?;
         let format = resp
             .headers()
@@ -545,7 +531,7 @@ impl Session {
     }
 
     /// Streams every row to a CSV writer.
-    pub async fn export_csv<W: std::io::Write>(
+    async fn write_csv<W: std::io::Write>(
         &mut self,
         sql: &str,
         out: &mut csv::Writer<W>,
@@ -573,6 +559,345 @@ impl Session {
         }
         Ok(n)
     }
+}
+
+// ---------------------------------------------------------------- driver
+
+#[derive(Clone)]
+pub struct Pool(Arc<Client>);
+
+impl Driver for Pool {
+    type Session = Session;
+
+    async fn connect(cfg: &ConnectionConfig) -> Result<Self> {
+        Ok(Pool(Client::connect(cfg).await?))
+    }
+
+    async fn close(&self) {}
+
+    async fn session(&self) -> Result<Session> {
+        Ok(self.0.session())
+    }
+
+    async fn server_info(&self) -> Result<ServerInfo> {
+        let rows = self
+            .0
+            .select("SELECT version(), currentDatabase(), currentUser()", &[])
+            .await?;
+        let r = rows.into_iter().next().unwrap_or_default();
+        Ok(ServerInfo {
+            dialect: Dialect::Clickhouse,
+            version: format!("ClickHouse {}", col(&r, 0)),
+            database: col(&r, 1),
+            user: col(&r, 2),
+        })
+    }
+
+    async fn cancel(&self, backend: i64) -> Result<()> {
+        self.0.cancel(backend).await
+    }
+
+    async fn schemas(&self) -> Result<Vec<SchemaInfo>> {
+        let rows = self
+            .0
+            .select(
+                "SELECT name, comment FROM system.databases ORDER BY name",
+                &[],
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let name = col(&r, 0);
+                let system = matches!(
+                    name.as_str(),
+                    "system" | "INFORMATION_SCHEMA" | "information_schema"
+                );
+                SchemaInfo {
+                    name,
+                    system,
+                    comment: opt(&r, 1),
+                }
+            })
+            .collect())
+    }
+
+    async fn objects(&self, schema: &str) -> Result<Vec<ObjectInfo>> {
+        ch_objects(&self.0, schema).await
+    }
+
+    async fn table_details(&self, schema: &str, name: &str) -> Result<TableDetails> {
+        ch_details(&self.0, schema, name).await
+    }
+
+    async fn completion(&self, schema: &str) -> Result<Vec<(String, Vec<String>)>> {
+        let rows = self
+            .0
+            .select(
+                "SELECT table, name FROM system.columns WHERE database = {db:String} ORDER BY table, position LIMIT 50000",
+                &[("db", schema)],
+            )
+            .await?;
+        Ok(group_columns(rows.iter().map(|r| (col(r, 0), col(r, 1)))))
+    }
+
+    fn quote_ident(name: &str) -> String {
+        format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`"))
+    }
+}
+
+impl DriverSession for Session {
+    async fn backend_id(&mut self) -> Option<i64> {
+        Some(self.tag)
+    }
+
+    async fn use_schema(&mut self, schema: &str) -> bool {
+        // Applied with USE before the next statement, in the same session.
+        self.pending_db = Some(schema.to_string());
+        true
+    }
+
+    async fn run(&mut self, sql: &str, limit: usize, rs: &mut ResultSet) -> Result<(), DbError> {
+        let res = self.query(sql, limit, rs).await;
+        if res.is_err() {
+            rs.rows.clear();
+        }
+        res
+    }
+
+    fn retry_unwrapped(&self, err: &DbError) -> bool {
+        // FORMAT clauses and a few other forms can't sit in a subquery; the
+        // retry also reports a syntax error at its place in the statement.
+        // Other errors (a cancel above all) must not run the statement again.
+        err.code
+            .as_deref()
+            .is_some_and(|c| c.ends_with("SYNTAX_ERROR"))
+    }
+
+    async fn run_simple(&mut self, sql: &str) -> Result<()> {
+        self.command(sql).await
+    }
+
+    async fn export_csv<W: std::io::Write + Send>(
+        &mut self,
+        sql: &str,
+        out: &mut csv::Writer<W>,
+    ) -> Result<u64> {
+        self.write_csv(sql, out).await
+    }
+
+    // Each export gets a session of its own, so nothing to close.
+}
+
+// ---------------------------------------------------------------- catalog
+
+fn col(r: &[Option<String>], i: usize) -> String {
+    r.get(i).cloned().flatten().unwrap_or_default()
+}
+
+fn opt(r: &[Option<String>], i: usize) -> Option<String> {
+    r.get(i).cloned().flatten().filter(|s| !s.is_empty())
+}
+
+fn num(r: &[Option<String>], i: usize) -> Option<i64> {
+    opt(r, i).and_then(|s| s.parse().ok())
+}
+
+fn ch_kind(engine: &str) -> &'static str {
+    match engine {
+        "View" | "LiveView" | "WindowView" => "view",
+        "MaterializedView" => "matview",
+        "Dictionary" => "dictionary",
+        _ => "table",
+    }
+}
+
+async fn ch_objects(c: &Client, schema: &str) -> Result<Vec<ObjectInfo>> {
+    let rows = c
+        .select(
+            "SELECT name, engine, comment, total_rows FROM system.tables
+             WHERE database = {db:String} AND NOT is_temporary AND NOT startsWith(name, '.inner') ORDER BY name",
+            &[("db", schema)],
+        )
+        .await?;
+    let mut out: Vec<ObjectInfo> = rows
+        .iter()
+        .map(|r| {
+            let kind = ch_kind(&col(r, 1));
+            ObjectInfo {
+                name: col(r, 0),
+                kind: kind.into(),
+                comment: opt(r, 2),
+                row_estimate: if kind == "table" { num(r, 3) } else { None },
+                detail: None,
+            }
+        })
+        .collect();
+    // SQL functions are global; the tree lists them under `default`.
+    if schema == "default" {
+        if let Ok(rows) = c
+            .select(
+                "SELECT name FROM system.functions WHERE origin = 'SQLUserDefined' ORDER BY name",
+                &[],
+            )
+            .await
+        {
+            for r in rows {
+                out.push(ObjectInfo {
+                    name: col(&r, 0),
+                    kind: "function".into(),
+                    comment: None,
+                    row_estimate: None,
+                    detail: None,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+async fn ch_details(c: &Client, schema: &str, name: &str) -> Result<TableDetails> {
+    let p = [("db", schema), ("t", name)];
+    let rel = c
+        .select(
+            "SELECT engine, comment, total_rows, total_bytes, primary_key, sorting_key, partition_key, engine_full
+             FROM system.tables WHERE database = {db:String} AND name = {t:String}",
+            &p,
+        )
+        .await?
+        .into_iter()
+        .next();
+    let Some(rel) = rel else {
+        let f = c
+            .select("SELECT create_query FROM system.functions WHERE name = {t:String} AND origin = 'SQLUserDefined'", &p)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("Objeto {schema}.{name} não encontrado"))?;
+        return Ok(TableDetails {
+            schema: schema.into(),
+            name: name.into(),
+            kind: "function".into(),
+            ddl: opt(&f, 0).map(|d| format!("{d};")),
+            ..Default::default()
+        });
+    };
+    let engine = col(&rel, 0);
+    let kind = ch_kind(&engine);
+    let mut t = TableDetails {
+        schema: schema.into(),
+        name: name.into(),
+        kind: kind.into(),
+        comment: opt(&rel, 1),
+        row_estimate: num(&rel, 2),
+        size_bytes: num(&rel, 3),
+        engine: Some(engine.clone()).filter(|e| !e.is_empty()),
+        ..Default::default()
+    };
+    for r in c
+        .select(
+            "SELECT name, position, type, default_kind, default_expression, comment, is_in_primary_key, compression_codec
+             FROM system.columns WHERE database = {db:String} AND table = {t:String} ORDER BY position",
+            &p,
+        )
+        .await?
+    {
+        let ty = col(&r, 2);
+        let default_kind = col(&r, 3);
+        let mut extra = vec![];
+        if matches!(default_kind.as_str(), "MATERIALIZED" | "ALIAS" | "EPHEMERAL") {
+            extra.push(default_kind.to_lowercase());
+        }
+        if let Some(codec) = opt(&r, 7) {
+            extra.push(codec);
+        }
+        t.columns.push(ColumnMeta {
+            name: col(&r, 0),
+            position: num(&r, 1).unwrap_or(0),
+            nullable: ty.starts_with("Nullable("),
+            data_type: ty,
+            default: opt(&r, 4),
+            comment: opt(&r, 5),
+            primary_key: col(&r, 6) == "1",
+            extra: if extra.is_empty() { None } else { Some(extra.join(" ")) },
+        });
+    }
+    let keys = |s: Option<String>| -> Vec<String> {
+        s.map(|k| k.split(", ").map(str::to_string).collect())
+            .unwrap_or_default()
+    };
+    if let Some(pk) = opt(&rel, 4) {
+        t.indexes.push(IndexMeta {
+            name: "PRIMARY KEY".into(),
+            columns: keys(Some(pk.clone())),
+            unique: false,
+            primary: true,
+            method: None,
+            definition: Some(format!("PRIMARY KEY ({pk})")),
+        });
+    }
+    if let Some(sk) = opt(&rel, 5).filter(|sk| Some(sk) != opt(&rel, 4).as_ref()) {
+        t.indexes.push(IndexMeta {
+            name: "ORDER BY".into(),
+            columns: keys(Some(sk.clone())),
+            definition: Some(format!("ORDER BY ({sk})")),
+            ..Default::default()
+        });
+    }
+    if let Some(pk) = opt(&rel, 6) {
+        t.indexes.push(IndexMeta {
+            name: "PARTITION BY".into(),
+            columns: vec![pk.clone()],
+            definition: Some(format!("PARTITION BY {pk}")),
+            ..Default::default()
+        });
+    }
+    if let Ok(rows) = c
+        .select(
+            "SELECT name, expr, type_full, granularity FROM system.data_skipping_indices
+             WHERE database = {db:String} AND table = {t:String} ORDER BY name",
+            &p,
+        )
+        .await
+    {
+        for r in rows {
+            t.indexes.push(IndexMeta {
+                name: col(&r, 0),
+                columns: vec![col(&r, 1)],
+                method: opt(&r, 2),
+                definition: Some(format!(
+                    "INDEX {} {} TYPE {} GRANULARITY {}",
+                    col(&r, 0),
+                    col(&r, 1),
+                    col(&r, 2),
+                    col(&r, 3)
+                )),
+                ..Default::default()
+            });
+        }
+    }
+    let q = format!(
+        "{}.{}",
+        quote_ident(schema, crate::split::Dialect::Clickhouse),
+        quote_ident(name, crate::split::Dialect::Clickhouse)
+    );
+    let what = if kind == "dictionary" {
+        "DICTIONARY"
+    } else {
+        "TABLE"
+    };
+    if let Ok(rows) = c.select(&format!("SHOW CREATE {what} {q}"), &[]).await {
+        t.ddl = rows
+            .into_iter()
+            .next()
+            .and_then(|r| opt(&r, 0))
+            .map(|d| format!("{d};"));
+    }
+    if kind != "table" {
+        t.row_estimate = None;
+        t.size_bytes = None;
+    }
+    Ok(t)
 }
 
 #[cfg(test)]

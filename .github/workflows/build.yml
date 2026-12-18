@@ -19,11 +19,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - name: Unit tests (also write the frontend's types from Rust)
+        run: cargo test -p sonda-core --lib
+      - name: Frontend types match the Rust model
+        run: |
+          git diff --exit-code -- frontend/src/lib/generated
+          test -z "$(git status --porcelain -- frontend/src/lib/generated)"
       - run: npm ci --prefix frontend
       - run: npm run check --prefix frontend
       - run: npm run build --prefix frontend
-      - name: Unit tests
-        run: cargo test -p sonda-core --lib
       - name: Database tests
         run: |
           docker compose -f dev/docker-compose.yml up -d --wait
