@@ -80,7 +80,9 @@
     if (!mod || app.dialog) return;
     const k = e.key.toLowerCase();
     if (k === 'f' && e.shiftKey) {
-      const id = app.activeConnId ?? app.connections.find((c) => app.servers[c.id])?.id;
+      // Inside the SQL editor the same keys format the script.
+      if (e.defaultPrevented) return;
+      const id = app.activeConnId ?? app.connections.find((c) => app.servers[c.id])?.id ?? app.connections[0]?.id;
       if (!id) return;
       e.preventDefault();
       app.openSearch(id);
