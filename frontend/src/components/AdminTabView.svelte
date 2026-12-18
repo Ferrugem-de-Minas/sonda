@@ -1,0 +1,169 @@
+<script lang="ts">
+  import { app, type AdminView, type SessionsTab } from '../lib/state.svelte';
+  import Icon from './Icon.svelte';
+  import SessionsTabView from './SessionsTabView.svelte';
+  import AdminPanel from './AdminPanel.svelte';
+  import AdminLocks from './AdminLocks.svelte';
+  import AdminUsers from './AdminUsers.svelte';
+  import AdminBackup from './AdminBackup.svelte';
+
+  let { tab }: { tab: SessionsTab } = $props();
+
+  const conn = $derived(app.conn(tab.connId));
+  const driver = $derived(conn?.driver ?? 'postgres');
+
+  const SECTIONS: { id: AdminView; label: string; icon: string; hint: string }[] = [
+    { id: 'painel', label: 'Painel', icon: 'gauge', hint: 'Conexões, cache, volume de trabalho e tamanhos' },
+    { id: 'sessoes', label: 'Sessões', icon: 'activity', hint: 'Quem está conectado e o que está rodando' },
+    { id: 'travas', label: 'Travas', icon: 'lock', hint: 'Quem espera por quem' },
+    { id: 'usuarios', label: 'Usuários', icon: 'users', hint: 'Contas, papéis e permissões' },
+    { id: 'backup', label: 'Backup', icon: 'save', hint: 'Salvar um esquema em SQL e carregar de volta' },
+  ];
+  // SQLite is a file: no sessions, locks or accounts to manage.
+  const sections = $derived(driver === 'sqlite' ? SECTIONS.filter((s) => s.id === 'painel' || s.id === 'backup') : SECTIONS);
+  $effect(() => {
+    if (!sections.some((s) => s.id === tab.view)) tab.view = 'painel';
+  });
+  const DRIVER: Record<string, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', sqlite: 'SQLite', clickhouse: 'ClickHouse' };
+
+  // Arrow keys move between sections, like a tab strip.
+  function keys(e: KeyboardEvent) {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const i = sections.findIndex((s) => s.id === tab.view);
+    const next = sections[(i + (e.key === 'ArrowRight' ? 1 : sections.length - 1)) % sections.length];
+    tab.view = next.id;
+    (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-id="${next.id}"]`)?.focus();
+    e.preventDefault();
+  }
+</script>
+
+<div class="admin">
+  <header>
+    <div class="who">
+      <span class="badge"><Icon name="gear" size={15} /></span>
+      <div>
+        <h2>Administração</h2>
+        <small>{conn?.name ?? ''} · {DRIVER[driver] ?? driver}{#if conn?.readOnly} · somente leitura{/if}</small>
+      </div>
+    </div>
+    <div class="nav" role="tablist" tabindex="-1" aria-label="Seções da administração" onkeydown={keys}>
+      {#each sections as s (s.id)}
+        <button
+          role="tab"
+          data-id={s.id}
+          class:on={tab.view === s.id}
+          aria-selected={tab.view === s.id}
+          tabindex={tab.view === s.id ? 0 : -1}
+          title={s.hint}
+          onclick={() => (tab.view = s.id)}
+        >
+          <Icon name={s.icon} size={14} />{s.label}
+        </button>
+      {/each}
+    </div>
+  </header>
+  <div class="body">
+    {#if tab.view === 'painel'}
+      <AdminPanel {tab} />
+    {:else if tab.view === 'sessoes'}
+      <SessionsTabView {tab} embedded />
+    {:else if tab.view === 'travas'}
+      <AdminLocks {tab} />
+    {:else if tab.view === 'usuarios'}
+      <AdminUsers {tab} />
+    {:else}
+      <AdminBackup {tab} />
+    {/if}
+  </div>
+</div>
+
+<style>
+  .admin {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 12px 16px 0;
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 12px;
+  }
+  .badge {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  h2 {
+    margin: 0;
+    font: 600 15px/1.2 var(--display);
+  }
+  small {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .nav {
+    display: flex;
+    gap: 2px;
+    align-self: flex-end;
+  }
+  .nav button {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 13px 10px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    border-radius: 6px 6px 0 0;
+    transition:
+      color 0.12s,
+      background 0.12s,
+      border-color 0.12s;
+  }
+  .nav button:hover {
+    color: var(--ink);
+    background: var(--row-hover);
+  }
+  .nav button:active {
+    background: var(--panel-3);
+  }
+  .nav button.on {
+    color: var(--ink);
+    border-bottom-color: var(--accent);
+  }
+  .nav button.on :global(svg) {
+    color: var(--accent);
+  }
+  .nav button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .body > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
+</style>

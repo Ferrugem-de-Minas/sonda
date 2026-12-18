@@ -881,7 +881,7 @@ async fn pg_sequence_ddl(p: &sqlx::PgPool, schema: &str, name: &str) -> Option<S
     Some(s)
 }
 
-fn pg_table_ddl(t: &TableDetails) -> String {
+pub(crate) fn pg_table_ddl(t: &TableDetails) -> String {
     use Dialect::Postgres;
     let q = |s: &str| quote_ident(s, Postgres);
     let full = format!("{}.{}", q(&t.schema), q(&t.name));

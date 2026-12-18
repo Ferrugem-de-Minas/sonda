@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value;
-use sonda_core::service::ExportArg;
+use sonda_core::service::{DumpArg, ExportArg};
 use sonda_core::Service;
 use tauri::{Manager, State};
 
@@ -33,6 +33,20 @@ async fn export_file(app: State<'_, App>, req: Value, path: PathBuf) -> Result<u
         let _ = std::fs::remove_file(&path);
         format!("{e:#}")
     })
+}
+
+/// Writes the schema copy straight to the file the user picked.
+#[tauri::command]
+async fn dump_file(app: State<'_, App>, req: Value, path: PathBuf) -> Result<Value, String> {
+    let req: DumpArg = serde_json::from_value(req).map_err(|e| e.to_string())?;
+    let file = File::create(&path).map_err(|e| format!("Não consegui criar o arquivo: {e}"))?;
+    match app.dump(&req, BufWriter::new(file)).await {
+        Ok(sum) => serde_json::to_value(sum).map_err(|e| e.to_string()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&path);
+            Err(format!("{e:#}"))
+        }
+    }
 }
 
 /// Opens a .sql file the user picked in the open dialog.
@@ -78,6 +92,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             rpc,
             export_file,
+            dump_file,
             read_text_file,
             write_text_file,
             write_data_url

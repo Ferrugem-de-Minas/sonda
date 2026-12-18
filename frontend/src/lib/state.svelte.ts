@@ -56,11 +56,18 @@ export interface TableTab {
   error: string | null;
 }
 
+/** The sections of the administration tab. */
+export type AdminView = 'painel' | 'sessoes' | 'travas' | 'usuarios' | 'backup';
+
+/** Administration of one connection: panel, sessions, locks, users and backup. */
 export interface SessionsTab {
   id: string;
   kind: 'sessions';
   title: string;
   connId: string;
+  view: AdminView;
+  /** The schema the backup section starts on. */
+  schema: string | null;
   data: ResultSet | null;
   loading: boolean;
   onlyActive: boolean;
@@ -396,15 +403,32 @@ class AppState {
     void this.refreshTable(live, !routine);
   }
 
-  openSessions(connId: string) {
-    const existing = this.tabs.find((t) => t.kind === 'sessions' && t.connId === connId);
+  /** Opens the administration tab of a connection, on one of its sections. */
+  openAdmin(connId: string, view: AdminView = 'painel', schema: string | null = null) {
+    const existing = this.tabs.find((t) => t.kind === 'sessions' && t.connId === connId) as SessionsTab | undefined;
     if (existing) {
+      existing.view = view;
+      if (schema) existing.schema = schema;
       this.activeTabId = existing.id;
       return;
     }
-    const tab: SessionsTab = { id: uid('s'), kind: 'sessions', title: `Sessões · ${this.conn(connId)?.name ?? ''}`, connId, data: null, loading: false, onlyActive: false };
+    const tab: SessionsTab = {
+      id: uid('s'),
+      kind: 'sessions',
+      title: `Administração · ${this.conn(connId)?.name ?? ''}`,
+      connId,
+      view,
+      schema,
+      data: null,
+      loading: false,
+      onlyActive: false,
+    };
     this.tabs.push(tab);
     this.activeTabId = tab.id;
+  }
+
+  openSessions(connId: string) {
+    this.openAdmin(connId, 'sessoes');
   }
 
   /** Opens the table editor; `name` null starts a new table. */

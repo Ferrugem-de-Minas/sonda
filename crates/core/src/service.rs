@@ -172,6 +172,34 @@ pub struct ExportArg {
 #[derive(Deserialize, TS)]
 #[ts(export, optional_fields = nullable)]
 #[serde(rename_all = "camelCase")]
+pub struct UserArg {
+    pub id: String,
+    pub name: String,
+    pub host: Option<String>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeUserArg {
+    pub id: String,
+    pub change: crate::admin::UserChange,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DumpArg {
+    pub id: String,
+    #[serde(flatten)]
+    pub options: crate::admin::DumpOptions,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
 pub struct ErArg {
     pub id: String,
     pub schema: String,
@@ -740,6 +768,18 @@ impl Service {
         Ok(n)
     }
 
+    /// Writes an SQL copy of a schema that the app can load back.
+    pub async fn dump<W: std::io::Write + Send>(
+        &self,
+        req: &DumpArg,
+        w: W,
+    ) -> Result<crate::admin::DumpSummary> {
+        let open = self.pool(&req.id).await?;
+        crate::admin::dump(&open.pool, &req.options, w)
+            .await
+            .map_err(plain_error)
+    }
+
     // ------------------------------------------------------------ dispatch
 
     /// Takes care of saving a connection's password as asked.
@@ -903,6 +943,25 @@ rpc_methods! {
     "erModel" => |s, a: ErArg| -> crate::er::ErModel {
         let open = s.pool(&a.id).await?;
         crate::er::model(&open.pool, &a.schema, a.views).await?
+    }
+    "serverStats" => |s, a: IdArg| -> crate::admin::ServerStats {
+        let open = s.pool(&a.id).await?;
+        crate::admin::server_stats(&open.pool).await.map_err(plain_error)?
+    }
+    "users" => |s, a: IdArg| -> crate::admin::UserList {
+        let open = s.pool(&a.id).await?;
+        crate::admin::users(&open.pool).await.map_err(plain_error)?
+    }
+    "userPrivileges" => |s, a: UserArg| -> Vec<crate::admin::Privilege> {
+        let open = s.pool(&a.id).await?;
+        crate::admin::privileges(&open.pool, &a.name, a.host.as_deref()).await.map_err(plain_error)?
+    }
+    "changeUser" => |s, a: ChangeUserArg| -> crate::admin::UserChangeResult {
+        let open = s.pool(&a.id).await?;
+        if open.config.read_only && !a.dry_run {
+            return Err(anyhow!("Conexão somente leitura: nada foi mudado."));
+        }
+        crate::admin::change_user(&open.pool, &a.change, a.dry_run).await.map_err(plain_error)?
     }
     "csvPreview" => |s, a: CsvPreviewArg| -> transfer::CsvPreview {
         let d = s.pool(&a.id).await?.pool.dialect();

@@ -1,5 +1,6 @@
 // Gerado pelo Rust (crates/core/src/service.rs). Não edite: rode `cargo test -p sonda-core`.
 
+import type { ChangeUserArg } from './ChangeUserArg';
 import type { ConnectionConfig } from './ConnectionConfig';
 import type { CopyArg } from './CopyArg';
 import type { CopyTableResult } from './CopyTableResult';
@@ -14,6 +15,7 @@ import type { IdArg } from './IdArg';
 import type { ImportArg } from './ImportArg';
 import type { NoArgs } from './NoArgs';
 import type { ObjectInfo } from './ObjectInfo';
+import type { Privilege } from './Privilege';
 import type { QueryArg } from './QueryArg';
 import type { QueryResult } from './QueryResult';
 import type { SaveChangesArg } from './SaveChangesArg';
@@ -22,12 +24,16 @@ import type { SavedConnection } from './SavedConnection';
 import type { SchemaArg } from './SchemaArg';
 import type { SchemaInfo } from './SchemaInfo';
 import type { ServerInfo } from './ServerInfo';
+import type { ServerStats } from './ServerStats';
 import type { SessionArg } from './SessionArg';
 import type { SplitArg } from './SplitArg';
 import type { Statement } from './Statement';
 import type { TableDesign } from './TableDesign';
 import type { TableDetails } from './TableDetails';
 import type { TransferResult } from './TransferResult';
+import type { UserArg } from './UserArg';
+import type { UserChangeResult } from './UserChangeResult';
+import type { UserList } from './UserList';
 
 export interface RpcMethods {
   listConnections: { params: NoArgs; result: Array<SavedConnection> };
@@ -47,6 +53,10 @@ export interface RpcMethods {
   tableDesign: { params: SchemaArg; result: TableDesign };
   designTable: { params: DesignArg; result: DesignResult };
   erModel: { params: ErArg; result: ErModel };
+  serverStats: { params: IdArg; result: ServerStats };
+  users: { params: IdArg; result: UserList };
+  userPrivileges: { params: UserArg; result: Array<Privilege> };
+  changeUser: { params: ChangeUserArg; result: UserChangeResult };
   csvPreview: { params: CsvPreviewArg; result: CsvPreview };
   importCsv: { params: ImportArg; result: TransferResult };
   copyTables: { params: CopyArg; result: Array<CopyTableResult> };
