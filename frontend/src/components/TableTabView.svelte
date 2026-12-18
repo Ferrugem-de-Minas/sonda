@@ -13,6 +13,7 @@
     partitioned: 'Tabela particionada',
     view: 'View',
     matview: 'View materializada',
+    dictionary: 'Dicionário',
     foreign: 'Tabela estrangeira',
     function: 'Função',
     procedure: 'Procedimento',
@@ -97,6 +98,7 @@
         <h2><span class="schema">{tab.schema}.</span>{tab.name}</h2>
         <p>
           {KIND[tab.objKind] ?? tab.objKind}
+          {#if d?.engine && d.engine !== 'View' && d.engine !== 'Dictionary'}· {d.engine}{/if}
           {#if d?.rowEstimate != null}· ~{formatCount(d.rowEstimate)} linhas{/if}
           {#if d?.sizeBytes != null}· {formatBytes(d.sizeBytes)}{/if}
           {#if conn}· <span class="connname" style:--c={conn.color ?? 'var(--faint)'}>{conn.name}</span>{/if}

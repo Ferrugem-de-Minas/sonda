@@ -15,15 +15,25 @@ type App = Arc<Service>;
 
 #[tauri::command]
 async fn rpc(app: State<'_, App>, method: String, params: Value) -> Result<Value, String> {
-    app.call(&method, params).await.map_err(|e| format!("{e:#}"))
+    app.call(&method, params)
+        .await
+        .map_err(|e| format!("{e:#}"))
 }
 
 /// Writes the complete result of `sql` to `path`. The path comes from the
 /// save dialog, which only the user can fill in.
 #[tauri::command]
-async fn export_csv(app: State<'_, App>, id: String, sql: String, schema: Option<String>, path: PathBuf) -> Result<u64, String> {
+async fn export_csv(
+    app: State<'_, App>,
+    id: String,
+    sql: String,
+    schema: Option<String>,
+    path: PathBuf,
+) -> Result<u64, String> {
     let file = File::create(&path).map_err(|e| format!("Não consegui criar o arquivo: {e}"))?;
-    let result = app.export_csv(&id, &sql, schema.as_deref(), BufWriter::new(file)).await;
+    let result = app
+        .export_csv(&id, &sql, schema.as_deref(), BufWriter::new(file))
+        .await;
     result.map_err(|e| {
         // Don't leave a half-written file behind.
         let _ = std::fs::remove_file(&path);

@@ -165,6 +165,8 @@ pub struct TableDetails {
     pub ddl: Option<String>,
     pub row_estimate: Option<i64>,
     pub size_bytes: Option<i64>,
+    /// Storage engine (MySQL, ClickHouse).
+    pub engine: Option<String>,
 }
 
 /// Classifies a database type name into a display kind.
@@ -178,13 +180,20 @@ pub fn kind_of(type_name: &str) -> ValueKind {
     match base {
         "INT2" | "INT4" | "INT8" | "SMALLINT" | "INTEGER" | "INT" | "BIGINT" | "TINYINT"
         | "MEDIUMINT" | "FLOAT4" | "FLOAT8" | "REAL" | "DOUBLE" | "FLOAT" | "NUMERIC"
-        | "DECIMAL" | "MONEY" | "OID" | "YEAR" | "SERIAL" | "BIGSERIAL" | "NUMBER" => ValueKind::Number,
+        | "DECIMAL" | "MONEY" | "OID" | "YEAR" | "SERIAL" | "BIGSERIAL" | "NUMBER" => {
+            ValueKind::Number
+        }
+        // ClickHouse
+        "UINT8" | "UINT16" | "UINT32" | "UINT64" | "UINT128" | "UINT256" | "INT16" | "INT32"
+        | "INT64" | "INT128" | "INT256" | "FLOAT32" | "FLOAT64" | "BFLOAT16" | "DECIMAL32"
+        | "DECIMAL64" | "DECIMAL128" | "DECIMAL256" => ValueKind::Number,
         "BOOL" | "BOOLEAN" => ValueKind::Bool,
         "JSON" | "JSONB" => ValueKind::Json,
-        "DATE" | "TIME" | "TIMESTAMP" | "TIMESTAMPTZ" | "TIMETZ" | "DATETIME" | "INTERVAL" => ValueKind::Date,
-        "BYTEA" | "BLOB" | "BINARY" | "VARBINARY" | "LONGBLOB" | "MEDIUMBLOB" | "TINYBLOB" | "BIT" => {
-            ValueKind::Binary
-        }
+        "DATE" | "TIME" | "TIMESTAMP" | "TIMESTAMPTZ" | "TIMETZ" | "DATETIME" | "INTERVAL"
+        | "DATE32" | "DATETIME64" | "TIME64" => ValueKind::Date,
+        "ARRAY" => ValueKind::Array,
+        "BYTEA" | "BLOB" | "BINARY" | "VARBINARY" | "LONGBLOB" | "MEDIUMBLOB" | "TINYBLOB"
+        | "BIT" => ValueKind::Binary,
         _ => ValueKind::Text,
     }
 }
@@ -201,7 +210,8 @@ pub fn text_to_json(kind: &ValueKind, type_name: &str, s: &str) -> serde_json::V
         },
         ValueKind::Number => {
             let up = type_name.to_ascii_uppercase();
-            let exact_decimal = up.starts_with("NUMERIC") || up.starts_with("DECIMAL") || up.starts_with("MONEY");
+            let exact_decimal =
+                up.starts_with("NUMERIC") || up.starts_with("DECIMAL") || up.starts_with("MONEY");
             if !exact_decimal {
                 if let Ok(i) = s.parse::<i64>() {
                     if i.unsigned_abs() <= (1u64 << 53) {

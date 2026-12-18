@@ -1,4 +1,4 @@
-export type Dialect = 'postgres' | 'mysql' | 'sqlite';
+export type Dialect = 'postgres' | 'mysql' | 'sqlite' | 'clickhouse';
 
 export interface ConnectionConfig {
   id: string;
@@ -113,6 +113,7 @@ export interface TableDetails {
   ddl: string | null;
   rowEstimate: number | null;
   sizeBytes: number | null;
+  engine?: string | null;
 }
 
 export interface Statement {

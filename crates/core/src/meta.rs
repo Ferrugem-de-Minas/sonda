@@ -18,22 +18,170 @@ use crate::model::*;
 /// PostgreSQL key words that can't stand unquoted as a table or column name
 /// (reserved, type/function-name and column-name categories).
 const PG_KEYWORDS: &[&str] = &[
-    "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "asymmetric", "authorization", "between", "bigint",
-    "binary", "bit", "boolean", "both", "case", "cast", "char", "character", "check", "coalesce", "collate", "collation",
-    "column", "concurrently", "constraint", "create", "cross", "current_catalog", "current_date", "current_role",
-    "current_schema", "current_time", "current_timestamp", "current_user", "dec", "decimal", "default", "deferrable",
-    "desc", "distinct", "do", "else", "end", "except", "exists", "extract", "false", "fetch", "float", "for", "foreign",
-    "freeze", "from", "full", "grant", "greatest", "group", "grouping", "having", "ilike", "in", "initially", "inner",
-    "inout", "int", "integer", "intersect", "interval", "into", "is", "isnull", "join", "json", "json_array",
-    "json_arrayagg", "json_exists", "json_object", "json_objectagg", "json_query", "json_scalar", "json_serialize",
-    "json_table", "json_value", "lateral", "leading", "least", "left", "like", "limit", "localtime", "localtimestamp",
-    "merge_action", "national", "natural", "nchar", "none", "normalize", "not", "notnull", "null", "nullif", "numeric",
-    "offset", "on", "only", "or", "order", "out", "outer", "overlaps", "overlay", "placing", "position", "precision",
-    "primary", "real", "references", "returning", "right", "row", "select", "session_user", "setof", "similar",
-    "smallint", "some", "substring", "symmetric", "system_user", "table", "tablesample", "then", "time", "timestamp",
-    "to", "trailing", "treat", "trim", "true", "union", "unique", "user", "using", "values", "varchar", "variadic",
-    "verbose", "when", "where", "window", "with", "xmlattributes", "xmlconcat", "xmlelement", "xmlexists", "xmlforest",
-    "xmlnamespaces", "xmlparse", "xmlpi", "xmlroot", "xmlserialize", "xmltable",
+    "all",
+    "analyse",
+    "analyze",
+    "and",
+    "any",
+    "array",
+    "as",
+    "asc",
+    "asymmetric",
+    "authorization",
+    "between",
+    "bigint",
+    "binary",
+    "bit",
+    "boolean",
+    "both",
+    "case",
+    "cast",
+    "char",
+    "character",
+    "check",
+    "coalesce",
+    "collate",
+    "collation",
+    "column",
+    "concurrently",
+    "constraint",
+    "create",
+    "cross",
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_schema",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "dec",
+    "decimal",
+    "default",
+    "deferrable",
+    "desc",
+    "distinct",
+    "do",
+    "else",
+    "end",
+    "except",
+    "exists",
+    "extract",
+    "false",
+    "fetch",
+    "float",
+    "for",
+    "foreign",
+    "freeze",
+    "from",
+    "full",
+    "grant",
+    "greatest",
+    "group",
+    "grouping",
+    "having",
+    "ilike",
+    "in",
+    "initially",
+    "inner",
+    "inout",
+    "int",
+    "integer",
+    "intersect",
+    "interval",
+    "into",
+    "is",
+    "isnull",
+    "join",
+    "json",
+    "json_array",
+    "json_arrayagg",
+    "json_exists",
+    "json_object",
+    "json_objectagg",
+    "json_query",
+    "json_scalar",
+    "json_serialize",
+    "json_table",
+    "json_value",
+    "lateral",
+    "leading",
+    "least",
+    "left",
+    "like",
+    "limit",
+    "localtime",
+    "localtimestamp",
+    "merge_action",
+    "national",
+    "natural",
+    "nchar",
+    "none",
+    "normalize",
+    "not",
+    "notnull",
+    "null",
+    "nullif",
+    "numeric",
+    "offset",
+    "on",
+    "only",
+    "or",
+    "order",
+    "out",
+    "outer",
+    "overlaps",
+    "overlay",
+    "placing",
+    "position",
+    "precision",
+    "primary",
+    "real",
+    "references",
+    "returning",
+    "right",
+    "row",
+    "select",
+    "session_user",
+    "setof",
+    "similar",
+    "smallint",
+    "some",
+    "substring",
+    "symmetric",
+    "system_user",
+    "table",
+    "tablesample",
+    "then",
+    "time",
+    "timestamp",
+    "to",
+    "trailing",
+    "treat",
+    "trim",
+    "true",
+    "union",
+    "unique",
+    "user",
+    "using",
+    "values",
+    "varchar",
+    "variadic",
+    "verbose",
+    "when",
+    "where",
+    "window",
+    "with",
+    "xmlattributes",
+    "xmlconcat",
+    "xmlelement",
+    "xmlexists",
+    "xmlforest",
+    "xmlnamespaces",
+    "xmlparse",
+    "xmlpi",
+    "xmlroot",
+    "xmlserialize",
+    "xmltable",
 ];
 
 /// Quotes an identifier. PostgreSQL names are left bare when that reads the
@@ -43,6 +191,7 @@ pub fn quote_ident(name: &str, dialect: crate::split::Dialect) -> String {
     use crate::split::Dialect::*;
     match dialect {
         Mysql => format!("`{}`", name.replace('`', "``")),
+        Clickhouse => format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`")),
         Postgres if is_plain_pg_ident(name) => name.to_string(),
         _ => format!("\"{}\"", name.replace('"', "\"\"")),
     }
@@ -50,7 +199,9 @@ pub fn quote_ident(name: &str, dialect: crate::split::Dialect) -> String {
 
 fn is_plain_pg_ident(name: &str) -> bool {
     let mut chars = name.chars();
-    let Some(first) = chars.next() else { return false };
+    let Some(first) = chars.next() else {
+        return false;
+    };
     (first.is_ascii_lowercase() || first == '_')
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '$')
         && !PG_KEYWORDS.contains(&name)
@@ -91,7 +242,11 @@ pub async fn schemas(pool: &Pool) -> Result<Vec<SchemaInfo>> {
                         return None;
                     }
                     let system = name == "information_schema" || name.starts_with("pg_");
-                    Some(SchemaInfo { name, system, comment: r.get(1) })
+                    Some(SchemaInfo {
+                        name,
+                        system,
+                        comment: r.get(1),
+                    })
                 })
                 .collect())
         }
@@ -103,8 +258,38 @@ pub async fn schemas(pool: &Pool) -> Result<Vec<SchemaInfo>> {
                 .iter()
                 .filter_map(|r| my_str(r, 0))
                 .map(|name| {
-                    let system = matches!(name.as_str(), "mysql" | "information_schema" | "performance_schema" | "sys");
-                    SchemaInfo { name, system, comment: None }
+                    let system = matches!(
+                        name.as_str(),
+                        "mysql" | "information_schema" | "performance_schema" | "sys"
+                    );
+                    SchemaInfo {
+                        name,
+                        system,
+                        comment: None,
+                    }
+                })
+                .collect())
+        }
+        Pool::Ch(c) => {
+            let rows = c
+                .select(
+                    "SELECT name, comment FROM system.databases ORDER BY name",
+                    &[],
+                )
+                .await?;
+            Ok(rows
+                .into_iter()
+                .map(|r| {
+                    let name = col(&r, 0);
+                    let system = matches!(
+                        name.as_str(),
+                        "system" | "INFORMATION_SCHEMA" | "information_schema"
+                    );
+                    SchemaInfo {
+                        name,
+                        system,
+                        comment: opt(&r, 1),
+                    }
                 })
                 .collect())
         }
@@ -114,7 +299,11 @@ pub async fn schemas(pool: &Pool) -> Result<Vec<SchemaInfo>> {
                 .into_iter()
                 .map(|r| r.get::<String, _>(1))
                 .filter(|n| n != "temp")
-                .map(|name| SchemaInfo { name, system: false, comment: None })
+                .map(|name| SchemaInfo {
+                    name,
+                    system: false,
+                    comment: None,
+                })
                 .collect())
         }
     }
@@ -127,6 +316,7 @@ pub async fn objects(pool: &Pool, schema: &str) -> Result<Vec<ObjectInfo>> {
         Pool::Pg(p) => pg_objects(p, schema).await,
         Pool::My(p) => my_objects(p, schema).await,
         Pool::Lite(p) => lite_objects(p, schema).await,
+        Pool::Ch(c) => ch_objects(c, schema).await,
     }
 }
 
@@ -144,7 +334,11 @@ async fn pg_objects(p: &sqlx::PgPool, schema: &str) -> Result<Vec<ObjectInfo>> {
     // DBeaver: PostgreSchema.TableCache — every relation except indexes and
     // composite types; partitions are listed under their parent, so they are
     // left out here (relispartition exists since PG 10).
-    let partition_filter = if version >= 100000 { "AND NOT c.relispartition" } else { "" };
+    let partition_filter = if version >= 100000 {
+        "AND NOT c.relispartition"
+    } else {
+        ""
+    };
     let sql = format!(
         "SELECT c.relname::text, c.relkind::text, d.description::text, CASE WHEN c.relkind='p' THEN (SELECT sum(NULLIF(ch.reltuples,-1))::int8 FROM pg_catalog.pg_inherits i JOIN pg_catalog.pg_class ch ON ch.oid=i.inhrelid WHERE i.inhparent=c.oid) ELSE NULLIF(c.reltuples,-1)::int8 END
          FROM pg_catalog.pg_class c
@@ -172,7 +366,11 @@ async fn pg_objects(p: &sqlx::PgPool, schema: &str) -> Result<Vec<ObjectInfo>> {
             let est: Option<i64> = r.get(3);
             ObjectInfo {
                 name: r.get(0),
-                row_estimate: if kind == "view" || kind == "sequence" { None } else { est },
+                row_estimate: if kind == "view" || kind == "sequence" {
+                    None
+                } else {
+                    est
+                },
                 kind,
                 comment: r.get(2),
                 detail: None,
@@ -182,7 +380,11 @@ async fn pg_objects(p: &sqlx::PgPool, schema: &str) -> Result<Vec<ObjectInfo>> {
 
     // Functions and procedures. prokind exists since PG 11; before that,
     // aggregates were flagged with proisagg (DBeaver: PostgreProcedureCache).
-    let kind_expr = if version >= 110000 { "p.prokind::text" } else { "CASE WHEN p.proisagg THEN 'a' ELSE 'f' END" };
+    let kind_expr = if version >= 110000 {
+        "p.prokind::text"
+    } else {
+        "CASE WHEN p.proisagg THEN 'a' ELSE 'f' END"
+    };
     let sql = format!(
         "SELECT p.proname::text, {kind_expr}, pg_catalog.pg_get_function_identity_arguments(p.oid)::text, d.description::text
          FROM pg_catalog.pg_proc p
@@ -199,7 +401,13 @@ async fn pg_objects(p: &sqlx::PgPool, schema: &str) -> Result<Vec<ObjectInfo>> {
             "f" => "function",
             _ => continue, // aggregates and window functions stay out of the tree
         };
-        out.push(ObjectInfo { name: r.get(0), kind: kind.into(), comment: r.get(3), row_estimate: None, detail: Some(r.get(2)) });
+        out.push(ObjectInfo {
+            name: r.get(0),
+            kind: kind.into(),
+            comment: r.get(3),
+            row_estimate: None,
+            detail: Some(r.get(2)),
+        });
     }
     Ok(out)
 }
@@ -236,7 +444,11 @@ async fn my_objects(p: &sqlx::MySqlPool, schema: &str) -> Result<Vec<ObjectInfo>
     .fetch_all(p)
     .await?;
     for r in &rows {
-        let kind = if my_str(r, 1).unwrap_or_default() == "PROCEDURE" { "procedure" } else { "function" };
+        let kind = if my_str(r, 1).unwrap_or_default() == "PROCEDURE" {
+            "procedure"
+        } else {
+            "function"
+        };
         out.push(ObjectInfo {
             name: my_str(r, 0).unwrap_or_default(),
             kind: kind.into(),
@@ -253,13 +465,22 @@ async fn my_objects(p: &sqlx::MySqlPool, schema: &str) -> Result<Vec<ObjectInfo>
     .fetch_all(p)
     .await?;
     for r in &rows {
-        out.push(ObjectInfo { name: my_str(r, 0).unwrap_or_default(), kind: "trigger".into(), comment: None, row_estimate: None, detail: my_str(r, 1) });
+        out.push(ObjectInfo {
+            name: my_str(r, 0).unwrap_or_default(),
+            kind: "trigger".into(),
+            comment: None,
+            row_estimate: None,
+            detail: my_str(r, 1),
+        });
     }
     Ok(out)
 }
 
 fn lite_master(schema: &str) -> String {
-    format!("{}.sqlite_master", quote_ident(schema, crate::split::Dialect::Sqlite))
+    format!(
+        "{}.sqlite_master",
+        quote_ident(schema, crate::split::Dialect::Sqlite)
+    )
 }
 
 async fn lite_objects(p: &sqlx::SqlitePool, schema: &str) -> Result<Vec<ObjectInfo>> {
@@ -275,8 +496,16 @@ async fn lite_objects(p: &sqlx::SqlitePool, schema: &str) -> Result<Vec<ObjectIn
             let ty: String = r.get(1);
             let tbl: String = r.get(2);
             ObjectInfo {
-                kind: if ty == "table" && name.starts_with("sqlite_") { "system".into() } else { ty.clone() },
-                detail: if ty == "trigger" { Some(format!("ON {tbl}")) } else { None },
+                kind: if ty == "table" && name.starts_with("sqlite_") {
+                    "system".into()
+                } else {
+                    ty.clone()
+                },
+                detail: if ty == "trigger" {
+                    Some(format!("ON {tbl}"))
+                } else {
+                    None
+                },
                 name,
                 comment: None,
                 row_estimate: None,
@@ -292,6 +521,7 @@ pub async fn table_details(pool: &Pool, schema: &str, name: &str) -> Result<Tabl
         Pool::Pg(p) => pg_details(p, schema, name).await,
         Pool::My(p) => my_details(p, schema, name).await,
         Pool::Lite(p) => lite_details(p, schema, name).await,
+        Pool::Ch(c) => ch_details(c, schema, name).await,
     }
 }
 
@@ -328,14 +558,26 @@ async fn pg_details(p: &sqlx::PgPool, schema: &str, name: &str) -> Result<TableD
         name: name.into(),
         kind: kind.into(),
         comment: rel.get(2),
-        row_estimate: if kind == "view" || kind == "sequence" { None } else { est },
+        row_estimate: if kind == "view" || kind == "sequence" {
+            None
+        } else {
+            est
+        },
         size_bytes: rel.get(4),
         ..Default::default()
     };
 
     // DBeaver: PostgreSchema.TableCache.prepareChildrenStatement (attributes).
-    let identity = if version >= 100000 { "a.attidentity::text" } else { "''::text" };
-    let generated = if version >= 120000 { "a.attgenerated::text" } else { "''::text" };
+    let identity = if version >= 100000 {
+        "a.attidentity::text"
+    } else {
+        "''::text"
+    };
+    let generated = if version >= 120000 {
+        "a.attgenerated::text"
+    } else {
+        "''::text"
+    };
     let sql = format!(
         "SELECT a.attname::text, a.attnum::int8, pg_catalog.format_type(a.atttypid, a.atttypmod)::text,
                 a.attnotnull, pg_catalog.pg_get_expr(ad.adbin, ad.adrelid, true)::text, dsc.description::text,
@@ -353,7 +595,10 @@ async fn pg_details(p: &sqlx::PgPool, schema: &str, name: &str) -> Result<TableD
         let extra = match (ident.as_str(), gen.as_str()) {
             ("a", _) => Some("GENERATED ALWAYS AS IDENTITY".to_string()),
             ("d", _) => Some("GENERATED BY DEFAULT AS IDENTITY".to_string()),
-            (_, "s") => Some(format!("GENERATED ALWAYS AS ({}) STORED", default.clone().unwrap_or_default())),
+            (_, "s") => Some(format!(
+                "GENERATED ALWAYS AS ({}) STORED",
+                default.clone().unwrap_or_default()
+            )),
             _ => None,
         };
         t.columns.push(ColumnMeta {
@@ -414,8 +659,16 @@ async fn pg_details(p: &sqlx::PgPool, schema: &str, name: &str) -> Result<TableD
             ref_schema: r.get(3),
             ref_table: r.get(4),
             ref_columns: r.get(6),
-            on_update: if fk { pg_action(&r.get::<String, _>(7)) } else { None },
-            on_delete: if fk { pg_action(&r.get::<String, _>(8)) } else { None },
+            on_update: if fk {
+                pg_action(&r.get::<String, _>(7))
+            } else {
+                None
+            },
+            on_delete: if fk {
+                pg_action(&r.get::<String, _>(8))
+            } else {
+                None
+            },
         });
     }
 
@@ -447,15 +700,26 @@ async fn pg_details(p: &sqlx::PgPool, schema: &str, name: &str) -> Result<TableD
 
     t.ddl = Some(match kind {
         "view" | "matview" => {
-            let def: Option<String> = sqlx::query_scalar("SELECT pg_catalog.pg_get_viewdef($1::int8::oid, true)::text")
-                .bind(oid)
-                .fetch_one(p)
-                .await?;
-            let q = format!("{}.{}", quote_ident(schema, crate::split::Dialect::Postgres), quote_ident(name, crate::split::Dialect::Postgres));
-            let head = if kind == "view" { "CREATE OR REPLACE VIEW" } else { "CREATE MATERIALIZED VIEW" };
+            let def: Option<String> =
+                sqlx::query_scalar("SELECT pg_catalog.pg_get_viewdef($1::int8::oid, true)::text")
+                    .bind(oid)
+                    .fetch_one(p)
+                    .await?;
+            let q = format!(
+                "{}.{}",
+                quote_ident(schema, crate::split::Dialect::Postgres),
+                quote_ident(name, crate::split::Dialect::Postgres)
+            );
+            let head = if kind == "view" {
+                "CREATE OR REPLACE VIEW"
+            } else {
+                "CREATE MATERIALIZED VIEW"
+            };
             format!("{head} {q} AS\n{}", def.unwrap_or_default().trim_end())
         }
-        "sequence" => pg_sequence_ddl(p, schema, name).await.unwrap_or_else(|| pg_table_ddl(&t)),
+        "sequence" => pg_sequence_ddl(p, schema, name)
+            .await
+            .unwrap_or_else(|| pg_table_ddl(&t)),
         _ => pg_table_ddl(&t),
     });
     Ok(t)
@@ -476,7 +740,11 @@ async fn pg_routine_details(p: &sqlx::PgPool, schema: &str, name: &str) -> Resul
     if rows.is_empty() {
         return Err(anyhow!("Objeto {schema}.{name} não encontrado"));
     }
-    let ddl = rows.iter().map(|r| format!("{};", r.get::<String, _>(0).trim_end())).collect::<Vec<_>>().join("\n\n");
+    let ddl = rows
+        .iter()
+        .map(|r| format!("{};", r.get::<String, _>(0).trim_end()))
+        .collect::<Vec<_>>()
+        .join("\n\n");
     Ok(TableDetails {
         schema: schema.into(),
         name: name.into(),
@@ -498,7 +766,11 @@ async fn pg_sequence_ddl(p: &sqlx::PgPool, schema: &str, name: &str) -> Option<S
     .fetch_optional(p)
     .await
     .ok()??;
-    let q = format!("{}.{}", quote_ident(schema, crate::split::Dialect::Postgres), quote_ident(name, crate::split::Dialect::Postgres));
+    let q = format!(
+        "{}.{}",
+        quote_ident(schema, crate::split::Dialect::Postgres),
+        quote_ident(name, crate::split::Dialect::Postgres)
+    );
     let last: Option<i64> = r.get(7);
     let mut s = format!(
         "CREATE SEQUENCE {q}\n    AS {}\n    INCREMENT BY {}\n    MINVALUE {}\n    MAXVALUE {}\n    START WITH {}\n    CACHE {}\n    {}CYCLE;",
@@ -561,7 +833,11 @@ fn pg_table_ddl(t: &TableDetails) -> String {
             lines.push(format!("    CONSTRAINT {} {}", q(&c.name), d));
         }
     }
-    let kw = if t.kind == "foreign" { "CREATE FOREIGN TABLE" } else { "CREATE TABLE" };
+    let kw = if t.kind == "foreign" {
+        "CREATE FOREIGN TABLE"
+    } else {
+        "CREATE TABLE"
+    };
     let mut out = format!("{kw} {full} (\n{}\n);", lines.join(",\n"));
     for i in &t.indexes {
         let backs_constraint = t.constraints.iter().any(|c| c.name == i.name);
@@ -577,7 +853,11 @@ fn pg_table_ddl(t: &TableDetails) -> String {
     }
     for c in &t.columns {
         if let Some(cm) = &c.comment {
-            out.push_str(&format!("\nCOMMENT ON COLUMN {full}.{} IS {};", q(&c.name), lit(cm)));
+            out.push_str(&format!(
+                "\nCOMMENT ON COLUMN {full}.{} IS {};",
+                q(&c.name),
+                lit(cm)
+            ));
         }
     }
     out
@@ -601,7 +881,13 @@ async fn my_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Result<Tab
         name: name.into(),
         kind: if is_view { "view" } else { "table" }.into(),
         comment: my_str(&rel, 1).filter(|c| !c.is_empty() && c != "VIEW"),
-        row_estimate: if is_view { None } else { my_str(&rel, 2).and_then(|s| s.parse().ok()).filter(|n: &i64| *n > 0) },
+        row_estimate: if is_view {
+            None
+        } else {
+            my_str(&rel, 2)
+                .and_then(|s| s.parse().ok())
+                .filter(|n: &i64| *n > 0)
+        },
         size_bytes: my_str(&rel, 3).and_then(|s| s.parse().ok()),
         ..Default::default()
     };
@@ -611,7 +897,10 @@ async fn my_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Result<Tab
             quote_ident(schema, crate::split::Dialect::Mysql),
             quote_ident(name, crate::split::Dialect::Mysql)
         );
-        if let Ok(n) = sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM {q}")).fetch_one(p).await {
+        if let Ok(n) = sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM {q}"))
+            .fetch_one(p)
+            .await
+        {
             t.row_estimate = Some(n);
         }
     }
@@ -658,7 +947,9 @@ async fn my_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Result<Tab
     };
     for r in &rows {
         let iname = my_str(r, 0).unwrap_or_default();
-        let col = my_str(r, 2).or_else(|| my_str(r, 4).map(|e| format!("({e})"))).unwrap_or_default();
+        let col = my_str(r, 2)
+            .or_else(|| my_str(r, 4).map(|e| format!("({e})")))
+            .unwrap_or_default();
         if let Some(ix) = t.indexes.iter_mut().find(|i| i.name == iname) {
             ix.columns.push(col);
         } else {
@@ -707,16 +998,33 @@ async fn my_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Result<Tab
             });
         }
     }
-    let pk: Vec<String> = t.columns.iter().filter(|c| c.primary_key).map(|c| c.name.clone()).collect();
+    let pk: Vec<String> = t
+        .columns
+        .iter()
+        .filter(|c| c.primary_key)
+        .map(|c| c.name.clone())
+        .collect();
     if !pk.is_empty() {
-        t.constraints.insert(0, ConstraintMeta { name: "PRIMARY".into(), kind: "primary".into(), columns: pk, ..Default::default() });
+        t.constraints.insert(
+            0,
+            ConstraintMeta {
+                name: "PRIMARY".into(),
+                kind: "primary".into(),
+                columns: pk,
+                ..Default::default()
+            },
+        );
     }
     let q = format!(
         "{}.{}",
         quote_ident(schema, crate::split::Dialect::Mysql),
         quote_ident(name, crate::split::Dialect::Mysql)
     );
-    let show = if is_view { format!("SHOW CREATE VIEW {q}") } else { format!("SHOW CREATE TABLE {q}") };
+    let show = if is_view {
+        format!("SHOW CREATE VIEW {q}")
+    } else {
+        format!("SHOW CREATE TABLE {q}")
+    };
     if let Ok(r) = sqlx::raw_sql(&show).fetch_one(p).await {
         t.ddl = my_str(&r, 1).map(|s| format!("{s};"));
     }
@@ -740,7 +1048,10 @@ async fn my_routine_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Re
         Some(_) => ("function", format!("SHOW CREATE FUNCTION {q}"), 2),
         None => ("trigger", format!("SHOW CREATE TRIGGER {q}"), 2),
     };
-    let r = sqlx::raw_sql(&show).fetch_one(p).await.map_err(|_| anyhow!("Objeto {schema}.{name} não encontrado"))?;
+    let r = sqlx::raw_sql(&show)
+        .fetch_one(p)
+        .await
+        .map_err(|_| anyhow!("Objeto {schema}.{name} não encontrado"))?;
     Ok(TableDetails {
         schema: schema.into(),
         name: name.into(),
@@ -789,18 +1100,34 @@ async fn lite_details(p: &sqlx::SqlitePool, schema: &str, name: &str) -> Result<
             nullable: r.get::<i64, _>(3) == 0 && pk == 0,
             default: r.get(4),
             primary_key: pk > 0,
-            extra: if hidden >= 2 { Some("GENERATED".into()) } else { None },
+            extra: if hidden >= 2 {
+                Some("GENERATED".into())
+            } else {
+                None
+            },
             comment: None,
         });
     }
-    let pk: Vec<String> = t.columns.iter().filter(|c| c.primary_key).map(|c| c.name.clone()).collect();
+    let pk: Vec<String> = t
+        .columns
+        .iter()
+        .filter(|c| c.primary_key)
+        .map(|c| c.name.clone())
+        .collect();
     if !pk.is_empty() {
-        t.constraints.push(ConstraintMeta { name: "PRIMARY KEY".into(), kind: "primary".into(), columns: pk, ..Default::default() });
+        t.constraints.push(ConstraintMeta {
+            name: "PRIMARY KEY".into(),
+            kind: "primary".into(),
+            columns: pk,
+            ..Default::default()
+        });
     }
-    let idx = sqlx::query(&format!("SELECT name, \"unique\", origin FROM {qs}.pragma_index_list(?)"))
-        .bind(name)
-        .fetch_all(p)
-        .await?;
+    let idx = sqlx::query(&format!(
+        "SELECT name, \"unique\", origin FROM {qs}.pragma_index_list(?)"
+    ))
+    .bind(name)
+    .fetch_all(p)
+    .await?;
     for r in idx {
         let iname: String = r.get(0);
         let origin: String = r.get(2);
@@ -810,11 +1137,13 @@ async fn lite_details(p: &sqlx::SqlitePool, schema: &str, name: &str) -> Result<
         .bind(&iname)
         .fetch_all(p)
         .await?;
-        let def: Option<String> = sqlx::query_scalar(&format!("SELECT sql FROM {master} WHERE type='index' AND name=?"))
-            .bind(&iname)
-            .fetch_optional(p)
-            .await?
-            .flatten();
+        let def: Option<String> = sqlx::query_scalar(&format!(
+            "SELECT sql FROM {master} WHERE type='index' AND name=?"
+        ))
+        .bind(&iname)
+        .fetch_optional(p)
+        .await?
+        .flatten();
         if let Some(d) = &def {
             if let Some(ddl) = t.ddl.as_mut() {
                 ddl.push_str(&format!("\n{d};"));
@@ -860,7 +1189,225 @@ async fn lite_details(p: &sqlx::SqlitePool, schema: &str, name: &str) -> Result<
     if ty == "table" {
         let q = format!("{qs}.{}", quote_ident(name, crate::split::Dialect::Sqlite));
         // Exact counts are cheap enough for a local file up to a few million rows.
-        t.row_estimate = sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {q}")).fetch_one(p).await.ok();
+        t.row_estimate = sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {q}"))
+            .fetch_one(p)
+            .await
+            .ok();
+    }
+    Ok(t)
+}
+
+// ---------------------------------------------------------------- ClickHouse
+
+fn col(r: &[Option<String>], i: usize) -> String {
+    r.get(i).cloned().flatten().unwrap_or_default()
+}
+
+fn opt(r: &[Option<String>], i: usize) -> Option<String> {
+    r.get(i).cloned().flatten().filter(|s| !s.is_empty())
+}
+
+fn num(r: &[Option<String>], i: usize) -> Option<i64> {
+    opt(r, i).and_then(|s| s.parse().ok())
+}
+
+fn ch_kind(engine: &str) -> &'static str {
+    match engine {
+        "View" | "LiveView" | "WindowView" => "view",
+        "MaterializedView" => "matview",
+        "Dictionary" => "dictionary",
+        _ => "table",
+    }
+}
+
+async fn ch_objects(c: &crate::clickhouse::Client, schema: &str) -> Result<Vec<ObjectInfo>> {
+    let rows = c
+        .select(
+            "SELECT name, engine, comment, total_rows FROM system.tables
+             WHERE database = {db:String} AND NOT is_temporary AND NOT startsWith(name, '.inner') ORDER BY name",
+            &[("db", schema)],
+        )
+        .await?;
+    let mut out: Vec<ObjectInfo> = rows
+        .iter()
+        .map(|r| {
+            let kind = ch_kind(&col(r, 1));
+            ObjectInfo {
+                name: col(r, 0),
+                kind: kind.into(),
+                comment: opt(r, 2),
+                row_estimate: if kind == "table" { num(r, 3) } else { None },
+                detail: None,
+            }
+        })
+        .collect();
+    // SQL functions are global; the tree lists them under `default`.
+    if schema == "default" {
+        if let Ok(rows) = c
+            .select(
+                "SELECT name FROM system.functions WHERE origin = 'SQLUserDefined' ORDER BY name",
+                &[],
+            )
+            .await
+        {
+            for r in rows {
+                out.push(ObjectInfo {
+                    name: col(&r, 0),
+                    kind: "function".into(),
+                    comment: None,
+                    row_estimate: None,
+                    detail: None,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+async fn ch_details(
+    c: &crate::clickhouse::Client,
+    schema: &str,
+    name: &str,
+) -> Result<TableDetails> {
+    let p = [("db", schema), ("t", name)];
+    let rel = c
+        .select(
+            "SELECT engine, comment, total_rows, total_bytes, primary_key, sorting_key, partition_key, engine_full
+             FROM system.tables WHERE database = {db:String} AND name = {t:String}",
+            &p,
+        )
+        .await?
+        .into_iter()
+        .next();
+    let Some(rel) = rel else {
+        let f = c
+            .select("SELECT create_query FROM system.functions WHERE name = {t:String} AND origin = 'SQLUserDefined'", &p)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("Objeto {schema}.{name} não encontrado"))?;
+        return Ok(TableDetails {
+            schema: schema.into(),
+            name: name.into(),
+            kind: "function".into(),
+            ddl: opt(&f, 0).map(|d| format!("{d};")),
+            ..Default::default()
+        });
+    };
+    let engine = col(&rel, 0);
+    let kind = ch_kind(&engine);
+    let mut t = TableDetails {
+        schema: schema.into(),
+        name: name.into(),
+        kind: kind.into(),
+        comment: opt(&rel, 1),
+        row_estimate: num(&rel, 2),
+        size_bytes: num(&rel, 3),
+        engine: Some(engine.clone()).filter(|e| !e.is_empty()),
+        ..Default::default()
+    };
+    for r in c
+        .select(
+            "SELECT name, position, type, default_kind, default_expression, comment, is_in_primary_key, compression_codec
+             FROM system.columns WHERE database = {db:String} AND table = {t:String} ORDER BY position",
+            &p,
+        )
+        .await?
+    {
+        let ty = col(&r, 2);
+        let default_kind = col(&r, 3);
+        let mut extra = vec![];
+        if matches!(default_kind.as_str(), "MATERIALIZED" | "ALIAS" | "EPHEMERAL") {
+            extra.push(default_kind.to_lowercase());
+        }
+        if let Some(codec) = opt(&r, 7) {
+            extra.push(codec);
+        }
+        t.columns.push(ColumnMeta {
+            name: col(&r, 0),
+            position: num(&r, 1).unwrap_or(0),
+            nullable: ty.starts_with("Nullable("),
+            data_type: ty,
+            default: opt(&r, 4),
+            comment: opt(&r, 5),
+            primary_key: col(&r, 6) == "1",
+            extra: if extra.is_empty() { None } else { Some(extra.join(" ")) },
+        });
+    }
+    let keys = |s: Option<String>| -> Vec<String> {
+        s.map(|k| k.split(", ").map(str::to_string).collect())
+            .unwrap_or_default()
+    };
+    if let Some(pk) = opt(&rel, 4) {
+        t.indexes.push(IndexMeta {
+            name: "PRIMARY KEY".into(),
+            columns: keys(Some(pk.clone())),
+            unique: false,
+            primary: true,
+            method: None,
+            definition: Some(format!("PRIMARY KEY ({pk})")),
+        });
+    }
+    if let Some(sk) = opt(&rel, 5).filter(|sk| Some(sk) != opt(&rel, 4).as_ref()) {
+        t.indexes.push(IndexMeta {
+            name: "ORDER BY".into(),
+            columns: keys(Some(sk.clone())),
+            definition: Some(format!("ORDER BY ({sk})")),
+            ..Default::default()
+        });
+    }
+    if let Some(pk) = opt(&rel, 6) {
+        t.indexes.push(IndexMeta {
+            name: "PARTITION BY".into(),
+            columns: vec![pk.clone()],
+            definition: Some(format!("PARTITION BY {pk}")),
+            ..Default::default()
+        });
+    }
+    if let Ok(rows) = c
+        .select(
+            "SELECT name, expr, type_full, granularity FROM system.data_skipping_indices
+             WHERE database = {db:String} AND table = {t:String} ORDER BY name",
+            &p,
+        )
+        .await
+    {
+        for r in rows {
+            t.indexes.push(IndexMeta {
+                name: col(&r, 0),
+                columns: vec![col(&r, 1)],
+                method: opt(&r, 2),
+                definition: Some(format!(
+                    "INDEX {} {} TYPE {} GRANULARITY {}",
+                    col(&r, 0),
+                    col(&r, 1),
+                    col(&r, 2),
+                    col(&r, 3)
+                )),
+                ..Default::default()
+            });
+        }
+    }
+    let q = format!(
+        "{}.{}",
+        quote_ident(schema, crate::split::Dialect::Clickhouse),
+        quote_ident(name, crate::split::Dialect::Clickhouse)
+    );
+    let what = if kind == "dictionary" {
+        "DICTIONARY"
+    } else {
+        "TABLE"
+    };
+    if let Ok(rows) = c.select(&format!("SHOW CREATE {what} {q}"), &[]).await {
+        t.ddl = rows
+            .into_iter()
+            .next()
+            .and_then(|r| opt(&r, 0))
+            .map(|d| format!("{d};"));
+    }
+    if kind != "table" {
+        t.row_estimate = None;
+        t.size_bytes = None;
     }
     Ok(t)
 }
@@ -901,6 +1448,17 @@ pub async fn completion_schema(pool: &Pool, schema: &str) -> Result<Vec<(String,
                 push(my_str(&r, 0).unwrap_or_default(), my_str(&r, 1).unwrap_or_default());
             }
         }
+        Pool::Ch(c) => {
+            for r in c
+                .select(
+                    "SELECT table, name FROM system.columns WHERE database = {db:String} ORDER BY table, position LIMIT 50000",
+                    &[("db", schema)],
+                )
+                .await?
+            {
+                push(col(&r, 0), col(&r, 1));
+            }
+        }
         Pool::Lite(p) => {
             let qs = quote_ident(schema, crate::split::Dialect::Sqlite);
             for r in sqlx::query(&format!(
@@ -931,7 +1489,10 @@ mod tests {
         assert_eq!(quote_ident("Pedidos", Postgres), "\"Pedidos\"");
         assert_eq!(quote_ident("ação", Postgres), "\"ação\"");
         assert_eq!(quote_ident("2026", Postgres), "\"2026\"");
-        assert_eq!(quote_ident("Tabela \"Estranha\"", Postgres), "\"Tabela \"\"Estranha\"\"\"");
+        assert_eq!(
+            quote_ident("Tabela \"Estranha\"", Postgres),
+            "\"Tabela \"\"Estranha\"\"\""
+        );
         assert_eq!(quote_ident("", Postgres), "\"\"");
         assert_eq!(quote_ident("a`b", Mysql), "`a``b`");
         assert_eq!(quote_ident("x", Sqlite), "\"x\"");

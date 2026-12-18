@@ -32,7 +32,11 @@ pub async fn csv<W: std::io::Write + Send>(conn: &mut Conn, sql: &str, w: W) -> 
                 let mut rec = Vec::with_capacity(row.len());
                 for i in 0..row.len() {
                     let v = row.try_get_raw(i)?;
-                    rec.push(if v.is_null() { String::new() } else { v.as_str().map_err(sqlx::Error::Decode)?.to_string() });
+                    rec.push(if v.is_null() {
+                        String::new()
+                    } else {
+                        v.as_str().map_err(sqlx::Error::Decode)?.to_string()
+                    });
                 }
                 out.write_record(&rec)?;
                 n += 1;
@@ -52,7 +56,11 @@ pub async fn csv<W: std::io::Write + Send>(conn: &mut Conn, sql: &str, w: W) -> 
                         continue;
                     }
                     let t = col.type_info().name().to_string();
-                    let info = crate::model::ColumnInfo { name: String::new(), kind: kind_of(&t), type_name: t };
+                    let info = crate::model::ColumnInfo {
+                        name: String::new(),
+                        kind: kind_of(&t),
+                        type_name: t,
+                    };
                     let b: Vec<u8> = row.try_get_unchecked(i)?;
                     let v = crate::db::mysql_value_pub(&info, &b);
                     rec.push(cell(&v));
@@ -75,6 +83,9 @@ pub async fn csv<W: std::io::Write + Send>(conn: &mut Conn, sql: &str, w: W) -> 
                 out.write_record(&rec)?;
                 n += 1;
             }
+        }
+        Conn::Ch(s) => {
+            n = s.export_csv(sql, &mut out).await?;
         }
     }
     out.flush()?;

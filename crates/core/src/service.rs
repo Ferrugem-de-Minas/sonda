@@ -81,8 +81,17 @@ struct SessionArg {
 async fn use_schema(conn: &mut Conn, dialect: split::Dialect, schema: &str) -> bool {
     let sql = match dialect {
         split::Dialect::Postgres if schema == "public" => "SET search_path TO public".to_string(),
-        split::Dialect::Postgres => format!("SET search_path TO {}, public", crate::meta::quote_ident(schema, dialect)),
+        split::Dialect::Postgres => format!(
+            "SET search_path TO {}, public",
+            crate::meta::quote_ident(schema, dialect)
+        ),
         split::Dialect::Mysql => format!("USE {}", crate::meta::quote_ident(schema, dialect)),
+        split::Dialect::Clickhouse => {
+            if let Conn::Ch(s) = conn {
+                s.set_database(schema);
+            }
+            return true;
+        }
         // SQLite resolves unqualified names across attached files.
         _ => return true,
     };
@@ -104,7 +113,10 @@ fn parse<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T> {
 impl Service {
     pub fn new(store: Option<PathBuf>) -> Self {
         let store = store.unwrap_or_else(|| {
-            dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("sonda").join("connections.json")
+            dirs::config_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("sonda")
+                .join("connections.json")
         });
         Self {
             store,
@@ -141,12 +153,19 @@ impl Service {
     }
 
     fn find(&self, id: &str) -> Result<ConnectionConfig> {
-        self.load().into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("Conexão não encontrada"))
+        self.load()
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| anyhow!("Conexão não encontrada"))
     }
 
     fn public(c: &ConnectionConfig) -> Value {
         let mut v = serde_json::to_value(c).unwrap_or(Value::Null);
-        let has = c.password.as_deref().map(|p| !p.is_empty()).unwrap_or(false);
+        let has = c
+            .password
+            .as_deref()
+            .map(|p| !p.is_empty())
+            .unwrap_or(false);
         v["password"] = Value::Null;
         v["hasPassword"] = Value::Bool(has);
         v
@@ -164,7 +183,10 @@ impl Service {
     async fn open(&self, id: &str, password: Option<String>) -> Result<ServerInfo> {
         let mut cfg = self.find(id)?;
         if let Some(p) = password.filter(|p| !p.is_empty()) {
-            self.typed_passwords.lock().unwrap().insert(id.to_string(), p.clone());
+            self.typed_passwords
+                .lock()
+                .unwrap()
+                .insert(id.to_string(), p.clone());
             cfg.password = Some(p);
         } else if cfg.password.as_deref().unwrap_or("").is_empty() {
             cfg.password = self.typed_passwords.lock().unwrap().get(id).cloned();
@@ -172,15 +194,27 @@ impl Service {
         self.close(id).await;
         let pool = db::connect(&cfg).await?;
         let info = db::server_info(&pool).await?;
-        self.open.lock().await.insert(id.to_string(), Arc::new(Open { pool, config: cfg }));
+        self.open
+            .lock()
+            .await
+            .insert(id.to_string(), Arc::new(Open { pool, config: cfg }));
         Ok(info)
     }
 
     async fn close(&self, id: &str) {
         let prefix = format!("{id}\u{1}");
-        self.sessions.lock().await.retain(|k, _| !k.starts_with(&prefix));
-        self.backends.lock().unwrap().retain(|k, _| !k.starts_with(&prefix));
-        self.session_schema.lock().unwrap().retain(|k, _| !k.starts_with(&prefix));
+        self.sessions
+            .lock()
+            .await
+            .retain(|k, _| !k.starts_with(&prefix));
+        self.backends
+            .lock()
+            .unwrap()
+            .retain(|k, _| !k.starts_with(&prefix));
+        self.session_schema
+            .lock()
+            .unwrap()
+            .retain(|k, _| !k.starts_with(&prefix));
         if let Some(o) = self.open.lock().await.remove(id) {
             // Closing waits for borrowed connections to come back; a query that
             // is still running must not hold up the caller.
@@ -209,10 +243,17 @@ impl Service {
         let open = self.pool(&a.id).await?;
         let dialect = open.pool.dialect();
         let stmts: Vec<split::Statement> = match a.mode.as_str() {
-            "exact" => vec![split::Statement { text: a.sql.clone(), start: 0, end: a.sql.encode_utf16().count() }],
+            "exact" => vec![split::Statement {
+                text: a.sql.clone(),
+                start: 0,
+                end: a.sql.encode_utf16().count(),
+            }],
             "current" => {
                 let all = split::split(&a.sql, dialect);
-                split::statement_at(&all, a.cursor).cloned().into_iter().collect()
+                split::statement_at(&all, a.cursor)
+                    .cloned()
+                    .into_iter()
+                    .collect()
             }
             _ => split::split(&a.sql, dialect),
         };
@@ -227,10 +268,17 @@ impl Service {
             // A failure (for example inside an aborted transaction) is left
             // for the statement itself to report.
             if current.as_deref() != Some(schema) && use_schema(&mut conn, dialect, schema).await {
-                self.session_schema.lock().unwrap().insert(key.clone(), schema.to_string());
+                self.session_schema
+                    .lock()
+                    .unwrap()
+                    .insert(key.clone(), schema.to_string());
             }
         }
-        let opts = ExecOptions { limit: a.limit.unwrap_or(1000).clamp(1, 1_000_000), offset: a.offset, read_only: open.config.read_only };
+        let opts = ExecOptions {
+            limit: a.limit.unwrap_or(1000).clamp(1, 1_000_000),
+            offset: a.offset,
+            read_only: open.config.read_only,
+        };
         let mut out = vec![];
         for s in stmts {
             let mut s = s;
@@ -238,7 +286,11 @@ impl Service {
             s.end += a.base;
             let rs = db::execute(&mut conn, &s, &opts).await;
             let failed = rs.error.is_some();
-            let broken = rs.error.as_ref().map(|e| e.code.is_none() && looks_broken(&e.message)).unwrap_or(false);
+            let broken = rs
+                .error
+                .as_ref()
+                .map(|e| e.code.is_none() && looks_broken(&e.message))
+                .unwrap_or(false);
             out.push(rs);
             if broken {
                 // Drop the dead connection; the next run opens a fresh one.
@@ -254,7 +306,13 @@ impl Service {
         Ok(out)
     }
 
-    pub async fn export_csv<W: std::io::Write + Send>(&self, id: &str, sql: &str, schema: Option<&str>, w: W) -> Result<u64> {
+    pub async fn export_csv<W: std::io::Write + Send>(
+        &self,
+        id: &str,
+        sql: &str,
+        schema: Option<&str>,
+        w: W,
+    ) -> Result<u64> {
         let open = self.pool(id).await?;
         let dialect = open.pool.dialect();
         if open.config.read_only && db::is_write(sql, dialect) {
@@ -267,7 +325,9 @@ impl Service {
             conn.close_on_drop();
             use_schema(&mut conn, dialect, schema).await;
         }
-        crate::export::csv(&mut conn, sql, w).await.map_err(plain_error)
+        crate::export::csv(&mut conn, sql, w)
+            .await
+            .map_err(plain_error)
     }
 
     // ------------------------------------------------------------ dispatch
@@ -288,7 +348,10 @@ impl Service {
                 }
                 if !cfg.save_password {
                     if let Some(p) = cfg.password.take().filter(|p| !p.is_empty()) {
-                        self.typed_passwords.lock().unwrap().insert(cfg.id.clone(), p);
+                        self.typed_passwords
+                            .lock()
+                            .unwrap()
+                            .insert(cfg.id.clone(), p);
                     }
                 }
                 if let Some(i) = list.iter().position(|c| c.id == cfg.id) {
@@ -335,16 +398,21 @@ impl Service {
             }
             "objects" => {
                 let a: SchemaArg = parse(params)?;
-                serde_json::to_value(meta::objects(&self.pool(&a.id).await?.pool, &a.schema).await?)?
+                serde_json::to_value(
+                    meta::objects(&self.pool(&a.id).await?.pool, &a.schema).await?,
+                )?
             }
             "table" => {
                 let a: SchemaArg = parse(params)?;
                 let name = a.name.context("name")?;
-                serde_json::to_value(meta::table_details(&self.pool(&a.id).await?.pool, &a.schema, &name).await?)?
+                serde_json::to_value(
+                    meta::table_details(&self.pool(&a.id).await?.pool, &a.schema, &name).await?,
+                )?
             }
             "completion" => {
                 let a: SchemaArg = parse(params)?;
-                let tables = meta::completion_schema(&self.pool(&a.id).await?.pool, &a.schema).await?;
+                let tables =
+                    meta::completion_schema(&self.pool(&a.id).await?.pool, &a.schema).await?;
                 let map: serde_json::Map<String, Value> =
                     tables.into_iter().map(|(t, c)| (t, json!(c))).collect();
                 Value::Object(map)
@@ -384,5 +452,8 @@ impl Service {
 
 fn looks_broken(msg: &str) -> bool {
     let m = msg.to_ascii_lowercase();
-    m.contains("broken pipe") || m.contains("connection reset") || m.contains("connection closed") || m.contains("io error")
+    m.contains("broken pipe")
+        || m.contains("connection reset")
+        || m.contains("connection closed")
+        || m.contains("io error")
 }

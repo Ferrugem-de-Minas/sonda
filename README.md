@@ -1,14 +1,16 @@
 # Sonda
 
-Cliente de banco de dados leve para PostgreSQL, MySQL/MariaDB e SQLite.
+Cliente de banco de dados leve para PostgreSQL, MySQL/MariaDB, ClickHouse e SQLite.
 App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
 
 ## O que já faz
 
 - Conexões salvas com cor, modo somente leitura, SSL e colar URL
-  (`postgres://…`, `mysql://…`, caminho de arquivo SQLite).
+  (`postgres://…`, `mysql://…`, `clickhouse://…` ou `https://…:8443`, caminho
+  de arquivo SQLite).
 - Árvore de objetos: esquemas, tabelas, tabelas particionadas, views, views
-  materializadas, funções, procedures e sequências, com contagem estimada.
+  materializadas, dicionários do ClickHouse, funções, procedures e sequências,
+  com contagem estimada.
 - Aba de tabela: dados com filtro `WHERE` e `ORDER BY`, colunas, índices,
   restrições e DDL.
 - Editor SQL (CodeMirror 6): executa o comando sob o cursor (Ctrl+Enter), a
@@ -17,7 +19,7 @@ App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
 - Grade virtualizada: carrega de 1.000 em 1.000, copia células, abre valores
   longos.
 - Exporta para CSV o resultado completo, não só as linhas na tela.
-- Cancela consultas em andamento (PostgreSQL e MySQL).
+- Cancela consultas em andamento (PostgreSQL, MySQL e ClickHouse).
 
 ## Rodar em desenvolvimento
 
@@ -62,17 +64,20 @@ docker compose -f dev/docker-compose.yml up -d --wait
 SONDA_TEST_DATABASES=1 cargo test -p sonda-core --test databases -- --test-threads=1
 ```
 
-Os bancos de teste (PostgreSQL 16 e 12, MySQL 8.4) sobem com dados
+Os bancos de teste (PostgreSQL 16 e 12, MySQL 8.4, ClickHouse 24.8) sobem com dados
 incômodos de propósito: esquema com espaço e acento, tabela chamada
 `Tabela "Estranha"`, `citext`, `money`, intervalos, faixas, inteiros acima de
 2^53, `BIGINT UNSIGNED` no máximo, tabela particionada, um milhão de linhas
-para paginação. O teste de SQLite roda sempre, porque não precisa de servidor.
+para paginação; no ClickHouse, `UInt64` e `Int128` nos extremos, `nan`, `Map`,
+`Tuple`, `Enum8`, `DateTime64` com fuso, dicionário, view materializada e
+banco com espaço no nome. O teste de SQLite roda sempre, porque não precisa de
+servidor.
 
 ## Estrutura
 
 | Pasta | O que tem |
 |---|---|
-| `crates/core` | Núcleo em Rust (sqlx): conexões, metadados, execução, divisão de scripts, CSV |
+| `crates/core` | Núcleo em Rust (sqlx; ClickHouse pela interface HTTP): conexões, metadados, execução, divisão de scripts, CSV |
 | `crates/server` | Modo navegador (axum), o mesmo núcleo por HTTP local |
 | `src-tauri` | App de desktop |
 | `frontend` | Interface em Svelte 5 |
@@ -92,6 +97,11 @@ desktop, modo navegador e protótipo usam o mesmo código de tela.
   envelope e você estiver dentro de um `BEGIN`, a tentativa marca a transação
   como abortada e o próprio comando nem chega a rodar; é preciso dar
   `ROLLBACK`. Fora de transação não há efeito.
+- **ClickHouse** conecta pela interface HTTP (porta 8123, ou 8443 com HTTPS),
+  não pelo protocolo nativo (9000). Cada aba do editor tem a sua sessão, então
+  `USE` e `SET` valem até fechar a aba ou passar uma hora parada. Valores
+  aparecem no mesmo texto do `clickhouse-client` (arrays como `['a','b']`).
+  Restrições (`CONSTRAINT … CHECK`) aparecem só no DDL.
 - Sem túnel SSH, sem edição de dados na grade e sem diagrama ainda.
 - O SQLite abre só arquivos que já existem.
 

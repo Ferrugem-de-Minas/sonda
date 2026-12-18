@@ -21,6 +21,16 @@ pub enum Dialect {
     Postgres,
     Mysql,
     Sqlite,
+    Clickhouse,
+}
+
+/// `#` starts a line comment in MySQL, and in ClickHouse when a space or `!` follows.
+fn hash_comment(dialect: Dialect, next: char) -> bool {
+    match dialect {
+        Dialect::Mysql => true,
+        Dialect::Clickhouse => next == ' ' || next == '!' || next == '\n' || next == '\0',
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -40,7 +50,9 @@ pub struct SplitOptions {
 
 impl Default for SplitOptions {
     fn default() -> Self {
-        Self { blank_line_delimiter: true }
+        Self {
+            blank_line_delimiter: true,
+        }
     }
 }
 
@@ -69,7 +81,13 @@ pub fn split_with(sql: &str, dialect: Dialect, opts: &SplitOptions) -> Vec<State
         acc += ch.len_utf16();
     }
     u16.push(acc);
-    let mut s = Splitter { c, u16, dialect, opts, out: vec![] };
+    let mut s = Splitter {
+        c,
+        u16,
+        dialect,
+        opts,
+        out: vec![],
+    };
     s.run();
     s.out
 }
@@ -107,7 +125,11 @@ impl<'a> Splitter<'a> {
         if strip_comments(&text, self.dialect).trim().is_empty() {
             return;
         }
-        self.out.push(Statement { text, start: self.u16[a], end: self.u16[b] });
+        self.out.push(Statement {
+            text,
+            start: self.u16[a],
+            end: self.u16[b],
+        });
     }
 
     /// Skips a quoted section that starts at `i` (the opening quote) and
@@ -214,7 +236,7 @@ impl<'a> Splitter<'a> {
                     continue;
                 }
             }
-            if ch == '#' && self.dialect == Dialect::Mysql {
+            if ch == '#' && hash_comment(self.dialect, self.at(i + 1)) {
                 line_has_content = true;
                 while i < n && self.c[i] != '\n' {
                     i += 1;
@@ -285,16 +307,21 @@ impl<'a> Splitter<'a> {
                         && i > 0
                         && (self.c[i - 1] == 'e' || self.c[i - 1] == 'E')
                         && (i < 2 || !is_ident(self.c[i - 2]));
-                    let bs = self.dialect == Dialect::Mysql || e_string;
+                    let bs =
+                        matches!(self.dialect, Dialect::Mysql | Dialect::Clickhouse) || e_string;
                     i = self.skip_quoted(i, '\'', bs);
                     continue;
                 }
                 '"' => {
-                    i = self.skip_quoted(i, '"', self.dialect == Dialect::Mysql);
+                    i = self.skip_quoted(
+                        i,
+                        '"',
+                        matches!(self.dialect, Dialect::Mysql | Dialect::Clickhouse),
+                    );
                     continue;
                 }
                 '`' if self.dialect != Dialect::Postgres => {
-                    i = self.skip_quoted(i, '`', false);
+                    i = self.skip_quoted(i, '`', self.dialect == Dialect::Clickhouse);
                     continue;
                 }
                 '[' if self.dialect == Dialect::Sqlite => {
@@ -339,10 +366,14 @@ impl<'a> Splitter<'a> {
                     i += 1;
                 }
                 let w: String = self.c[s..i].iter().collect::<String>().to_ascii_uppercase();
-                let block_stmt = words_in_stmt.first().map(|f| f == "CREATE").unwrap_or(false)
+                let block_stmt = self.dialect != Dialect::Clickhouse
                     && words_in_stmt
-                        .iter()
-                        .any(|x| matches!(x.as_str(), "TRIGGER" | "PROCEDURE" | "FUNCTION" | "EVENT"));
+                        .first()
+                        .map(|f| f == "CREATE")
+                        .unwrap_or(false)
+                    && words_in_stmt.iter().any(|x| {
+                        matches!(x.as_str(), "TRIGGER" | "PROCEDURE" | "FUNCTION" | "EVENT")
+                    });
                 // As in DBeaver: a block word right after END (END CASE) closes
                 // the block, it doesn't open another.
                 let after_end = words_in_stmt.last().map(|p| p == "END").unwrap_or(false);
@@ -396,7 +427,7 @@ pub fn strip_comments(sql: &str, dialect: Dialect) -> String {
             }
             continue;
         }
-        if ch == '#' && dialect == Dialect::Mysql {
+        if ch == '#' && hash_comment(dialect, if i + 1 < n { c[i + 1] } else { '\0' }) {
             while i < n && c[i] != '\n' {
                 i += 1;
             }
@@ -409,7 +440,11 @@ pub fn strip_comments(sql: &str, dialect: Dialect) -> String {
                 if c[i] == '*' && i + 1 < n && c[i + 1] == '/' {
                     lvl -= 1;
                     i += 2;
-                } else if dialect == Dialect::Postgres && c[i] == '/' && i + 1 < n && c[i + 1] == '*' {
+                } else if dialect == Dialect::Postgres
+                    && c[i] == '/'
+                    && i + 1 < n
+                    && c[i + 1] == '*'
+                {
                     lvl += 1;
                     i += 2;
                 } else {
@@ -459,7 +494,11 @@ pub fn statement_at(stmts: &[Statement], cursor: usize) -> Option<&Statement> {
     if let Some(s) = stmts.iter().find(|s| cursor >= s.start && cursor <= s.end) {
         return Some(s);
     }
-    stmts.iter().rev().find(|s| s.start <= cursor).or_else(|| stmts.first())
+    stmts
+        .iter()
+        .rev()
+        .find(|s| s.start <= cursor)
+        .or_else(|| stmts.first())
 }
 
 #[cfg(test)]
@@ -478,11 +517,20 @@ mod tests {
             texts("begin; update t set a = 1; commit;", Dialect::Postgres),
             vec!["begin", "update t set a = 1", "commit"]
         );
-        assert_eq!(texts("BEGIN;\nselect 1;", Dialect::Mysql), vec!["BEGIN", "select 1"]);
-        assert_eq!(texts("begin transaction; select 1;", Dialect::Sqlite), vec!["begin transaction", "select 1"]);
+        assert_eq!(
+            texts("BEGIN;\nselect 1;", Dialect::Mysql),
+            vec!["BEGIN", "select 1"]
+        );
+        assert_eq!(
+            texts("begin transaction; select 1;", Dialect::Sqlite),
+            vec!["begin transaction", "select 1"]
+        );
         // CASE ... END is an expression inside a statement (#40779).
         assert_eq!(
-            texts("select case when a then 1 else 2 end from t; select 3;", Dialect::Postgres),
+            texts(
+                "select case when a then 1 else 2 end from t; select 3;",
+                Dialect::Postgres
+            ),
             vec!["select case when a then 1 else 2 end from t", "select 3"]
         );
         // END IF / END LOOP / END CASE close a block without opening another.
@@ -491,7 +539,10 @@ mod tests {
         assert_eq!(got.len(), 2, "{got:?}");
         assert!(got[0].ends_with("END"));
         // Delimiters inside brackets belong to the statement.
-        assert_eq!(texts("select f(';'), (select 1; ) ; select 2", Dialect::Postgres).len(), 2);
+        assert_eq!(
+            texts("select f(';'), (select 1; ) ; select 2", Dialect::Postgres).len(),
+            2
+        );
     }
 
     #[test]
@@ -499,13 +550,19 @@ mod tests {
         let sql = "select 1\n-- não; termina aqui\nfrom t;\n/* nem; aqui */ select 2";
         assert_eq!(
             texts(sql, Dialect::Postgres),
-            vec!["select 1\n-- não; termina aqui\nfrom t", "/* nem; aqui */ select 2"]
+            vec![
+                "select 1\n-- não; termina aqui\nfrom t",
+                "/* nem; aqui */ select 2"
+            ]
         );
     }
 
     #[test]
     fn simple() {
-        assert_eq!(texts("select 1; select 2;", Dialect::Postgres), vec!["select 1", "select 2"]);
+        assert_eq!(
+            texts("select 1; select 2;", Dialect::Postgres),
+            vec!["select 1", "select 2"]
+        );
         assert_eq!(texts("select 1", Dialect::Postgres), vec!["select 1"]);
         assert_eq!(texts(" ; ;\n", Dialect::Postgres), Vec::<String>::new());
     }
@@ -515,10 +572,19 @@ mod tests {
         let sql = "select 'a;b', \"x;y\" -- c;d\n from t; /* x; /* nested; */ y; */ select 2";
         assert_eq!(
             texts(sql, Dialect::Postgres),
-            vec!["select 'a;b', \"x;y\" -- c;d\n from t", "/* x; /* nested; */ y; */ select 2"]
+            vec![
+                "select 'a;b', \"x;y\" -- c;d\n from t",
+                "/* x; /* nested; */ y; */ select 2"
+            ]
         );
-        assert_eq!(texts("select 'it''s;'; select 3", Dialect::Sqlite), vec!["select 'it''s;'", "select 3"]);
-        assert_eq!(texts("-- only a comment;\n", Dialect::Sqlite), Vec::<String>::new());
+        assert_eq!(
+            texts("select 'it''s;'; select 3", Dialect::Sqlite),
+            vec!["select 'it''s;'", "select 3"]
+        );
+        assert_eq!(
+            texts("-- only a comment;\n", Dialect::Sqlite),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -529,7 +595,10 @@ mod tests {
         assert!(t[0].ends_with("language plpgsql"));
         let sql = "do $body$ begin raise notice '$$;'; end $body$; select $1::int";
         assert_eq!(texts(sql, Dialect::Postgres).len(), 2);
-        assert_eq!(texts("select E'a\\';b'; select 2", Dialect::Postgres).len(), 2);
+        assert_eq!(
+            texts("select E'a\\';b'; select 2", Dialect::Postgres).len(),
+            2
+        );
     }
 
     #[test]
@@ -539,7 +608,10 @@ mod tests {
         assert_eq!(t.len(), 2, "{t:?}");
         assert_eq!(t[1], "select 3");
         // A plain transaction BEGIN is a statement of its own.
-        assert_eq!(texts("begin; select 1; commit;", Dialect::Postgres).len(), 3);
+        assert_eq!(
+            texts("begin; select 1; commit;", Dialect::Postgres).len(),
+            3
+        );
     }
 
     #[test]
@@ -571,7 +643,10 @@ mod tests {
     #[test]
     fn blank_lines() {
         let sql = "select 1\nfrom a\n\nselect 2\n  \nselect 3";
-        assert_eq!(texts(sql, Dialect::Postgres), vec!["select 1\nfrom a", "select 2", "select 3"]);
+        assert_eq!(
+            texts(sql, Dialect::Postgres),
+            vec!["select 1\nfrom a", "select 2", "select 3"]
+        );
         let sql = "select '\n\n'; select $$\n\n$$";
         assert_eq!(texts(sql, Dialect::Postgres).len(), 2);
     }
@@ -589,7 +664,28 @@ mod tests {
 
     #[test]
     fn keyword() {
-        assert_eq!(leading_keyword("-- x\n /* y */ (select 1)", Dialect::Postgres), "SELECT");
-        assert_eq!(leading_keyword("with a as (select 1) select * from a", Dialect::Postgres), "WITH");
+        assert_eq!(
+            leading_keyword("-- x\n /* y */ (select 1)", Dialect::Postgres),
+            "SELECT"
+        );
+        assert_eq!(
+            leading_keyword("with a as (select 1) select * from a", Dialect::Postgres),
+            "WITH"
+        );
+    }
+
+    #[test]
+    fn clickhouse_lexing() {
+        let sql = "SELECT 'a\\';b' AS x; # comment; here\nSELECT `c\\`;d`; #!shebang;\nSELECT a#b FROM t;\nCREATE FUNCTION dobro AS (x) -> x * 2; SELECT {p:UInt8}";
+        assert_eq!(
+            texts(sql, Dialect::Clickhouse),
+            vec![
+                "SELECT 'a\\';b' AS x",
+                "# comment; here\nSELECT `c\\`;d`",
+                "#!shebang;\nSELECT a#b FROM t",
+                "CREATE FUNCTION dobro AS (x) -> x * 2",
+                "SELECT {p:UInt8}"
+            ]
+        );
     }
 }

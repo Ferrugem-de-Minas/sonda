@@ -8,6 +8,7 @@
     { kinds: ['table', 'partitioned'], label: 'Tabelas', icon: 'table' },
     { kinds: ['view'], label: 'Views', icon: 'view' },
     { kinds: ['matview'], label: 'Views materializadas', icon: 'matview' },
+    { kinds: ['dictionary'], label: 'Dicionários', icon: 'dictionary' },
     { kinds: ['foreign'], label: 'Tabelas estrangeiras', icon: 'foreign' },
     { kinds: ['function'], label: 'Funções', icon: 'function' },
     { kinds: ['procedure'], label: 'Procedimentos', icon: 'procedure' },
@@ -15,7 +16,7 @@
     { kinds: ['trigger'], label: 'Triggers', icon: 'trigger' },
     { kinds: ['system'], label: 'Tabelas do sistema', icon: 'table' },
   ];
-  const DRIVER: Record<string, string> = { postgres: 'PG', mysql: 'MY', sqlite: 'SQ' };
+  const DRIVER: Record<string, string> = { postgres: 'PG', mysql: 'MY', sqlite: 'SQ', clickhouse: 'CH' };
 
   let menu = $state<{ x: number; y: number; items: (MenuItem | '-')[] } | null>(null);
 
@@ -48,7 +49,7 @@
     if (app.expanded[key] && hasColumns(o.kind)) void app.tableDetails(connId, schema, o.name).catch(() => {});
   }
 
-  const hasColumns = (k: string) => ['table', 'partitioned', 'view', 'matview', 'foreign', 'system'].includes(k);
+  const hasColumns = (k: string) => ['table', 'partitioned', 'view', 'matview', 'foreign', 'system', 'dictionary'].includes(k);
 
   function objectsOf(connId: string, schema: string) {
     const v = app.objects[`${connId}|${schema}`];
@@ -396,6 +397,7 @@
   .d-postgres { background: #3b5bdb; }
   .d-mysql { background: #c76b12; }
   .d-sqlite { background: #2f7d84; }
+  .d-clickhouse { background: #a8911c; }
   .name {
     flex: 1;
     overflow: hidden;
