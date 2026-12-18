@@ -9,6 +9,8 @@
   import { formatRows, parseTyped, type CopyFormat, type SelectionStats } from '../lib/format';
   import Icon from './Icon.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
+  import ValueViewer from './ValueViewer.svelte';
+  import { parseGeometry } from '../lib/geo';
 
   export type FilterOp = '=' | '<>' | 'null' | 'notnull';
 
@@ -83,20 +85,42 @@
   let editing = $state<{ r: number; c: number; text: string } | null>(null);
   let editor: HTMLTextAreaElement | undefined = $state();
   let menu = $state<{ x: number; y: number; items: (MenuItem | '-')[] } | null>(null);
+  /** Shown columns in display order, as indexes into `columns`; selection, focus and editing use display positions. */
+  let vis = $state<number[]>([]);
+  /** Display columns pinned at the left while scrolling sideways. */
+  let frozen = $state(0);
+  /** Columns the side panel groups by, and the group the grid is narrowed to. */
+  let groupBy = $state<number[]>([]);
+  let groupPick = $state<string | null>(null);
+  let groupSum = $state<number | null>(null);
+  let colsOpen = $state(false);
+  let colsFilter = $state('');
 
   const sort = $derived(onSort ? sortState : localSort);
 
   // Reset view state when a new result arrives.
+  // Hidden, pinned and grouped columns stay while the same columns come back (a refresh, the next page, a rerun).
   let lastCols: ColumnInfo[] | null = null;
+  let lastSig = '';
   $effect(() => {
     if (columns !== lastCols) {
       lastCols = columns;
       widths = columns.map((c, i) => measure(c, i));
-      localSort = null;
+      const sig = columns.map((c) => `${c.name}\u0001${c.typeName}`).join('\u0002');
+      if (sig !== lastSig) {
+        lastSig = sig;
+        vis = columns.map((_, i) => i);
+        frozen = 0;
+        groupBy = [];
+        groupPick = null;
+        groupSum = null;
+        localSort = null;
+      }
       anchor = focus = viewer = editing = null;
       if (scroller) scroller.scrollTop = 0;
     }
   });
+  const ncols = $derived(vis.length);
 
   function display(v: Cell, kind: string): string {
     if (v === null) return 'NULL';
@@ -142,20 +166,36 @@
     return String(a).localeCompare(String(b), 'pt-BR', { numeric: true });
   }
 
+  const NULL_KEY = '\u0000NULL';
+  function groupKey(row: Cell[]) {
+    return groupBy.map((i) => (row[i] === null ? NULL_KEY : String(row[i]))).join('\u0001');
+  }
+
   const order = $derived.by(() => {
-    const idx = rows.map((_, i) => i);
+    let idx = rows.map((_, i) => i);
+    if (groupPick !== null && groupBy.length) idx = idx.filter((i) => groupKey(rows[i]) === groupPick || rowMarks[i] === 'new');
     if (!localSort || onSort) return idx;
     const { col, dir } = localSort;
     const kind = columns[col]?.kind ?? 'text';
     return idx.sort((x, y) => compare(rows[x][col], rows[y][col], kind) * dir);
   });
 
-  const total = $derived(rows.length);
+  const total = $derived(order.length);
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
   const end = $derived(Math.min(total, Math.ceil((scrollTop + viewH) / ROW_H) + OVERSCAN));
   const numW = $derived(Math.max(46, String(total).length * 8 + 22));
-  const fullW = $derived(numW + widths.reduce((a, b) => a + b, 0));
-  const templ = $derived(`${numW}px ${widths.map((w) => w + 'px').join(' ')}`);
+  const fullW = $derived(numW + vis.reduce((a, i) => a + (widths[i] ?? 0), 0));
+  const templ = $derived(`${numW}px ${vis.map((i) => (widths[i] ?? 80) + 'px').join(' ')}`);
+  /** Left edge of each display column, for the pinned ones. */
+  const lefts = $derived.by(() => {
+    const out: number[] = [];
+    let x = numW;
+    for (const i of vis) {
+      out.push(x);
+      x += widths[i] ?? 0;
+    }
+    return out;
+  });
 
   function onScroll() {
     if (!scroller) return;
@@ -204,14 +244,16 @@
     scroller?.focus({ preventScroll: true });
   }
   function clickRow(e: MouseEvent, r: number) {
-    if (e.shiftKey && anchor) focus = { r, c: columns.length - 1 };
+    if (e.shiftKey && anchor) focus = { r, c: ncols - 1 };
     else {
       anchor = { r, c: 0 };
-      focus = { r, c: columns.length - 1 };
+      focus = { r, c: ncols - 1 };
     }
     scroller?.focus({ preventScroll: true });
   }
-  function clickHeader(c: number) {
+  function clickHeader(ci: number) {
+    const c = vis.indexOf(ci);
+    if (c < 0 || !total) return;
     anchor = { r: 0, c };
     focus = { r: total - 1, c };
   }
@@ -247,14 +289,14 @@
     const g = range;
     if (!g) return;
     const lines: string[] = [];
-    if (g.r2 - g.r1 > 0 && g.c1 === 0 && g.c2 === columns.length - 1) lines.push(columns.map((c) => c.name).join('\t'));
+    if (g.r2 - g.r1 > 0 && g.c1 === 0 && g.c2 === ncols - 1) lines.push(vis.map((i) => columns[i].name).join('\t'));
     for (let r = g.r1; r <= g.r2; r++) {
       const row = rows[order[r]];
       const parts: string[] = [];
-      for (let c = g.c1; c <= g.c2; c++) parts.push(rawText(row[c]).replace(/\t/g, ' ').replace(/\r?\n/g, ' '));
+      for (let c = g.c1; c <= g.c2; c++) parts.push(rawText(row[vis[c]]).replace(/\t/g, ' ').replace(/\r?\n/g, ' '));
       lines.push(parts.join('\t'));
     }
-    const text = g.r1 === g.r2 && g.c1 === g.c2 ? rawText(rows[order[g.r1]][g.c1]) : lines.join('\n');
+    const text = g.r1 === g.r2 && g.c1 === g.c2 ? rawText(rows[order[g.r1]][vis[g.c1]]) : lines.join('\n');
     await writeClipboard(text);
   }
 
@@ -266,10 +308,11 @@
     if (!g) return;
     const single = g.c1 === g.c2 && g.r1 === g.r2;
     const c1 = single ? 0 : g.c1;
-    const c2 = single ? columns.length - 1 : g.c2;
-    const cols = columns.slice(c1, c2 + 1);
+    const c2 = single ? ncols - 1 : g.c2;
+    const pick = vis.slice(c1, c2 + 1);
+    const cols = pick.map((i) => columns[i]);
     const data: Cell[][] = [];
-    for (let r = g.r1; r <= g.r2; r++) data.push(rows[order[r]].slice(c1, c2 + 1));
+    for (let r = g.r1; r <= g.r2; r++) data.push(pick.map((i) => rows[order[r]][i]));
     await writeClipboard(formatRows(format, cols, data, dialect, tableName), `Copiado como ${FORMAT_LABEL[format]}`);
   }
 
@@ -286,7 +329,7 @@
     await tick();
     const pos = order.indexOf(row);
     if (pos < 0) return;
-    const c = Math.min(col, columns.length - 1);
+    const c = Math.max(0, vis.indexOf(col));
     anchor = focus = { r: pos, c };
     ensureVisible(pos);
     scroller?.focus({ preventScroll: true });
@@ -294,13 +337,18 @@
 
   // ------------------------------------------------------------ editing
 
+  /** Data column `ci` of display row `r`. */
+  function canEditData(r: number, ci: number) {
+    return editable && !!onEdit && columns[ci]?.kind !== 'binary' && rowMarks[order[r]] !== 'del';
+  }
+  /** Display column `c` of display row `r`. */
   function canEdit(r: number, c: number) {
-    return editable && !!onEdit && columns[c]?.kind !== 'binary' && rowMarks[order[r]] !== 'del';
+    return canEditData(r, vis[c]);
   }
 
   async function startEdit(r: number, c: number, initial?: string) {
     if (!canEdit(r, c)) return;
-    const v = rows[order[r]][c];
+    const v = rows[order[r]][vis[c]];
     editing = { r, c, text: initial ?? (v === null ? '' : String(v)) };
     await tick();
     editor?.focus();
@@ -313,11 +361,12 @@
     if (!e) return;
     editing = null;
     const row = order[e.r];
-    const old = rows[row]?.[e.c];
+    const ci = vis[e.c];
+    const old = rows[row]?.[ci];
     if (old === undefined) return;
     if (old === null && e.text === '') return;
     if (old !== null && String(old) === e.text) return;
-    onEdit?.(row, e.c, parseTyped(e.text, columns[e.c]));
+    onEdit?.(row, ci, parseTyped(e.text, columns[ci]));
   }
 
   function cancelEdit() {
@@ -344,19 +393,19 @@
       const cur = editing;
       commitEdit();
       if (cur) {
-        const c = Math.min(columns.length - 1, Math.max(0, cur.c + (e.shiftKey ? -1 : 1)));
+        const c = Math.min(ncols - 1, Math.max(0, cur.c + (e.shiftKey ? -1 : 1)));
         anchor = focus = { r: cur.r, c };
         void startEdit(cur.r, c);
       }
     }
   }
 
-  const editLeft = $derived(editing ? numW + widths.slice(0, editing.c).reduce((a, b) => a + b, 0) : 0);
+  const editLeft = $derived(editing ? (lefts[editing.c] ?? numW) : 0);
 
   function setNull() {
     const g = range;
     if (!g || !editable) return;
-    for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) if (canEdit(r, c) && rows[order[r]][c] !== null) onEdit?.(order[r], c, null);
+    for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) if (canEdit(r, c) && rows[order[r]][vis[c]] !== null) onEdit?.(order[r], vis[c], null);
   }
 
   function onKey(e: KeyboardEvent) {
@@ -370,7 +419,7 @@
     if (mod && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       anchor = { r: 0, c: 0 };
-      focus = { r: total - 1, c: columns.length - 1 };
+      focus = { r: total - 1, c: ncols - 1 };
       return;
     }
     if (e.key === 'Enter' && focus) {
@@ -390,7 +439,8 @@
       return;
     }
     if (e.key === 'Escape') {
-      viewer = null;
+      if (viewer) viewer = null;
+      else if (colsOpen) colsOpen = false;
       return;
     }
     if (editable && focus && !mod && !e.altKey && e.key.length === 1) {
@@ -404,7 +454,7 @@
     if (!m || !total) return;
     e.preventDefault();
     const cur = focus ?? { r: 0, c: 0 };
-    const next = { r: Math.min(total - 1, Math.max(0, cur.r + m[0])), c: Math.min(columns.length - 1, Math.max(0, cur.c + m[1])) };
+    const next = { r: Math.min(total - 1, Math.max(0, cur.r + m[0])), c: Math.min(ncols - 1, Math.max(0, cur.c + m[1])) };
     if (!e.shiftKey || e.key === 'Tab') anchor = next;
     focus = next;
     ensureVisible(next.r);
@@ -421,8 +471,9 @@
   function openMenu(e: MouseEvent, r: number, c: number) {
     e.preventDefault();
     if (!inRange(r, c)) anchor = focus = { r, c };
-    const v = rows[order[r]][c];
-    const col = columns[c];
+    const ci = vis[c];
+    const v = rows[order[r]][ci];
+    const col = columns[ci];
     const items: (MenuItem | '-')[] = [
       { label: 'Copiar', icon: 'copy', hint: 'Ctrl+C', action: () => void copy() },
       { label: 'Copiar como CSV', action: () => void copyAs('csv') },
@@ -430,21 +481,22 @@
       { label: 'Copiar como SQL INSERT', action: () => void copyAs('sql') },
       { label: 'Copiar como Markdown', action: () => void copyAs('markdown') },
       '-',
-      { label: 'Ver valor', icon: 'eye', hint: editable ? 'Shift+Enter' : 'Enter', action: () => (viewer = { r, c }) },
+      { label: viewLabel(v, col), icon: viewIcon(v, col), hint: editable ? 'Shift+Enter' : 'Enter', action: () => (viewer = { r, c }) },
       { label: recordView ? 'Ver como grade' : 'Ver como registro', icon: 'record', action: () => (recordView = !recordView) },
     ];
+    items.push({ label: groupBy.includes(ci) ? `Tirar ${col.name} do agrupamento` : `Agrupar por ${col.name}`, icon: 'group', action: () => toggleGroup(ci) });
     if (onFilter && col.kind !== 'binary') {
       items.push('-');
       if (v === null) {
-        items.push({ label: `Filtrar ${col.name} IS NULL`, icon: 'filter', action: () => onFilter(c, 'null', v) });
-        items.push({ label: `Filtrar ${col.name} IS NOT NULL`, icon: 'filter', action: () => onFilter(c, 'notnull', v) });
+        items.push({ label: `Filtrar ${col.name} IS NULL`, icon: 'filter', action: () => onFilter(ci, 'null', v) });
+        items.push({ label: `Filtrar ${col.name} IS NOT NULL`, icon: 'filter', action: () => onFilter(ci, 'notnull', v) });
       } else {
-        items.push({ label: `Filtrar ${col.name} = ${short(v)}`, icon: 'filter', action: () => onFilter(c, '=', v) });
-        items.push({ label: `Filtrar ${col.name} <> ${short(v)}`, icon: 'filter', action: () => onFilter(c, '<>', v) });
+        items.push({ label: `Filtrar ${col.name} = ${short(v)}`, icon: 'filter', action: () => onFilter(ci, '=', v) });
+        items.push({ label: `Filtrar ${col.name} <> ${short(v)}`, icon: 'filter', action: () => onFilter(ci, '<>', v) });
       }
     }
-    if (onFollowKey && keyColumns[c] && v !== null) {
-      items.push({ label: `Abrir ${keyColumns[c]}`, icon: 'link', action: () => onFollowKey(c, v) });
+    if (onFollowKey && keyColumns[ci] && v !== null) {
+      items.push({ label: `Abrir ${keyColumns[ci]}`, icon: 'link', action: () => onFollowKey(ci, v) });
     }
     if (editable) {
       const sel = selectedRows();
@@ -470,18 +522,113 @@
 
   const viewerValue = $derived.by(() => {
     if (!viewer) return null;
-    const v = rows[order[viewer.r]]?.[viewer.c];
-    const col = columns[viewer.c];
-    let text = v === null || v === undefined ? 'NULL' : String(v);
-    if (col?.kind === 'json' && typeof v === 'string') {
-      try {
-        text = JSON.stringify(JSON.parse(v), null, 2);
-      } catch {
-        /* keep raw */
+    const ci = vis[viewer.c];
+    const col = columns[ci];
+    if (!col) return null;
+    const v = rows[order[viewer.r]]?.[ci] ?? null;
+    // Other rows go to the map only for a column that holds shapes.
+    const spatial = parseGeometry(v, col.typeName) !== null;
+    const g = range;
+    const selected: number[] = [];
+    if (spatial && g && g.r2 > g.r1 && viewer.c >= g.c1 && viewer.c <= g.c2) for (let r = g.r1; r <= Math.min(g.r2, g.r1 + 4999); r++) selected.push(r);
+    return { v, col, column: spatial ? order.map((di) => rows[di][ci]) : [], selected };
+  });
+
+  function viewLabel(v: Cell, col: ColumnInfo) {
+    if (v !== null && parseGeometry(v, col.typeName)) return 'Ver no mapa';
+    if (col.kind === 'json') return 'Ver JSON';
+    if (col.kind === 'binary') return 'Ver conteúdo';
+    return 'Ver valor';
+  }
+  function viewIcon(v: Cell, col: ColumnInfo) {
+    if (v !== null && parseGeometry(v, col.typeName)) return 'map';
+    if (col.kind === 'json') return 'braces';
+    return 'eye';
+  }
+
+  // ------------------------------------------------------------ columns: hide, pin, group
+
+  function hideColumn(ci: number) {
+    if (vis.length <= 1) return;
+    const d = vis.indexOf(ci);
+    vis = vis.filter((x) => x !== ci);
+    if (d >= 0 && d < frozen) frozen--;
+    anchor = focus = viewer = null;
+  }
+  function showColumn(ci: number, on: boolean) {
+    if (on) {
+      // Back in its place among the shown ones.
+      const set = new Set([...vis, ci]);
+      vis = columns.map((_, i) => i).filter((i) => set.has(i));
+      if (frozen && vis.indexOf(ci) < frozen) frozen++;
+    } else hideColumn(ci);
+    anchor = focus = viewer = null;
+  }
+  function showAll() {
+    vis = columns.map((_, i) => i);
+    frozen = 0;
+    anchor = focus = viewer = null;
+  }
+  function freezeTo(ci: number) {
+    const d = vis.indexOf(ci);
+    frozen = frozen === d + 1 ? 0 : d + 1;
+  }
+  function toggleGroup(ci: number) {
+    groupBy = groupBy.includes(ci) ? groupBy.filter((x) => x !== ci) : [...groupBy, ci];
+    groupPick = null;
+    anchor = focus = null;
+  }
+  function pickGroup(key: string | null) {
+    groupPick = groupPick === key ? null : key;
+    anchor = focus = viewer = null;
+    if (scroller) scroller.scrollTop = 0;
+  }
+
+  const groups = $derived.by(() => {
+    if (!groupBy.length) return [];
+    const m = new Map<string, { key: string; values: Cell[]; count: number; sum: number }>();
+    const sc = groupSum;
+    for (let i = 0; i < rows.length; i++) {
+      if (rowMarks[i] === 'new') continue;
+      const row = rows[i];
+      const k = groupKey(row);
+      let g = m.get(k);
+      if (!g) m.set(k, (g = { key: k, values: groupBy.map((c) => row[c]), count: 0, sum: 0 }));
+      g.count++;
+      if (sc !== null) {
+        const n = Number(row[sc]);
+        if (row[sc] !== null && !Number.isNaN(n)) g.sum += n;
       }
     }
-    return { text, col, isNull: v === null };
+    return [...m.values()].sort((a, b) => b.count - a.count || String(a.values[0]).localeCompare(String(b.values[0]), 'pt-BR', { numeric: true }));
   });
+  const groupMax = $derived(groups.length ? groups[0].count : 1);
+  const numericCols = $derived(columns.map((c, i) => ({ c, i })).filter((x) => x.c.kind === 'number'));
+  const fmtNum = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  const showCell = (v: Cell) => (v === null ? 'NULL' : v === '' ? '(vazio)' : String(v));
+
+  function openHeadMenu(e: MouseEvent, ci: number) {
+    e.preventDefault();
+    const col = columns[ci];
+    const d = vis.indexOf(ci);
+    const items: (MenuItem | '-')[] = [
+      { label: 'Ordenar crescente', action: () => setSort(ci, 1) },
+      { label: 'Ordenar decrescente', action: () => setSort(ci, -1) },
+      '-',
+      { label: frozen === d + 1 ? 'Soltar colunas fixas' : d === 0 ? `Fixar ${col.name} à esquerda` : `Fixar até ${col.name}`, icon: 'pin', action: () => freezeTo(ci) },
+      { label: groupBy.includes(ci) ? 'Tirar do agrupamento' : `Agrupar por ${col.name}`, icon: 'group', action: () => toggleGroup(ci) },
+      { label: 'Ajustar largura', icon: 'fit', action: () => autoFit(ci) },
+      '-',
+      ...(vis.length > 1 ? [{ label: `Ocultar ${col.name}`, icon: 'eye-off', action: () => hideColumn(ci) }] : []),
+      { label: 'Escolher colunas…', icon: 'columns', action: () => (colsOpen = true) },
+    ];
+    if (vis.length < columns.length) items.push({ label: `Mostrar todas (${columns.length - vis.length} ocultas)`, icon: 'eye', action: showAll });
+    menu = { x: e.clientX, y: e.clientY, items };
+  }
+  function setSort(i: number, dir: 1 | -1) {
+    if (onSort) onSort(i, dir);
+    else localSort = { col: i, dir };
+  }
 
   const recordRow = $derived(recordView && total ? Math.min(focus?.r ?? 0, total - 1) : 0);
 
@@ -523,8 +670,8 @@
       for (let r = g.r1; r <= g.r2; r++) {
         const row = rows[order[r]];
         for (let c = g.c1; c <= g.c2; c++) {
-          if (columns[c].kind !== 'number') continue;
-          const v = row[c];
+          if (columns[vis[c]].kind !== 'number') continue;
+          const v = row[vis[c]];
           if (v === null || v === '') continue;
           const n = typeof v === 'number' ? v : Number(v);
           if (Number.isNaN(n)) continue;
@@ -559,14 +706,15 @@
         <button class="btn sm ghost" onclick={() => (recordView = false)}><Icon name="table" size={13} />Ver como grade</button>
       </header>
       <dl>
-        {#each columns as c, ci (ci)}
+        {#each vis as ci (ci)}
+          {@const c = columns[ci]}
           {@const v = row[ci]}
           <dt title={c.typeName}>
             <span class="rname">{c.name}</span>
             <span class="rtype">{showType(c.typeName)}</span>
           </dt>
           <dd class:edited={editedCells?.has(`${order[recordRow]}:${ci}`)}>
-            {#if canEdit(recordRow, ci)}
+            {#if canEditData(recordRow, ci)}
               <textarea
                 class="rval k-{c.kind}"
                 class:null={v === null}
@@ -584,6 +732,15 @@
       </dl>
     </div>
   {:else}
+    <div class="main">
+    {#if groupPick !== null}
+      {@const g = groups.find((x) => x.key === groupPick)}
+      <div class="gchip">
+        <Icon name="group" size={13} />
+        <span>Só o grupo <b class="mono">{g ? g.values.map(showCell).join(' · ') : '—'}</b>: {total.toLocaleString('pt-BR')} {total === 1 ? 'linha' : 'linhas'}</span>
+        <button class="btn sm ghost" onclick={() => pickGroup(null)}><Icon name="close" size={12} />Ver todas</button>
+      </div>
+    {/if}
     <div
       class="grid-scroll"
       bind:this={scroller}
@@ -593,19 +750,35 @@
       tabindex="0"
       role="grid"
       aria-rowcount={total}
-      aria-colcount={columns.length}
+      aria-colcount={ncols}
     >
       <div class="canvas" style:height="{HEAD_H + total * ROW_H}px" style:width="{fullW}px">
         <div class="head" style:grid-template-columns={templ} style:width="{fullW}px">
-          <div class="hcell num" title="Selecionar tudo"></div>
-          {#each columns as c, i (i)}
-            <div class="hcell" class:sorted={sort?.col === i} role="columnheader" title="{c.name} · {c.typeName}{onSort ? ' · clique para ordenar no banco' : ''}">
-              <button class="hbtn" onclick={() => toggleSort(i)} ondblclick={() => clickHeader(i)}>
-                <span class="hname">{c.name}</span>
+          <div class="hcell num">
+            <button class="corner" class:on={colsOpen || vis.length < columns.length} title="Escolher colunas{vis.length < columns.length ? ` (${columns.length - vis.length} ocultas)` : ''}" aria-label="Escolher colunas" aria-expanded={colsOpen} onclick={() => (colsOpen = !colsOpen)}>
+              <Icon name="columns" size={13} />{#if vis.length < columns.length}<span class="hid">{columns.length - vis.length}</span>{/if}
+            </button>
+          </div>
+          {#each vis as ci, d (ci)}
+            {@const c = columns[ci]}
+            <div
+              class="hcell"
+              class:sorted={sort?.col === ci}
+              class:frz={d < frozen}
+              class:frzlast={d === frozen - 1}
+              class:grouped={groupBy.includes(ci)}
+              style:left={d < frozen ? `${lefts[d]}px` : null}
+              role="columnheader"
+              tabindex="-1"
+              title="{c.name} · {c.typeName}{onSort ? ' · clique para ordenar no banco' : ''} · botão direito para mais"
+              oncontextmenu={(e) => openHeadMenu(e, ci)}
+            >
+              <button class="hbtn" onclick={() => toggleSort(ci)} ondblclick={() => clickHeader(ci)}>
+                <span class="hname">{#if d < frozen}<span class="pinmark"><Icon name="pin" size={10} /></span>{/if}{c.name}</span>
                 <span class="htype">{showType(c.typeName)}</span>
-                {#if sort?.col === i}<span class="arrow">{sort.dir === 1 ? '↑' : '↓'}</span>{/if}
+                {#if sort?.col === ci}<span class="arrow">{sort.dir === 1 ? '↑' : '↓'}</span>{/if}
               </button>
-              <span class="resize" role="separator" aria-orientation="vertical" onpointerdown={(e) => startResize(e, i)} ondblclick={() => autoFit(i)}></span>
+              <span class="resize" role="separator" aria-orientation="vertical" onpointerdown={(e) => startResize(e, ci)} ondblclick={() => autoFit(ci)}></span>
             </div>
           {/each}
         </div>
@@ -619,22 +792,26 @@
               <button class="cell num" class:rowsel={range && r >= range.r1 && r <= range.r2} onclick={(e) => clickRow(e, r)} oncontextmenu={(e) => openMenu(e, r, 0)}>
                 {#if mark === 'new'}<span class="plus">+</span>{:else}{r + 1}{/if}
               </button>
-              {#each columns as c, ci (ci)}
+              {#each vis as ci, d (ci)}
+                {@const c = columns[ci]}
                 {@const v = row[ci]}
                 <div
                   class="cell k-{c.kind}"
                   class:null={v === null}
                   class:t={v === true}
                   class:f={v === false}
-                  class:sel={inRange(r, ci)}
+                  class:sel={inRange(r, d)}
                   class:edited={editedCells?.has(`${di}:${ci}`)}
                   class:dflt={defaults?.has(`${di}:${ci}`)}
-                  class:focus={focus?.r === r && focus?.c === ci}
+                  class:focus={focus?.r === r && focus?.c === d}
+                  class:frz={d < frozen}
+                  class:frzlast={d === frozen - 1}
+                  style:left={d < frozen ? `${lefts[d]}px` : null}
                   role="gridcell"
                   tabindex="-1"
-                  onmousedown={(e) => clickCell(e, r, ci)}
-                  oncontextmenu={(e) => openMenu(e, r, ci)}
-                  ondblclick={() => (canEdit(r, ci) ? startEdit(r, ci) : (viewer = { r, c: ci }))}
+                  onmousedown={(e) => clickCell(e, r, d)}
+                  oncontextmenu={(e) => openMenu(e, r, d)}
+                  ondblclick={() => (canEdit(r, d) ? startEdit(r, d) : (viewer = { r, c: d }))}
                 >
                   {defaults?.has(`${di}:${ci}`) ? 'padrão' : display(v, c.kind)}
                 </div>
@@ -644,37 +821,96 @@
         </div>
         {#if editing}
           <textarea
-            class="celledit k-{columns[editing.c].kind}"
+            class="celledit k-{columns[vis[editing.c]].kind}"
             bind:this={editor}
             bind:value={editing.text}
             style:left="{editLeft}px"
             style:top="{HEAD_H + editing.r * ROW_H}px"
-            style:width="{Math.max(widths[editing.c], 160)}px"
+            style:width="{Math.max(widths[vis[editing.c]], 160)}px"
             spellcheck="false"
             onkeydown={editorKey}
             onblur={commitEdit}
-            aria-label="Editar {columns[editing.c].name}"
+            aria-label="Editar {columns[vis[editing.c]].name}"
           ></textarea>
         {/if}
       </div>
     </div>
     {#if total === 0}
-      <div class="empty over">{emptyText}</div>
+      <div class="empty over">{groupPick !== null ? 'Nenhuma linha neste grupo' : emptyText}</div>
+    {/if}
+    {#if colsOpen}
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+      <div class="cols-back" onclick={() => (colsOpen = false)}></div>
+      <div class="cols" role="dialog" aria-label="Colunas">
+        <header>
+          <b>Colunas</b>
+          <span class="muted">{vis.length} de {columns.length} à mostra</span>
+          <span class="grow"></span>
+          <button class="btn sm icon ghost" aria-label="Fechar" onclick={() => (colsOpen = false)}><Icon name="close" size={13} /></button>
+        </header>
+        {#if columns.length > 8}<input class="input sm" placeholder="Achar coluna…" bind:value={colsFilter} aria-label="Achar coluna" />{/if}
+        <ul class="scroll-thin">
+          {#each columns as c, ci (ci)}
+            {#if !colsFilter || c.name.toLowerCase().includes(colsFilter.toLowerCase())}
+              {@const on = vis.includes(ci)}
+              {@const d = vis.indexOf(ci)}
+              <li>
+                <label>
+                  <input type="checkbox" checked={on} disabled={on && vis.length === 1} onchange={(e) => showColumn(ci, (e.target as HTMLInputElement).checked)} />
+                  <span class="cn">{c.name}</span>
+                  <span class="ct mono">{showType(c.typeName)}</span>
+                </label>
+                {#if on}
+                  <button class="pin" class:on={d < frozen} title={d < frozen ? 'Fixa à esquerda (clique para soltar até aqui)' : 'Fixar até esta coluna'} aria-label="Fixar até {c.name}" onclick={() => freezeTo(ci)}><Icon name="pin" size={12} /></button>
+                {/if}
+              </li>
+            {/if}
+          {/each}
+        </ul>
+        <footer>
+          <button class="link" onclick={showAll} disabled={vis.length === columns.length && !frozen}>Mostrar todas</button>
+          {#if frozen}<button class="link" onclick={() => (frozen = 0)}>Soltar fixas ({frozen})</button>{/if}
+        </footer>
+      </div>
+    {/if}
+    </div>
+    {#if groupBy.length}
+      <aside class="groups">
+        <header>
+          <div class="gt">
+            <b>Grupos</b>
+            <span class="muted">{groups.length.toLocaleString('pt-BR')} em {rows.length.toLocaleString('pt-BR')} {truncated ? 'linhas carregadas' : 'linhas'}</span>
+          </div>
+          <button class="btn sm icon ghost" aria-label="Fechar agrupamento" title="Parar de agrupar" onclick={() => { groupBy = []; groupPick = null; }}><Icon name="close" size={13} /></button>
+        </header>
+        <div class="gby">
+          {#each groupBy as ci (ci)}
+            <span class="tag"><Icon name="group" size={11} />{columns[ci].name}<button aria-label="Tirar {columns[ci].name}" onclick={() => toggleGroup(ci)}><Icon name="close" size={10} /></button></span>
+          {/each}
+          {#if numericCols.length}
+            <select class="input sm" aria-label="Somar uma coluna por grupo" bind:value={groupSum}>
+              <option value={null}>só contar</option>
+              {#each numericCols as n (n.i)}<option value={n.i}>somar {n.c.name}</option>{/each}
+            </select>
+          {/if}
+        </div>
+        {#if truncated}<p class="gnote">Conta só o que já foi carregado. Role a grade até o fim para incluir o resto.</p>{/if}
+        <ul class="glist scroll-thin" role="listbox" aria-label="Grupos">
+          {#each groups.slice(0, 500) as g (g.key)}
+            <li>
+              <button role="option" aria-selected={groupPick === g.key} class:on={groupPick === g.key} onclick={() => pickGroup(g.key)}>
+                <span class="gv mono" class:nul={g.values.every((v) => v === null)}>{g.values.map(showCell).join(' · ')}</span>
+                <span class="gc">{g.count.toLocaleString('pt-BR')}{#if groupSum !== null}<small>{fmtNum(g.sum)}</small>{/if}</span>
+                <span class="gbar" style:width="{(g.count / groupMax) * 100}%"></span>
+              </button>
+            </li>
+          {/each}
+          {#if groups.length > 500}<li class="gnote">e mais {(groups.length - 500).toLocaleString('pt-BR')} grupos</li>{/if}
+        </ul>
+      </aside>
     {/if}
     {#if viewer && viewerValue}
-      <aside class="viewer">
-        <header>
-          <div>
-            <strong>{viewerValue.col?.name}</strong>
-            <span class="mono vt">{showType(viewerValue.col?.typeName ?? '')} · linha {viewer.r + 1}</span>
-          </div>
-          <div class="vbtns">
-            <button class="btn sm" onclick={() => writeClipboard(viewerValue.isNull ? '' : viewerValue.text)}><Icon name="copy" size={14} />Copiar</button>
-            <button class="btn sm icon ghost" aria-label="Fechar" onclick={() => (viewer = null)}><Icon name="close" size={14} /></button>
-          </div>
-        </header>
-        <pre class:isnull={viewerValue.isNull}>{viewerValue.text}</pre>
-      </aside>
+      <ValueViewer value={viewerValue.v} col={viewerValue.col} row={viewer.r} column={viewerValue.column} selected={viewerValue.selected} onCopy={(t, label) => writeClipboard(t, label)} onClose={() => (viewer = null)} />
     {/if}
   {/if}
   {#if copied}<div class="copied">{copied}</div>{/if}
@@ -691,8 +927,16 @@
     display: flex;
     min-height: 0;
   }
+  .main {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
   .grid-scroll {
     flex: 1;
+    min-height: 0;
     overflow: auto;
     outline: none;
     font: var(--grid-font)/1 var(--mono);
@@ -789,11 +1033,325 @@
     display: grid;
     height: var(--rh);
   }
+  .row {
+    --rowbg: transparent;
+  }
   .row.alt {
+    --rowbg: var(--row-alt);
     background: var(--row-alt);
   }
   .row:hover {
+    --rowbg: var(--panel-3);
     background: var(--panel-3);
+  }
+  /* Pinned columns: solid so the scrolled ones pass under them. */
+  .cell.frz {
+    position: sticky;
+    z-index: 1;
+    background: linear-gradient(var(--rowbg), var(--rowbg)), var(--panel);
+  }
+  .cell.frz.sel {
+    background: linear-gradient(var(--sel), var(--sel)), var(--panel);
+  }
+  .cell.frz.edited {
+    background: linear-gradient(var(--edit), var(--edit)), var(--panel);
+  }
+  .hcell.frz {
+    position: sticky;
+    z-index: 2;
+    background: var(--panel-2);
+  }
+  .frzlast {
+    box-shadow: 6px 0 8px -6px rgb(0 0 0 / 0.45);
+    border-right-color: var(--line);
+  }
+  .cell.frzlast.focus {
+    box-shadow:
+      inset 0 0 0 1.5px var(--sel-line),
+      6px 0 8px -6px rgb(0 0 0 / 0.45);
+  }
+  .pinmark {
+    color: var(--accent);
+    margin-right: 4px;
+    vertical-align: -1px;
+  }
+  .hcell.grouped .hname {
+    text-decoration: underline dotted var(--teal);
+    text-underline-offset: 3px;
+  }
+  .corner {
+    all: unset;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    color: var(--faint);
+    cursor: pointer;
+  }
+  .corner:hover,
+  .corner.on {
+    color: var(--accent);
+    background: var(--panel-3);
+  }
+  .corner:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .hid {
+    font: 600 10px var(--font);
+  }
+  .gchip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px 4px 12px;
+    font-size: 12px;
+    color: var(--ink-2);
+    background: color-mix(in srgb, var(--teal) 10%, var(--panel-2));
+    border-bottom: 1px solid var(--line);
+  }
+  .gchip :global(svg) {
+    color: var(--teal);
+  }
+  .gchip span {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cols-back {
+    position: absolute;
+    inset: 0;
+    z-index: 9;
+  }
+  .cols {
+    position: absolute;
+    top: 36px;
+    left: 6px;
+    z-index: 10;
+    width: 300px;
+    max-height: min(460px, calc(100% - 44px));
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    font-size: 12.5px;
+  }
+  .cols header,
+  .cols footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .cols header .muted {
+    font-size: 11.5px;
+  }
+  .cols ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow: auto;
+    min-height: 0;
+  }
+  .cols li {
+    display: flex;
+    align-items: center;
+    border-radius: 6px;
+  }
+  .cols li:hover {
+    background: var(--panel-3);
+  }
+  .cols label {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px;
+    min-width: 0;
+    cursor: pointer;
+  }
+  .cols input[type='checkbox'] {
+    accent-color: var(--accent);
+  }
+  .cn {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink);
+  }
+  .ct {
+    margin-left: auto;
+    font-size: 10.5px;
+    color: var(--faint);
+    white-space: nowrap;
+  }
+  .pin {
+    all: unset;
+    padding: 4px 6px;
+    color: var(--faint);
+    cursor: pointer;
+    border-radius: 5px;
+    opacity: 0.5;
+  }
+  .cols li:hover .pin,
+  .pin:focus-visible,
+  .pin.on {
+    opacity: 1;
+  }
+  .pin.on {
+    color: var(--accent);
+  }
+  .pin:hover {
+    color: var(--ink);
+  }
+  .link {
+    all: unset;
+    cursor: pointer;
+    color: var(--accent);
+    font-size: 12px;
+  }
+  .link:disabled {
+    color: var(--faint);
+    cursor: default;
+  }
+  .link:not(:disabled):hover,
+  .link:focus-visible {
+    text-decoration: underline;
+  }
+  .groups {
+    width: 290px;
+    flex: none;
+    border-left: 1px solid var(--line);
+    background: var(--panel-2);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .groups header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .gt {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .gt .muted {
+    font-size: 11.5px;
+  }
+  .gby {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .gby select {
+    margin-left: auto;
+    max-width: 140px;
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 4px 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--teal);
+    background: color-mix(in srgb, var(--teal) 14%, transparent);
+  }
+  .tag button {
+    all: unset;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    cursor: pointer;
+  }
+  .tag button:hover,
+  .tag button:focus-visible {
+    background: color-mix(in srgb, var(--teal) 28%, transparent);
+  }
+  .gnote {
+    margin: 0;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .glist {
+    list-style: none;
+    margin: 0;
+    padding: 4px;
+    overflow: auto;
+    flex: 1;
+  }
+  .glist button {
+    all: unset;
+    box-sizing: border-box;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .glist button:hover {
+    background: var(--panel-3);
+  }
+  .glist button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .glist button.on {
+    background: color-mix(in srgb, var(--teal) 16%, var(--panel-2));
+  }
+  .gv {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--ink);
+  }
+  .gv.nul {
+    color: var(--faint);
+  }
+  .gc {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    font: 600 12px var(--mono);
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .gc small {
+    font-weight: 400;
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .gbar {
+    position: absolute;
+    left: 8px;
+    bottom: 3px;
+    height: 2px;
+    max-width: calc(100% - 16px);
+    border-radius: 2px;
+    background: var(--teal);
+    opacity: 0.55;
   }
   .cell {
     padding: 0 10px;
@@ -869,46 +1427,6 @@
     position: absolute;
     inset: 34px 0 0 0;
     pointer-events: none;
-  }
-  .viewer {
-    width: min(420px, 45%);
-    border-left: 1px solid var(--line);
-    background: var(--panel-2);
-    display: flex;
-    flex-direction: column;
-  }
-  .viewer header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--line);
-  }
-  .viewer header div:first-child {
-    display: flex;
-    flex-direction: column;
-  }
-  .vt {
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .vbtns {
-    display: flex;
-    gap: 4px;
-  }
-  .viewer pre {
-    margin: 0;
-    padding: 12px;
-    flex: 1;
-    overflow: auto;
-    font: 12.5px/1.55 var(--mono);
-    white-space: pre-wrap;
-    word-break: break-word;
-    user-select: text;
-  }
-  .viewer pre.isnull {
-    color: var(--faint);
   }
   .row.new .cell:not(.num) {
     background: color-mix(in srgb, var(--green) 9%, transparent);
