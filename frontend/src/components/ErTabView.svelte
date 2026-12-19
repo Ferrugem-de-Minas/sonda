@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { app, type ErTab } from '../lib/state.svelte';
   import { saveMadeFile } from '../lib/api';
   import { layout, type Positions } from '../lib/erLayout';
@@ -151,6 +151,8 @@
   interface Drawn {
     l: ErLink;
     d: string;
+    /** The curve's points: start, two controls, end. */
+    c: [number, number, number, number, number, number, number, number];
     a: { x: number; y: number; dir: number };
     b: { x: number; y: number; dir: number };
     mid: { x: number; y: number };
@@ -176,7 +178,7 @@
         sx = tx = ps.x + s.w;
         ds = dt = 1;
         const c = 46;
-        out.push({ l, d: `M${sx},${sy} C${sx + c},${sy} ${tx + c},${ty} ${tx},${ty}`, a: { x: sx, y: sy, dir: 1 }, b: { x: tx, y: ty, dir: 1 }, mid: { x: sx + c * 0.75, y: (sy + ty) / 2 } });
+        out.push({ l, d: `M${sx},${sy} C${sx + c},${sy} ${tx + c},${ty} ${tx},${ty}`, c: [sx, sy, sx + c, sy, tx + c, ty, tx, ty], a: { x: sx, y: sy, dir: 1 }, b: { x: tx, y: ty, dir: 1 }, mid: { x: sx + c * 0.75, y: (sy + ty) / 2 } });
         continue;
       }
       if (pt.x >= ps.x + s.w + 24) [sx, tx, ds, dt] = [ps.x + s.w, pt.x, 1, -1];
@@ -186,6 +188,7 @@
       out.push({
         l,
         d: `M${sx},${sy} C${sx + ds * c},${sy} ${tx + dt * c},${ty} ${tx},${ty}`,
+        c: [sx, sy, sx + ds * c, sy, tx + dt * c, ty, tx, ty],
         a: { x: sx, y: sy, dir: ds },
         b: { x: tx, y: ty, dir: dt },
         mid: { x: (sx + tx) / 2 + (ds === dt ? ds * c * 0.75 : 0), y: (sy + ty) / 2 },
@@ -209,22 +212,58 @@
   let host: HTMLDivElement;
   let size = $state({ w: 800, h: 600 });
   let view = $state({ x: 40, y: 40, k: 1 });
+
+  // Pointer and wheel events can come several times a frame; the view
+  // changes once per frame, with the latest value.
+  let nextView: { x: number; y: number; k: number } | null = null;
+  let viewFrame = 0;
+  /** The view as it will be on the next frame. */
+  const cur = () => nextView ?? view;
+  /**
+   * The zoom the drawing's level of detail follows: it changes once the view
+   * rests, so zooming doesn't swap the drawing in the middle of a gesture.
+   */
+  let restK = $state(1);
+  let animating = $state(false);
+  $effect(() => {
+    const k = view.k;
+    if (!moving && !animating) untrack(() => (restK = k));
+  });
+
+  /** Panning or zooming right now: boxes and lines skip hover work. */
+  let moving = $state(false);
+  let movingTimer: ReturnType<typeof setTimeout> | undefined;
+  function setView(v: { x: number; y: number; k: number }) {
+    nextView = v;
+    moving = true;
+    clearTimeout(movingTimer);
+    movingTimer = setTimeout(() => (moving = false), 180);
+    if (!viewFrame)
+      viewFrame = requestAnimationFrame(() => {
+        viewFrame = 0;
+        if (nextView) view = nextView;
+        nextView = null;
+      });
+  }
   const reduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   let anim = 0;
   function goTo(target: { x: number; y: number; k: number }, animate: boolean) {
     cancelAnimationFrame(anim);
+    nextView = null;
     if (!animate || reduced) {
       view = target;
       return;
     }
     const from = { ...view };
     const t0 = performance.now();
+    animating = true;
     const step = (now: number) => {
       const t = Math.min(1, (now - t0) / 260);
       const e = 1 - Math.pow(1 - t, 3);
       view = { x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e, k: from.k + (target.k - from.k) * e };
       if (t < 1) anim = requestAnimationFrame(step);
+      else animating = false;
     };
     anim = requestAnimationFrame(step);
   }
@@ -237,9 +276,10 @@
   }
 
   function zoomAt(factor: number, cx = size.w / 2, cy = size.h / 2) {
-    const k = Math.min(2.5, Math.max(0.1, view.k * factor));
-    const f = k / view.k;
-    view = { k, x: cx - (cx - view.x) * f, y: cy - (cy - view.y) * f };
+    const v = cur();
+    const k = Math.min(2.5, Math.max(0.1, v.k * factor));
+    const f = k / v.k;
+    setView({ k, x: cx - (cx - v.x) * f, y: cy - (cy - v.y) * f });
   }
 
   function centerOn(name: string) {
@@ -316,9 +356,9 @@
       const [a, b] = [...pointers.values()];
       const k = Math.min(2.5, Math.max(0.1, (g.k * Math.hypot(a.x - b.x, a.y - b.y)) / Math.max(1, g.d)));
       const f = k / g.k;
-      view = { k, x: g.cx - (g.cx - g.vx) * f, y: g.cy - (g.cy - g.vy) * f };
+      setView({ k, x: g.cx - (g.cx - g.vx) * f, y: g.cy - (g.cy - g.vy) * f });
     } else if (g.kind === 'pan') {
-      view = { ...view, x: g.vx + p.x - g.x, y: g.vy + p.y - g.y };
+      setView({ ...cur(), x: g.vx + p.x - g.x, y: g.vy + p.y - g.y });
     } else if (g.kind === 'link' && linkDrag) {
       const w = world(p);
       linkDrag.x = w.x;
@@ -490,7 +530,10 @@
     e.preventDefault();
     const p = local(e);
     if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), p.x, p.y);
-    else view = { ...view, x: view.x - e.deltaX, y: view.y - e.deltaY };
+    else {
+      const v = cur();
+      setView({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY });
+    }
   }
 
   function key(e: KeyboardEvent) {
@@ -499,10 +542,10 @@
     if (e.key === '+' || e.key === '=') zoomAt(1.2);
     else if (e.key === '-') zoomAt(1 / 1.2);
     else if (e.key === '0' || e.key === 'f') fit();
-    else if (e.key === 'ArrowLeft') view = { ...view, x: view.x + step };
-    else if (e.key === 'ArrowRight') view = { ...view, x: view.x - step };
-    else if (e.key === 'ArrowUp') view = { ...view, y: view.y + step };
-    else if (e.key === 'ArrowDown') view = { ...view, y: view.y - step };
+    else if (e.key === 'ArrowLeft') setView({ ...cur(), x: cur().x + step });
+    else if (e.key === 'ArrowRight') setView({ ...cur(), x: cur().x - step });
+    else if (e.key === 'ArrowUp') setView({ ...cur(), y: cur().y + step });
+    else if (e.key === 'ArrowDown') setView({ ...cur(), y: cur().y - step });
     else if (e.key === 'Enter' && selected) openData(selected);
     else if (e.key === 'Escape') selected = null;
     else return;
@@ -562,7 +605,8 @@
     const r = (e.currentTarget as Element).getBoundingClientRect();
     const wx = (e.clientX - r.left - mini.ox) / mini.s;
     const wy = (e.clientY - r.top - mini.oy) / mini.s;
-    view = { ...view, x: size.w / 2 - wx * view.k, y: size.h / 2 - wy * view.k };
+    const v = cur();
+    setView({ ...v, x: size.w / 2 - wx * v.k, y: size.h / 2 - wy * v.k });
   }
 
   // ------------------------------------------------------------ export
@@ -570,6 +614,115 @@
   let svgEl: SVGSVGElement;
   let worldEl: SVGGElement;
   let exporting = $state(false);
+
+  // ------------------------------------------------------------ drawing only what shows
+
+  /** Column rows are drawn only when they can be read. */
+  const DETAIL_K = 0.5;
+  const detail = $derived(exporting || restK >= DETAIL_K);
+  /** Big table names when zoomed out, in a few steps (so they don't redraw every frame). */
+  const farNames = new Map<string, string>();
+  /** A table name cut to fit its box at the big zoomed-out size. */
+  function farName(name: string, w: number, px: number) {
+    const key = `${name}|${w}|${px}`;
+    let t = farNames.get(key);
+    if (t === undefined) {
+      t = clip(name, w - 14, fonts.head.replace('13px', `${px}px`));
+      farNames.set(key, t);
+    }
+    return t;
+  }
+  const nameSize = $derived(restK >= DETAIL_K ? 13 : restK >= 0.33 ? 22 : restK >= 0.2 ? 34 : 50);
+
+  /**
+   * The part of the diagram drawn: what shows, plus a little around it.
+   * It changes only when the view leaves it, so panning a little redraws nothing.
+   */
+  let region = $state<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  $effect(() => {
+    const v = view;
+    const { w, h } = size;
+    const vx1 = -v.x / v.k;
+    const vy1 = -v.y / v.k;
+    const vx2 = (w - v.x) / v.k;
+    const vy2 = (h - v.y) / v.k;
+    const r = untrack(() => region);
+    if (r && vx1 >= r.x1 && vy1 >= r.y1 && vx2 <= r.x2 && vy2 <= r.y2 && (r.x2 - r.x1) < (vx2 - vx1) * 2.5) return;
+    // A little room around the screen: the region is rebuilt in the same
+    // frame the view leaves it, so it needn't be big, and a smaller one
+    // means less to paint.
+    const m = (Math.max(w, h) * 0.35) / v.k;
+    region = { x1: vx1 - m, y1: vy1 - m, x2: vx2 + m, y2: vy2 + m };
+  });
+
+  /** Boxes to draw: all of them when exporting, else those in the region. */
+  const drawn = $derived.by(() => {
+    const r = region;
+    const all = [...shapes.values()];
+    if (exporting || !r || all.length <= 40) return all;
+    const keep = gesture?.kind === 'move' ? gesture.name : null;
+    return all.filter((s) => {
+      const p = pos[s.t.name];
+      if (!p) return false;
+      if (s.t.name === keep || s.t.name === selected) return true;
+      return p.x < r.x2 && p.x + s.w > r.x1 && p.y < r.y2 && p.y + s.h > r.y1;
+    });
+  });
+
+  /**
+   * Lines to draw. A line that reaches past the drawn region is cut to the
+   * part inside it: painting a long curve costs its whole length, even off
+   * screen, and a few long ones were most of the cost of a frame.
+   */
+  const drawnEdges = $derived.by(() => {
+    const r = region;
+    if (exporting || !r || shapes.size <= 40) return edges;
+    const k = untrack(() => view.k);
+    const out: Drawn[] = [];
+    for (const e of edges) {
+      const [x0, y0, x1, y1, x2, y2, x3, y3] = e.c;
+      const bx1 = Math.min(x0, x1, x2, x3);
+      const bx2 = Math.max(x0, x1, x2, x3);
+      const by1 = Math.min(y0, y1, y2, y3);
+      const by2 = Math.max(y0, y1, y2, y3);
+      if (bx1 >= r.x2 || bx2 <= r.x1 || by1 >= r.y2 || by2 <= r.y1) continue;
+      if (bx1 >= r.x1 && bx2 <= r.x2 && by1 >= r.y1 && by2 <= r.y2) {
+        out.push(e);
+        continue;
+      }
+      out.push({ ...e, d: clippedCurve(e.c, r, k) });
+    }
+    return out;
+  });
+
+  /** The parts of a cubic curve inside `r`, as straight runs fine enough to look curved. */
+  function clippedCurve(c: Drawn['c'], r: { x1: number; y1: number; x2: number; y2: number }, k: number) {
+    const [x0, y0, x1, y1, x2, y2, x3, y3] = c;
+    const len = Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2);
+    // About 8 screen pixels per step at up to twice this zoom (the region is
+    // rebuilt before the zoom grows more than that).
+    const n = Math.max(8, Math.min(300, Math.ceil((len * k * 2.5) / 8)));
+    const inside = (x: number, y: number) => x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2;
+    let d = '';
+    let open = false;
+    let px = x0;
+    let py = y0;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const u = 1 - t;
+      const x = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
+      const y = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+      if (inside(px, py) || inside(x, y)) {
+        if (!open) d += `M${px.toFixed(1)},${py.toFixed(1)}`;
+        d += `L${x.toFixed(1)},${y.toFixed(1)}`;
+        open = true;
+      } else open = false;
+      px = x;
+      py = y;
+    }
+    return d || 'M0,0';
+  }
+
   const STYLE_PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'paint-order'];
 
   function standalone(): { svg: string; w: number; h: number } | null {
@@ -698,6 +851,10 @@
   <div
     class="canvas"
     class:grabbing
+    class:moving
+    class:big={shapes.size > 60}
+    style:background-size="{24 * view.k}px {24 * view.k}px"
+    style:background-position="{view.x}px {view.y}px"
     bind:this={host}
     tabindex="0"
     role="application"
@@ -718,21 +875,15 @@
     {/if}
 
     <svg bind:this={svgEl} class="svg" width={size.w} height={size.h}>
-      <defs>
-        <pattern id="erdots-{tab.id}" width={24 * view.k} height={24 * view.k} patternUnits="userSpaceOnUse" x={view.x} y={view.y}>
-          <circle cx={1} cy={1} r={Math.max(0.6, view.k)} class="dot" />
-        </pattern>
-      </defs>
-      <rect width="100%" height="100%" fill="url(#erdots-{tab.id})" />
       <g bind:this={worldEl} transform="translate({view.x} {view.y}) scale({view.k})">
         <g class="edges">
-          {#each edges as e (e.l.name + e.l.from)}
+          {#each drawnEdges as e (e.l.name + e.l.from)}
             {@const lit = isLit(e.l)}
             <g class="edge" class:lit class:dim={!!focusName && !lit} class:optional={e.l.optional}>
               <path class="line" d={e.d} />
               <path class="mark" d={endMark(e.a, !e.l.oneToOne, e.l.optional)} />
               <path class="mark" d={endMark(e.b, false, false)} />
-              <path
+              {#if detail}<path
                 class="hit"
                 d={e.d}
                 role="presentation"
@@ -743,7 +894,7 @@
                   ev.preventDefault();
                   void startDrop(e.l);
                 }}
-              />
+              />{/if}
             </g>
           {/each}
         </g>
@@ -752,7 +903,7 @@
           <path class="linking" class:ok={!!linkDrag.target} d="M{linkDrag.x0},{linkDrag.y0} C{linkDrag.x0 + c},{linkDrag.y0} {linkDrag.x - (linkDrag.x > linkDrag.x0 ? c : -c)},{linkDrag.y} {linkDrag.x},{linkDrag.y}" />
           <circle class="linkend" cx={linkDrag.x} cy={linkDrag.y} r="4" />
         {/if}
-        {#each [...shapes.values()] as s (s.t.name)}
+        {#each drawn as s (s.t.name)}
           {@const p = pos[s.t.name]}
           {#if p}
             <g
@@ -766,17 +917,18 @@
               tabindex="-1"
               aria-label="Tabela {s.t.name}"
               onpointerdown={(e) => down(e, s.t.name)}
-              onpointerenter={() => !gesture && (hover = s.t.name)}
+              onpointerenter={() => !gesture && !moving && (hover = s.t.name)}
               onpointerleave={() => (hover = null)}
               ondblclick={() => openData(s.t.name)}
             >
-              <rect class="shadow" x="0" y="3" width={s.w} height={s.h} rx="9" data-noexport />
+              {#if detail}<rect class="shadow" x="0" y="3" width={s.w} height={s.h} rx="9" data-noexport />{/if}
               <rect class="body" width={s.w} height={s.h} rx="9" />
               <path class="headbg" d="M0,9 a9,9 0 0 1 9,-9 h{s.w - 18} a9,9 0 0 1 9,9 v{HEAD - 9} h-{s.w} z" />
               {#if s.cols.length}<line class="sep" x1="0" x2={s.w} y1={HEAD} y2={HEAD} />{/if}
               <g class="kind" transform="translate({PAD - 1} {HEAD / 2 - 7}) scale(0.58)">
                 <Icon name={KIND_ICON[s.t.kind] ?? 'table'} size={24} />
               </g>
+              {#if detail}
               <text class="tname" x={PAD + 19} y={HEAD / 2}>{s.t.name}</text>
               {#if s.count}<text class="count" x={s.w - PAD} y={HEAD / 2}>{s.count}</text>{/if}
               {#each s.cols as c, i (c.name)}
@@ -804,6 +956,9 @@
                   </g>
                 {/if}
               {/each}
+              {:else}
+                <text class="tname far" x={s.w / 2} y={s.h / 2} style:font-size="{nameSize}px">{farName(s.t.name, s.w, nameSize)}</text>
+              {/if}
             </g>
           {/if}
         {/each}
@@ -1063,8 +1218,20 @@
   .svg {
     display: block;
   }
-  .dot {
-    fill: var(--line);
+  .canvas {
+    background-image: radial-gradient(circle at 1px 1px, var(--line) 1px, transparent 1.4px);
+  }
+  .canvas.moving .box,
+  .canvas.moving .edge {
+    pointer-events: none;
+  }
+  .canvas.big .box,
+  .canvas.big .edge {
+    transition: none;
+  }
+  .tname.far {
+    text-anchor: middle;
+    font-weight: 600;
   }
   .state {
     position: absolute;
@@ -1171,8 +1338,10 @@
     stroke: var(--muted);
     stroke-width: 1.4;
   }
+  /* Dashed lines are slow to paint by the hundred; a lighter line says the
+     same, and the end marks already show that the key may be empty. */
   .edge.optional .line {
-    stroke-dasharray: 5 4;
+    stroke-opacity: 0.55;
   }
   .edge .mark {
     fill: none;
@@ -1189,9 +1358,12 @@
   }
   .hit {
     fill: none;
-    stroke: transparent;
+    stroke: #000;
     stroke-width: 12;
     cursor: help;
+    /* Never painted, still under the pointer. */
+    visibility: hidden;
+    pointer-events: stroke;
   }
   .edge:hover .line,
   .edge:hover .mark {
