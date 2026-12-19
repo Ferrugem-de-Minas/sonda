@@ -3,6 +3,7 @@
 
 pub mod admin;
 pub mod compare;
+pub mod debug;
 pub mod design;
 pub mod driver;
 pub mod edit;

@@ -147,7 +147,17 @@ export interface CompareTab {
   filter: string;
 }
 
-export type Tab = SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab;
+export interface DebugTab {
+  id: string;
+  kind: 'debug';
+  title: string;
+  connId: string;
+  schema: string;
+  /** The function or procedure. */
+  name: string;
+}
+
+export type Tab = SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab | DebugTab;
 
 export interface Settings {
   /** A theme id from themes.ts, or 'auto' to follow the system. */
@@ -649,6 +659,18 @@ class AppState {
     this.activeTabId = tab.id;
   }
 
+  /** Opens the PL/pgSQL debugger on a function, or shows the tab that has it. */
+  openDebug(connId: string, schema: string, name: string) {
+    const open = this.tabs.find((t) => t.kind === 'debug' && t.connId === connId && t.schema === schema && t.name === name);
+    if (open) {
+      this.activeTabId = open.id;
+      return;
+    }
+    const tab: DebugTab = { id: uid('d'), kind: 'debug', title: `Depurar ${name}`, connId, schema, name };
+    this.tabs.push(tab);
+    this.activeTabId = tab.id;
+  }
+
   /** Opens a comparison of a schema (or one table's rows) with another place. */
   openCompare(connId: string, schema: string, table: string | null = null) {
     const other = this.connections.find((c) => c.id !== connId && c.driver === this.conn(connId)?.driver) ?? this.connections.find((c) => c.id !== connId);
@@ -669,6 +691,9 @@ class AppState {
   }
 
   // ------------------------------------------------------------ saved tasks
+
+  /** The debugging run of each debugger tab, to stop it when the tab closes. */
+  debugRuns: Record<string, string> = {};
 
   tasks = $state<Task[]>([]);
   /** Tasks running now, by id. */
@@ -902,6 +927,7 @@ class AppState {
       } else void this.flushScript(t);
     }
     if (t.kind === 'sessions') void rpc('closeSession', { id: t.connId, session: t.id }).catch(() => {});
+    if (t.kind === 'debug' && this.debugRuns[t.id]) void rpc('debugStop', { debugId: this.debugRuns[t.id] }).catch(() => {});
     this.tabs.splice(i, 1);
     if (this.activeTabId === id) this.activeTabId = this.tabs[Math.min(i, this.tabs.length - 1)]?.id ?? null;
     this.rememberOpenScripts();

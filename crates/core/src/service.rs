@@ -33,6 +33,64 @@ struct Open {
 #[derive(Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
+pub struct DebugTargetsArg {
+    pub id: String,
+    pub schema: String,
+    pub name: String,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugStartArg {
+    pub id: String,
+    pub schema: String,
+    pub name: String,
+    pub oid: u32,
+    /// SQL expressions for the input arguments, in order.
+    pub values: Vec<String>,
+    /// Keep what the function wrote (COMMIT); otherwise it is undone.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub keep: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugIdArg {
+    pub debug_id: String,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugStepArg {
+    pub debug_id: String,
+    pub step: crate::debug::DebugStep,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugBreakpointArg {
+    pub debug_id: String,
+    pub line: i32,
+    pub on: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugSetValueArg {
+    pub debug_id: String,
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct RunTaskArg {
     pub id: String,
     /// Local date and time of the run, `YYYY-MM-DD HH-MM`, for the file name.
@@ -148,6 +206,8 @@ pub struct Service {
     scripts: crate::scripts::Scripts,
     /// Saved exports, backups and copies.
     tasks: crate::tasks::Tasks,
+    /// PL/pgSQL debugging runs, by id.
+    debuggers: std::sync::Mutex<HashMap<String, Arc<Mutex<crate::debug::Debugger>>>>,
     /// Sessions with a transaction open (manual commit).
     in_transaction: std::sync::Mutex<std::collections::HashSet<String>>,
 }
@@ -393,6 +453,7 @@ impl Service {
             store,
             scripts,
             tasks,
+            debuggers: Default::default(),
             open: Mutex::default(),
             sessions: Mutex::default(),
             backends: Default::default(),
@@ -949,6 +1010,15 @@ impl Service {
             .map_err(plain_error)
     }
 
+    fn debugger(&self, id: &str) -> Result<Arc<Mutex<crate::debug::Debugger>>> {
+        self.debuggers
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| anyhow!("Essa depuração já terminou."))
+    }
+
     pub async fn copy_tables(
         &self,
         a: &transfer::CopyArg,
@@ -1355,6 +1425,62 @@ rpc_methods! {
         let src = s.pool(&a.source_id).await?;
         let dst = s.pool(&a.target_id).await?;
         crate::compare::data(&src.pool, &a, &dst.pool).await.map_err(plain_error)?
+    }
+    "debugSupport" => |s, a: IdArg| -> crate::debug::DebugSupport {
+        crate::debug::support(&s.pool(&a.id).await?.pool).await?
+    }
+    "debugTargets" => |s, a: DebugTargetsArg| -> Vec<crate::debug::DebugTarget> {
+        crate::debug::targets(&s.pool(&a.id).await?.pool, &a.schema, &a.name).await?
+    }
+    "debugStart" => |s, a: DebugStartArg| -> crate::debug::DebugState {
+        let open = s.pool(&a.id).await?;
+        if open.config.read_only {
+            return Err(anyhow!("Conexão somente leitura: o depurador roda a função de verdade."));
+        }
+        let support = crate::debug::support(&open.pool).await?;
+        if !support.ok {
+            return Err(anyhow!("{}", support.missing.join(" ")));
+        }
+        let t = crate::debug::targets(&open.pool, &a.schema, &a.name)
+            .await?
+            .into_iter()
+            .find(|t| t.oid == a.oid)
+            .ok_or_else(|| anyhow!("Função não encontrada"))?;
+        let call = crate::debug::call_sql(&a.schema, &t, &a.values)?;
+        let mut d = crate::debug::Debugger::start(&open.pool, call, t.oid, a.keep).await.map_err(plain_error)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let state = if d.is_finished() { d.final_state(&id) } else { d.state(&id).await? };
+        if !state.finished {
+            s.debuggers.lock().unwrap().insert(id.clone(), Arc::new(Mutex::new(d)));
+        }
+        state
+    }
+    "debugStep" => |s, a: DebugStepArg| -> crate::debug::DebugState {
+        let d = s.debugger(&a.debug_id)?;
+        let st = d.lock().await.step(&a.debug_id, a.step).await?;
+        if st.finished {
+            s.debuggers.lock().unwrap().remove(&a.debug_id);
+        }
+        st
+    }
+    "debugBreakpoint" => |s, a: DebugBreakpointArg| -> Vec<i32> {
+        let d = s.debugger(&a.debug_id)?;
+        let r = d.lock().await.breakpoint(a.line, a.on).await?;
+        r
+    }
+    "debugSetValue" => |s, a: DebugSetValueArg| -> crate::debug::DebugState {
+        let d = s.debugger(&a.debug_id)?;
+        let mut d = d.lock().await;
+        d.set_value(&a.name, &a.value).await?;
+        d.state(&a.debug_id).await?
+    }
+    "debugStop" => |s, a: DebugIdArg| -> () {
+        let d = s.debuggers.lock().unwrap().remove(&a.debug_id);
+        if let Some(d) = d {
+            if let Ok(m) = Arc::try_unwrap(d) {
+                m.into_inner().stop().await;
+            }
+        }
     }
     "listTasks" => |s, _a: NoArgs| -> Vec<crate::tasks::Task> {
         s.tasks.list()

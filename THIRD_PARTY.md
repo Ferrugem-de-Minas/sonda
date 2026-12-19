@@ -45,6 +45,14 @@ consultado no mesmo commit:
 - Triggers, extensões e eventos na árvore (`PostgreTrigger`,
   `PostgreExtension`, `MySQLEvent`).
 
+## Depurador de PL/pgSQL
+
+O depurador conversa com a extensão pldebugger
+(https://github.com/EnterpriseDB/pldebugger), instalada no servidor, pelas
+funções SQL que ela oferece (`pldbg_create_listener`, `pldbg_wait_for_target`,
+`pldbg_step_into` e afins), da mesma forma que o pgAdmin. Nenhum código da
+extensão faz parte do Sonda.
+
 ## Mapas
 
 O fundo do visualizador de mapas, quando ligado, usa os mosaicos do

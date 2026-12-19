@@ -85,6 +85,12 @@ App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
   linhas de uma tabela nos dois lugares, casadas pela chave primária, com as
   diferenças lado a lado e o SQL de sincronização. O SQL abre no editor e só
   roda quando você mandar.
+- Depurador de PL/pgSQL: no menu de uma função ou procedimento, "Depurar…".
+  Você dá os argumentos, a função roda e para na primeira linha; daí dá para
+  passar linha a linha (F10), entrar em outra função (F11), continuar até uma
+  parada (F5), marcar paradas clicando no número da linha, ver e trocar o
+  valor das variáveis e acompanhar a pilha. Por padrão a função roda numa
+  transação desfeita no fim.
 - Aparência: oito temas (Noite, Dia, Grafite, Floresta, Ameixa, Papel, Areia e
   Alto contraste) ou automático pelo sistema, tamanho do texto do editor e da
   grade e densidade das linhas, em Ctrl+, ou na engrenagem.
@@ -178,6 +184,11 @@ desktop, modo navegador e protótipo usam o mesmo código de tela.
 - A busca de texto lê cada tabela inteira no banco; em tabelas muito grandes
   ela demora, e dá para parar a qualquer momento.
 - O SQLite abre só arquivos que já existem.
+- **Depurador** só funciona em servidores PostgreSQL com a extensão
+  pldebugger instalada, `shared_preload_libraries = 'plugin_debugger'` no
+  `postgresql.conf` e `CREATE EXTENSION pldbgapi` no banco, com um usuário
+  superusuário. Quando falta algo, a aba diz o quê. Não funciona em conexões
+  somente leitura, porque a função roda de verdade.
 
 ## Licença e créditos
 
