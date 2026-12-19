@@ -80,6 +80,11 @@ App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
   e mostra o histórico das últimas execuções. Com intervalo, roda sozinha
   enquanto o Sonda estiver aberto. O nome do arquivo aceita `{data}` e
   `{hora}`.
+- Comparar: dois esquemas (tabelas, colunas, chaves e índices), na mesma
+  conexão ou em outra, com o SQL que deixa o destino igual à origem; ou as
+  linhas de uma tabela nos dois lugares, casadas pela chave primária, com as
+  diferenças lado a lado e o SQL de sincronização. O SQL abre no editor e só
+  roda quando você mandar.
 - Aparência: oito temas (Noite, Dia, Grafite, Floresta, Ameixa, Papel, Areia e
   Alto contraste) ou automático pelo sistema, tamanho do texto do editor e da
   grade e densidade das linhas, em Ctrl+, ou na engrenagem.

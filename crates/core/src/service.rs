@@ -1346,6 +1346,16 @@ rpc_methods! {
     "copyTables" => |s, a: transfer::CopyArg| -> Vec<transfer::CopyTableResult> {
         s.copy_tables(&a).await?
     }
+    "compareSchemas" => |s, a: crate::compare::CompareArg| -> crate::compare::SchemaDiff {
+        let src = s.pool(&a.source_id).await?;
+        let dst = s.pool(&a.target_id).await?;
+        crate::compare::schemas(&src.pool, &a, &dst.pool).await.map_err(plain_error)?
+    }
+    "compareData" => |s, a: crate::compare::CompareArg| -> crate::compare::DataDiff {
+        let src = s.pool(&a.source_id).await?;
+        let dst = s.pool(&a.target_id).await?;
+        crate::compare::data(&src.pool, &a, &dst.pool).await.map_err(plain_error)?
+    }
     "listTasks" => |s, _a: NoArgs| -> Vec<crate::tasks::Task> {
         s.tasks.list()
     }

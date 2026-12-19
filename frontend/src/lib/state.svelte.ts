@@ -133,7 +133,21 @@ export interface TasksTab {
   selected: string | null;
 }
 
-export type Tab = SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab;
+export interface CompareTab {
+  id: string;
+  kind: 'compare';
+  title: string;
+  /** The source connection. */
+  connId: string;
+  sourceSchema: string;
+  targetId: string;
+  targetSchema: string;
+  mode: 'schema' | 'data';
+  table: string;
+  filter: string;
+}
+
+export type Tab = SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab;
 
 export interface Settings {
   /** A theme id from themes.ts, or 'auto' to follow the system. */
@@ -631,6 +645,25 @@ class AppState {
       return;
     }
     const tab: SearchTab = { id: uid('b'), kind: 'search', title: `Busca · ${this.conn(connId)?.name ?? ''}`, connId, schema, mode };
+    this.tabs.push(tab);
+    this.activeTabId = tab.id;
+  }
+
+  /** Opens a comparison of a schema (or one table's rows) with another place. */
+  openCompare(connId: string, schema: string, table: string | null = null) {
+    const other = this.connections.find((c) => c.id !== connId && c.driver === this.conn(connId)?.driver) ?? this.connections.find((c) => c.id !== connId);
+    const tab: CompareTab = {
+      id: uid('m'),
+      kind: 'compare',
+      title: table ? `Comparar ${table}` : `Comparar ${schema}`,
+      connId,
+      sourceSchema: schema,
+      targetId: other?.id ?? connId,
+      targetSchema: '',
+      mode: table ? 'data' : 'schema',
+      table: table ?? '',
+      filter: '',
+    };
     this.tabs.push(tab);
     this.activeTabId = tab.id;
   }

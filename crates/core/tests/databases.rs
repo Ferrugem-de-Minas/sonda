@@ -2660,3 +2660,169 @@ async fn json_and_excel_import_and_parquet_export() {
     pg.exec(&pg.id, "DROP TABLE loja.de_excel").await;
     pg.exec(&my, "DROP TABLE loja.de_json").await;
 }
+
+// ---------------------------------------------------------------- compare
+
+#[tokio::test]
+async fn compare_schemas_and_rows() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    let id = pg.id.clone();
+    for sql in [
+        "DROP SCHEMA IF EXISTS cmp_a CASCADE",
+        "DROP SCHEMA IF EXISTS cmp_b CASCADE",
+        "CREATE SCHEMA cmp_a",
+        "CREATE SCHEMA cmp_b",
+        "CREATE TABLE cmp_a.cat (id int PRIMARY KEY, nome text NOT NULL)",
+        "CREATE TABLE cmp_a.prod (id int PRIMARY KEY, nome varchar(40), preco numeric(10,2), cat_id int REFERENCES cmp_a.cat(id), novo text)",
+        "CREATE INDEX prod_nome ON cmp_a.prod (nome)",
+        "CREATE TABLE cmp_a.so_na_origem (id int PRIMARY KEY)",
+        "CREATE TABLE cmp_b.cat (id int PRIMARY KEY, nome text NOT NULL)",
+        "CREATE TABLE cmp_b.prod (id int PRIMARY KEY, nome varchar(20), preco numeric(10,2), cat_id int, velho text)",
+        "CREATE TABLE cmp_b.so_no_destino (id int PRIMARY KEY)",
+        "INSERT INTO cmp_a.cat VALUES (1, 'a'), (2, 'b')",
+        "INSERT INTO cmp_b.cat VALUES (1, 'a'), (2, 'B'), (3, 'c')",
+        "INSERT INTO cmp_a.prod (id, nome, preco, cat_id) SELECT g, 'p' || g, g * 1.5, 1 FROM generate_series(1, 100) g",
+        "INSERT INTO cmp_b.prod (id, nome, preco, cat_id) SELECT g, 'p' || g, g * 1.5, 1 FROM generate_series(2, 101) g",
+        "UPDATE cmp_b.prod SET preco = 0 WHERE id IN (10, 20)",
+    ] {
+        pg.exec(&id, sql).await;
+    }
+    let arg = |extra: Value| {
+        let mut a = json!({ "sourceId": id, "sourceSchema": "cmp_a", "targetId": id, "targetSchema": "cmp_b" });
+        for (k, v) in extra.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        a
+    };
+    let diff = pg.svc.call("compareSchemas", arg(json!({}))).await.unwrap();
+    let status = |name: &str| {
+        diff["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(status("cat")["status"], "same");
+    assert_eq!(status("so_na_origem")["status"], "onlySource");
+    assert_eq!(status("so_no_destino")["status"], "onlyTarget");
+    let prod = status("prod");
+    assert_eq!(prod["status"], "changed");
+    let changes: Vec<&str> = prod["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap())
+        .collect();
+    assert!(
+        changes.contains(&"coluna novo (text) falta no destino"),
+        "{changes:?}"
+    );
+    assert!(
+        changes.contains(&"coluna velho só existe no destino"),
+        "{changes:?}"
+    );
+    assert!(
+        changes.iter().any(|c| c.starts_with("coluna nome: tipo")),
+        "{changes:?}"
+    );
+    assert!(
+        changes.iter().any(|c| c.starts_with("índice nome")),
+        "{changes:?}"
+    );
+    assert!(
+        changes.iter().any(|c| c.starts_with("chave estrangeira")),
+        "{changes:?}"
+    );
+    // Running the script makes the target match.
+    let script: Vec<String> = diff["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["status"] != "onlyTarget")
+        .flat_map(|t| {
+            t["statements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_string())
+        })
+        .collect();
+    assert!(
+        script.iter().any(|s| s.contains("REFERENCES cmp_b.cat")),
+        "{script:?}"
+    );
+    for s in &script {
+        pg.exec(&id, s).await;
+    }
+    let again = pg.svc.call("compareSchemas", arg(json!({}))).await.unwrap();
+    let left: Vec<String> = again["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["status"] != "same" && t["status"] != "onlyTarget")
+        .map(|t| format!("{}: {}", t["name"], t["changes"]))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // Rows: one missing, one extra, two changed; the script fixes them.
+    let d = pg
+        .svc
+        .call("compareData", arg(json!({ "table": "prod" })))
+        .await
+        .unwrap();
+    assert_eq!(
+        (d["sourceRows"].as_u64(), d["targetRows"].as_u64()),
+        (Some(100), Some(100))
+    );
+    assert_eq!(d["onlySource"], 1);
+    assert_eq!(d["onlyTarget"], 1);
+    assert_eq!(d["changed"], 2);
+    assert_eq!(d["same"], 97);
+    let changed = d["samples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["status"] == "changed")
+        .unwrap();
+    assert_eq!(changed["columns"], json!(["preco"]));
+    let script = d["script"].as_str().unwrap();
+    assert!(
+        script.contains("DELETE FROM cmp_b.prod WHERE id = 101"),
+        "{script}"
+    );
+    let r = pg.run(script, json!({ "schema": "cmp_b" })).await;
+    assert!(r.iter().all(|x| x["error"].is_null()), "{r:?}");
+    let d = pg
+        .svc
+        .call("compareData", arg(json!({ "table": "prod" })))
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            d["onlySource"].as_u64(),
+            d["onlyTarget"].as_u64(),
+            d["changed"].as_u64()
+        ),
+        (Some(0), Some(0), Some(0))
+    );
+    assert!(d["script"].is_null());
+    // A filter compares part of the table; text compares exactly.
+    let d = pg
+        .svc
+        .call(
+            "compareData",
+            arg(json!({ "table": "cat", "filter": "id <= 2" })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(d["changed"], 1, "'b' and 'B' differ");
+    assert_eq!(d["onlyTarget"], 0);
+
+    pg.exec(&id, "DROP SCHEMA cmp_a CASCADE").await;
+    pg.exec(&id, "DROP SCHEMA cmp_b CASCADE").await;
+}

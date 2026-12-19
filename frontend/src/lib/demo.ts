@@ -495,6 +495,15 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
       if (p.on) demoFavorites.push(f);
       return [...demoFavorites];
     }
+    case 'compareSchemas':
+      await wait(300);
+      return { tables: T().filter((t) => t.kind === 'table').map((t) => ({ name: t.name, status: 'same', changes: [], statements: [] })), sameDialect: true, notes: ['Na demonstração há uma conexão só: os dois lados são o mesmo.'] };
+    case 'compareData': {
+      await wait(300);
+      const t = T().find((x) => x.name === p.table);
+      const n = t?.rows.length ?? 0;
+      return { table: p.table, key: [t?.cols[0][0] ?? 'id'], columns: (t?.cols ?? []).map((c) => c[0]), sourceRows: n, targetRows: n, onlySource: 0, onlyTarget: 0, changed: 0, same: n, samples: [], script: null, scriptTruncated: false, skippedColumns: [] };
+    }
     case 'listTasks':
       return demoTasks;
     case 'saveTask': {
