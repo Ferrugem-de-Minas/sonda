@@ -26,7 +26,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage", "msi", "nsis", "dmg", "app"],
+    "targets": [
+      "deb",
+      "appimage",
+      "msi",
+      "nsis",
+      "dmg",
+      "app"
+    ],
     "category": "DeveloperTool",
     "shortDescription": "Cliente de banco de dados leve",
     "longDescription": "Sonda é um cliente de banco de dados leve para PostgreSQL, MySQL e SQLite.",
@@ -38,5 +45,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ1OEQwQjg4RjZGNTVFNUEKUldSYVh2WDJpQXVOMWZlcnl0MURPZG80T0R0RlNSS01QYVNjMVJkZmMvVllFU0liU3ZIMXFIRVMK",
+      "endpoints": [
+        "https://github.com/Ferrugem-de-Minas/sonda/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
