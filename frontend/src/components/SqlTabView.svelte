@@ -36,6 +36,56 @@
     return () => clearInterval(t);
   });
 
+  // SQL the assistant panel sent to this editor.
+  $effect(() => {
+    const text = tab.aiInsert;
+    if (!text || !editor) return;
+    editor.insert(text.endsWith('\n') ? text : text + '\n');
+    tab.aiInsert = null;
+  });
+
+  /** An `@ai pedido` line in the statement under the cursor (or the selection). */
+  function aiRequest(): { line: string; request: string } | null {
+    const cur = editor?.current();
+    if (!cur) return null;
+    const m = /^[ \t]*(?:--[ \t]*)?@ai\b[ \t]*(.*)$/im.exec(cur.text);
+    return m ? { line: m[0], request: m[1].trim() } : null;
+  }
+
+  async function aiWrite(r: { line: string; request: string }) {
+    if (!r.request) {
+      app.notify('Escreva depois de @ai o que a consulta deve fazer.', 'info');
+      return;
+    }
+    if (tab.aiWorking) return;
+    tab.aiWorking = true;
+    try {
+      const { sql, message } = await app.aiSql(tab.connId, r.request, schemaName ?? null);
+      if (!sql) {
+        app.notify(message ?? 'A IA não devolveu SQL.', 'error');
+        return;
+      }
+      // The line may have moved while the answer came; find it again.
+      const at = tab.sql.indexOf(r.line);
+      const text = `-- ${r.request}\n${sql.replace(/;?\s*$/, ';')}`;
+      if (at >= 0) editor?.replace(at, at + r.line.length, text);
+      else editor?.insert(text + '\n');
+    } finally {
+      tab.aiWorking = false;
+    }
+  }
+
+  function askAbout() {
+    const cur = editor?.current();
+    const sql = (cur?.text ?? tab.sql).trim();
+    app.aiAbout(tab.connId, sql, sql ? '' : '');
+  }
+
+  function errorText(r: ResultSet) {
+    const e = r.error!;
+    return [e.message, e.detail && `Detalhe: ${e.detail}`, e.hint && `Dica: ${e.hint}`].filter(Boolean).join('\n');
+  }
+
   function errorRange(r: ResultSet | undefined) {
     if (!r?.error) return null;
     if (r.error.position) {
@@ -178,6 +228,9 @@
         <Icon name="plan" size={14} />Plano
       </button>
       <button class="btn icon ghost" onclick={format} title="Formatar SQL (Ctrl+Shift+F)" aria-label="Formatar SQL"><Icon name="wand" size={15} /></button>
+      <button class="btn ghost ai" onclick={askAbout} title="Perguntar ao assistente sobre o comando sob o cursor" disabled={tab.aiWorking}>
+        {#if tab.aiWorking}<span class="spin"></span>Escrevendo…{:else}<Icon name="sparkle" size={14} />IA{/if}
+      </button>
       <button class="btn icon ghost" onclick={moreMenu} title="Arquivo e mais opções" aria-label="Mais opções"><Icon name="dots" size={15} /></button>
       {#if tab.running}
         <button class="btn danger" onclick={() => app.cancel(tab)} disabled={dialect === 'sqlite'} title={dialect === 'sqlite' ? 'O SQLite não permite cancelar' : 'Cancelar o comando em andamento'}>
@@ -231,7 +284,11 @@
             app.scriptEdited(tab);
           }}
           onCommand={command}
-          onRun={(mode, cursor, sel) => app.run(tab, mode, cursor, sel)}
+          onRun={(mode, cursor, sel) => {
+            const ai = mode !== 'all' ? aiRequest() : null;
+            if (ai) void aiWrite(ai);
+            else void app.run(tab, mode, cursor, sel);
+          }}
         />
       </div>
       {#if showHistory}
@@ -278,6 +335,7 @@
             {#if rs.error.detail}<p><b>Detalhe</b> {rs.error.detail}</p>{/if}
             {#if rs.error.hint}<p><b>Dica</b> {rs.error.hint}</p>{/if}
             <p class="emeta">{#if rs.error.code}Código {rs.error.code} · {/if}{formatMs(rs.durationMs)}</p>
+            <button class="btn sm explain" onclick={() => app.explainError(tab.connId, rs.statement, errorText(rs))}><Icon name="sparkle" size={13} />Explicar com a IA</button>
             <pre>{rs.statement}</pre>
           </div>
         {:else if rs.isQuery}
@@ -620,6 +678,13 @@
     padding: 16px 18px;
     overflow: auto;
     height: 100%;
+  }
+  .explain {
+    margin-top: 10px;
+    color: var(--accent);
+  }
+  .ai {
+    color: var(--accent);
   }
   .etitle {
     display: flex;

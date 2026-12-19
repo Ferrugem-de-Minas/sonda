@@ -7,7 +7,35 @@ import type { ScriptInfo } from './generated/ScriptInfo';
 import type { Favorite } from './generated/Favorite';
 import type { Task } from './generated/Task';
 import type { TaskRun } from './generated/TaskRun';
+import type { AiEvent } from './generated/AiEvent';
+import type { AiStatus } from './generated/AiStatus';
+import type { Knowledge } from './generated/Knowledge';
 import { DEFAULT_THEME } from './themes';
+
+/** One message in a conversation with the assistant. */
+export interface AiMessage {
+  role: 'user' | 'assistant';
+  /** What the person wrote. */
+  text?: string;
+  /** What the assistant did and said, in order. */
+  events?: AiEvent[];
+  running?: boolean;
+  at: number;
+}
+
+/** A conversation with the assistant about one connection. */
+export interface AiChat {
+  messages: AiMessage[];
+  /** Claude Code's conversation, to continue it. */
+  sessionId: string | null;
+  jobId: string | null;
+}
+
+/** The SQL in the first ```sql block of an answer, or null. */
+export function firstSql(text: string): string | null {
+  const m = /```(?:sql)?[ \t]*\n([\s\S]*?)```/i.exec(text);
+  return m ? m[1].trim() : null;
+}
 
 export interface SqlTab {
   id: string;
@@ -34,6 +62,10 @@ export interface SqlTab {
   savedText: string;
   /** Plan of the last "Explicar". */
   plan: { statement: string; dialect: string; result: ResultSet } | null;
+  /** SQL the assistant panel asked to put at the cursor. */
+  aiInsert?: string | null;
+  /** The editor's `@ai` is writing SQL. */
+  aiWorking?: boolean;
 }
 
 /** Grid edits not yet saved, by row index of the loaded data. */
@@ -234,6 +266,17 @@ class AppState {
   filter = $state('');
   /** What the side panel shows. */
   sideView = $state<'tree' | 'scripts'>(store('sonda.sideView', 'tree'));
+  /** The assistant panel is open. */
+  aiOpen = $state<boolean>(store('sonda.aiOpen', false));
+  aiStatus = $state<AiStatus | null>(null);
+  /** Conversations by connection id. */
+  aiChats = $state<Record<string, AiChat>>(store('sonda.aiChats', {}));
+  /** What is being typed in the panel, by connection id. */
+  aiDraft = $state<Record<string, string>>({});
+  /** Each connection's knowledge, once read. */
+  aiKnowledge = $state<Record<string, Knowledge>>({});
+  /** Incremented to ask the panel to focus its input. */
+  aiFocus = $state(0);
   scripts = $state<ScriptInfo[]>([]);
   favorites = $state<Favorite[]>([]);
 
@@ -1225,6 +1268,168 @@ class AppState {
       tab.data = rs ?? null;
     }
   }
+  // ------------------------------------------------------------ assistant
+
+  /** The connection the assistant talks about: the active tab's, or the one picked. */
+  get aiConnId(): string | null {
+    return this.activeTab?.connId ?? this.activeConnId ?? null;
+  }
+
+  toggleAi(open = !this.aiOpen) {
+    this.aiOpen = open;
+    persist('sonda.aiOpen', open);
+    if (open) {
+      if (!this.aiStatus) void this.loadAiStatus();
+      this.aiFocus++;
+    }
+  }
+
+  async loadAiStatus() {
+    try {
+      this.aiStatus = await rpc('aiStatus', {});
+    } catch (e) {
+      this.aiStatus = { found: false, path: null, version: null, problem: String((e as Error).message ?? e), config: {} };
+    }
+  }
+
+  async saveAiConfig(claudePath: string, model: string) {
+    this.aiStatus = await rpc('saveAiConfig', { claudePath: claudePath || undefined, model: model || undefined });
+  }
+
+  async loadKnowledge(connId: string) {
+    this.aiKnowledge[connId] = await rpc('aiKnowledge', { id: connId });
+    return this.aiKnowledge[connId];
+  }
+
+  async saveKnowledge(connId: string, k: Knowledge) {
+    this.aiKnowledge[connId] = await rpc('saveAiKnowledge', { id: connId, knowledge: k });
+  }
+
+  aiChat(connId: string): AiChat {
+    if (!this.aiChats[connId]) this.aiChats[connId] = { messages: [], sessionId: null, jobId: null };
+    return this.aiChats[connId];
+  }
+
+  private saveChats() {
+    // Keep the last messages of each conversation, without the work in progress.
+    const out: Record<string, AiChat> = {};
+    for (const [id, c] of Object.entries(this.aiChats)) {
+      out[id] = { messages: c.messages.filter((m) => !m.running).slice(-60), sessionId: c.sessionId, jobId: null };
+    }
+    persist('sonda.aiChats', out);
+  }
+
+  newAiChat(connId: string) {
+    const c = this.aiChat(connId);
+    if (c.jobId) void this.stopAi(connId);
+    this.aiChats[connId] = { messages: [], sessionId: null, jobId: null };
+    this.saveChats();
+  }
+
+  /** Runs one turn and fills `msg` as the answer arrives. */
+  private async aiRun(
+    connId: string,
+    prompt: string,
+    msg: AiMessage,
+    opts: { sqlOnly?: boolean; sessionId?: string | null; schema?: string | null } = {},
+  ): Promise<{ sessionId: string | null; failed: boolean }> {
+    const schema = opts.schema ?? this.currentSchema(connId);
+    if (this.servers[connId] === undefined) await this.ensureConnected(connId);
+    let jobId: string;
+    try {
+      ({ jobId } = await rpc('aiAsk', { id: connId, schema: schema ?? undefined, prompt, sessionId: opts.sessionId ?? undefined, sqlOnly: opts.sqlOnly }));
+    } catch (e) {
+      msg.events = [{ kind: 'error', text: String((e as Error).message ?? e) }];
+      msg.running = false;
+      return { sessionId: opts.sessionId ?? null, failed: true };
+    }
+    const chat = opts.sqlOnly ? null : this.aiChat(connId);
+    if (chat) chat.jobId = jobId;
+    let from = 0;
+    let sessionId = opts.sessionId ?? null;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 160));
+      let r;
+      try {
+        r = await rpc('aiPoll', { jobId, from });
+      } catch (e) {
+        msg.events = [...(msg.events ?? []), { kind: 'error', text: String((e as Error).message ?? e) }];
+        break;
+      }
+      // The last text keeps growing; the answer resends it from `from`.
+      msg.events = [...(msg.events ?? []).slice(0, from), ...r.events];
+      from = r.next;
+      if (r.sessionId) sessionId = r.sessionId;
+      if (r.done) break;
+    }
+    msg.running = false;
+    if (chat) chat.jobId = null;
+    return { sessionId, failed: (msg.events ?? []).some((e) => e.kind === 'error') };
+  }
+
+  /** The schema the person is looking at for this connection. */
+  currentSchema(connId: string): string | null {
+    const t = this.activeTab;
+    if (t && t.connId === connId) {
+      if (t.kind === 'sql') return this.sqlSchema(t) ?? null;
+      if ('schema' in t && typeof t.schema === 'string') return t.schema;
+    }
+    const list = this.schemas[connId] ?? [];
+    return list.find((s) => !s.system)?.name ?? null;
+  }
+
+  /** Sends a message in the panel's conversation. */
+  async askAi(connId: string, text: string) {
+    const prompt = text.trim();
+    const chat = this.aiChat(connId);
+    if (!prompt || chat.jobId) return;
+    chat.messages.push({ role: 'user', text: prompt, at: Date.now() });
+    chat.messages.push({ role: 'assistant', events: [], running: true, at: Date.now() });
+    const msg = chat.messages[chat.messages.length - 1];
+    const r = await this.aiRun(connId, prompt, msg, { sessionId: chat.sessionId });
+    // A conversation Claude Code no longer has starts over.
+    if (r.failed && chat.sessionId && (msg.events ?? []).some((e) => e.text.includes('Comece uma conversa nova'))) chat.sessionId = null;
+    else chat.sessionId = r.sessionId;
+    this.saveChats();
+  }
+
+  async stopAi(connId: string) {
+    const id = this.aiChats[connId]?.jobId;
+    if (id) await rpc('aiCancel', { jobId: id }).catch(() => {});
+  }
+
+  /** Opens the panel with a query from the editor ready to ask about. */
+  aiAbout(connId: string, sql: string, question = '') {
+    const block = '```sql\n' + sql.trim() + '\n```\n';
+    this.aiDraft[connId] = question ? `${question}\n\n${block}` : `${block}\n`;
+    this.toggleAi(true);
+  }
+
+  /** Asks about a failed statement straight away. */
+  explainError(connId: string, sql: string, error: string) {
+    this.toggleAi(true);
+    void this.askAi(connId, `Este comando deu erro:\n\n\`\`\`sql\n${sql.trim()}\n\`\`\`\n\nErro: ${error}\n\nO que está errado e como corrigir?`);
+  }
+
+  /** Puts SQL from the assistant into the active editor of that connection, or a new one. */
+  useAiSql(connId: string, sql: string, where: 'insert' | 'new') {
+    const t = this.activeTab;
+    if (where === 'insert' && t && t.kind === 'sql' && t.connId === connId) {
+      t.aiInsert = sql;
+      return;
+    }
+    this.newSqlTab(connId, sql, this.currentSchema(connId));
+  }
+
+  /** The editor's `@ai`: writes the SQL for a request. Resolves to the SQL, or null. */
+  async aiSql(connId: string, request: string, schema: string | null): Promise<{ sql: string | null; message: string | null }> {
+    const msg: AiMessage = { role: 'assistant', events: [], running: true, at: Date.now() };
+    await this.aiRun(connId, request, msg, { sqlOnly: true, schema });
+    const text = (msg.events ?? []).filter((e) => e.kind === 'text').map((e) => e.text).join('');
+    const err = (msg.events ?? []).find((e) => e.kind === 'error');
+    return { sql: firstSql(text) ?? (err ? null : text.trim() || null), message: err?.text ?? null };
+  }
+
 }
 
 function loadSettings(): Settings {

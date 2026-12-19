@@ -85,6 +85,15 @@ App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
   linhas de uma tabela nos dois lugares, casadas pela chave primária, com as
   diferenças lado a lado e o SQL de sincronização. O SQL abre no editor e só
   roda quando você mandar.
+- Assistente (Ctrl+J ou "Assistente" no topo): conversa sobre o banco aberto,
+  usando o Claude Code instalado no seu computador, com a conta em que você
+  entrou nele; o uso conta no limite do seu plano e o Sonda nunca vê o login.
+  Cada conexão tem um "conhecimento": pastas (por exemplo, o código que carrega
+  o banco) e notas que a IA lê. Ela também consulta o banco por um servidor do
+  próprio Sonda que só lê: comandos que alteram são recusados e, no PostgreSQL
+  e no MySQL, cada consulta roda numa transação só de leitura. No editor, uma
+  linha `@ai o que você quer` com Ctrl+Enter vira o SQL; o botão "IA" manda o
+  comando sob o cursor para a conversa, e um erro tem "Explicar com a IA".
 - Depurador de PL/pgSQL: no menu de uma função ou procedimento, "Depurar…".
   Você dá os argumentos, a função roda e para na primeira linha; daí dá para
   passar linha a linha (F10), entrar em outra função (F11), continuar até uma
@@ -192,6 +201,12 @@ desktop, modo navegador e protótipo usam o mesmo código de tela.
 - A busca de texto lê cada tabela inteira no banco; em tabelas muito grandes
   ela demora, e dá para parar a qualquer momento.
 - O SQLite abre só arquivos que já existem.
+- **Assistente**: precisa do Claude Code instalado e logado (`claude` num
+  terminal). O que vai para o Claude: as perguntas, as consultas mandadas, os
+  nomes de tabelas e colunas, o resultado das consultas que a IA rodar e os
+  arquivos que ela ler nas pastas de conhecimento. Uma senha digitada só para a
+  sessão (não salva) chega ao servidor do assistente num arquivo temporário,
+  legível só pelo seu usuário e apagado ao ser lido.
 - **Depurador** só funciona em servidores PostgreSQL com a extensão
   pldebugger instalada, `shared_preload_libraries = 'plugin_debugger'` no
   `postgresql.conf` e `CREATE EXTENSION pldbgapi` no banco, com um usuário

@@ -3038,3 +3038,136 @@ END $$",
 
     pg.exec(&id, "DROP SCHEMA dbg_r CASCADE").await;
 }
+
+/// The assistant's database server only reads, even through a function that writes.
+#[tokio::test]
+async fn assistant_database_server_only_reads() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    let id = pg.id.clone();
+    for sql in [
+        "DROP SCHEMA IF EXISTS mcp_teste CASCADE",
+        "CREATE SCHEMA mcp_teste",
+        "CREATE TABLE mcp_teste.rascunho (n int)",
+        "INSERT INTO mcp_teste.rascunho VALUES (1), (2), (3)",
+        "CREATE FUNCTION mcp_teste.apaga() RETURNS int LANGUAGE sql AS 'DELETE FROM mcp_teste.rascunho RETURNING 1'",
+    ] {
+        pg.exec(&id, sql).await;
+    }
+    let mut mcp = sonda_core::mcp::McpDb::new(
+        pg.svc.store_path().to_path_buf(),
+        false,
+        id.clone(),
+        Some("sonda".into()),
+    );
+    let call = |n: i64, name: &str, args: Value| json!({ "jsonrpc": "2.0", "id": n, "method": "tools/call", "params": { "name": name, "arguments": args } });
+    let init = mcp.handle(&json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } })).await.unwrap();
+    assert_eq!(init["result"]["serverInfo"]["name"], "sonda");
+    let tools = mcp
+        .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+        .await
+        .unwrap();
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 4);
+    assert!(mcp
+        .handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+        .await
+        .is_none());
+
+    let r = mcp
+        .handle(&call(
+            2,
+            "run_query",
+            json!({ "sql": "select sum(n) as total from mcp_teste.rascunho" }),
+        ))
+        .await
+        .unwrap();
+    assert!(r["result"]["isError"].is_null(), "{r}");
+    assert!(r["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains('6'));
+
+    // Refused before reaching the server.
+    let r = mcp
+        .handle(&call(
+            3,
+            "run_query",
+            json!({ "sql": "delete from mcp_teste.rascunho" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(r["result"]["isError"], true);
+    let r = mcp
+        .handle(&call(
+            4,
+            "run_query",
+            json!({ "sql": "select 1; delete from mcp_teste.rascunho" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(r["result"]["isError"], true);
+    // Looks like a read, writes through a function: the read-only transaction stops it.
+    let r = mcp
+        .handle(&call(
+            5,
+            "run_query",
+            json!({ "sql": "select mcp_teste.apaga()" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("read-only"),
+        "{r}"
+    );
+    assert_eq!(pg.count(&id, "mcp_teste.rascunho").await, 3);
+
+    let r = mcp
+        .handle(&call(
+            6,
+            "describe_table",
+            json!({ "schema": "mcp_teste", "table": "rascunho" }),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("n integer"),
+        "{r}"
+    );
+    let r = mcp
+        .handle(&call(
+            7,
+            "explain_query",
+            json!({ "sql": "select * from mcp_teste.rascunho" }),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Seq Scan"),
+        "{r}"
+    );
+    let r = mcp
+        .handle(&call(8, "list_tables", json!({ "schema": "mcp_teste" })))
+        .await
+        .unwrap();
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("rascunho"),
+        "{r}"
+    );
+
+    pg.exec(&id, "DROP SCHEMA mcp_teste CASCADE").await;
+}
