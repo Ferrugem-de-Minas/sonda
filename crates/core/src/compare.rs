@@ -482,7 +482,7 @@ fn key_of(cells: &[Value], key: &[usize], cols: &[ColumnInfo]) -> String {
 }
 
 /// Writes the statement that fixes one row: its status, the row, the columns that differ.
-type WriteRow = dyn Fn(RowStatus, &[Value], &[usize]) -> String + Sync;
+type WriteRow<'a> = dyn Fn(RowStatus, &[Value], &[usize]) -> String + Sync + 'a;
 
 struct Compare<'a> {
     cols: Vec<ColumnInfo>,
@@ -490,7 +490,7 @@ struct Compare<'a> {
     target: &'a mut HashMap<String, Vec<Value>>,
     out: &'a mut DataDiff,
     script: &'a mut Vec<String>,
-    write: &'a WriteRow,
+    write: &'a WriteRow<'a>,
 }
 
 impl RowSink for Compare<'_> {
@@ -515,7 +515,7 @@ impl RowSink for Compare<'_> {
                     });
                 }
                 self.script
-                    .push((self.write)(RowStatus::OnlySource, cells, None, &[]));
+                    .push((self.write)(RowStatus::OnlySource, cells, &[]));
             }
             Some(t) => {
                 let diff: Vec<usize> = (0..cells.len())
@@ -537,7 +537,7 @@ impl RowSink for Compare<'_> {
                         });
                     }
                     self.script
-                        .push((self.write)(RowStatus::Changed, cells, Some(&t), &diff));
+                        .push((self.write)(RowStatus::Changed, cells, &diff));
                 }
             }
         }
@@ -652,30 +652,29 @@ pub async fn data(src: &Pool, a: &CompareArg, dst: &Pool) -> Result<DataDiff> {
             .collect::<Vec<_>>()
             .join(" AND ")
     };
-    let write =
-        |status: RowStatus, cells: &[Value], _t: Option<&[Value]>, diff: &[usize]| -> String {
-            match status {
-                RowStatus::OnlySource => format!(
-                    "INSERT INTO {qtable} ({}) VALUES ({})",
-                    qcols.join(", "),
-                    cells
-                        .iter()
-                        .enumerate()
-                        .map(|(i, v)| lit(v, i))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                RowStatus::Changed => format!(
-                    "UPDATE {qtable} SET {} WHERE {}",
-                    diff.iter()
-                        .map(|&i| format!("{} = {}", qcols[i], lit(&cells[i], i)))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    where_key(cells)
-                ),
-                RowStatus::OnlyTarget => format!("DELETE FROM {qtable} WHERE {}", where_key(cells)),
-            }
-        };
+    let write = |status: RowStatus, cells: &[Value], diff: &[usize]| -> String {
+        match status {
+            RowStatus::OnlySource => format!(
+                "INSERT INTO {qtable} ({}) VALUES ({})",
+                qcols.join(", "),
+                cells
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| lit(v, i))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            RowStatus::Changed => format!(
+                "UPDATE {qtable} SET {} WHERE {}",
+                diff.iter()
+                    .map(|&i| format!("{} = {}", qcols[i], lit(&cells[i], i)))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                where_key(cells)
+            ),
+            RowStatus::OnlyTarget => format!("DELETE FROM {qtable} WHERE {}", where_key(cells)),
+        }
+    };
     let mut script: Vec<String> = vec![];
     {
         let mut cmp = Compare {
