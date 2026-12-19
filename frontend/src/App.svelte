@@ -55,7 +55,7 @@
             `-- Bem-vindo ao Sonda. Este é um protótipo com dados de exemplo.\n-- Ctrl+Enter roda o comando sob o cursor; Ctrl+Shift+Enter roda tudo.\n\nselect cidade, count(*) as clientes\nfrom clientes\ngroup by cidade\norder by clientes desc;\n\nselect * from pedidos where status = 'pago' order by total desc limit 200;\n\nupdate clientes set ativo = false where id = 7;\n`,
           );
         }
-      }
+      } else await app.restoreScripts();
     } catch (e) {
       loadError = String((e as Error).message ?? e);
     } finally {

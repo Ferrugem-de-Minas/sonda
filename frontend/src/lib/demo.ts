@@ -231,6 +231,17 @@ function split(sql: string) {
 
 let demoTick = 0;
 
+type DemoScript = { info: { path: string; name: string; folder: string; connId: string | null; favorite: boolean; modified: number; size: number }; text: string };
+const demoScripts = new Map<string, DemoScript>();
+const demoFavorites: { connId: string; schema: string; name: string; kind: string }[] = [];
+function putScript(path: string, text: string, connId: string | null, favorite = false) {
+  const prev = demoScripts.get(path);
+  const [folder, file] = path.includes('/') ? [path.slice(0, path.lastIndexOf('/')), path.slice(path.lastIndexOf('/') + 1)] : ['', path];
+  const info = { path, name: file.replace(/\.sql$/i, ''), folder, connId: connId ?? prev?.info.connId ?? null, favorite: favorite || (prev?.info.favorite ?? false), modified: Date.now(), size: text.length };
+  demoScripts.set(path, { info, text });
+  return info;
+}
+
 export async function demoRpc(method: string, p: Record<string, any>): Promise<unknown> {
   switch (method) {
     case 'listConnections':
@@ -429,6 +440,44 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
         ],
         notes: [],
       };
+    }
+    case 'listScripts':
+      return [...demoScripts.values()].map((x) => x.info).sort((a, b) => b.modified - a.modified);
+    case 'readScript':
+      return demoScripts.get(String(p.path))?.text ?? '';
+    case 'createScript': {
+      const conn = String(p.id);
+      let n = 1;
+      const path = () => `Loja demo/${n === 1 ? 'Script' : `Script-${n}`}.sql`;
+      const names = new Set([...demoScripts.values()].map((x) => x.info.name.toLowerCase()));
+      while (demoScripts.has(path()) || names.has(n === 1 ? 'script' : `script-${n}`)) n++;
+      return putScript(path(), '', conn);
+    }
+    case 'saveScript':
+      return putScript(String(p.path), String(p.text), (p.connId as string) ?? null);
+    case 'renameScript': {
+      const from = demoScripts.get(String(p.from));
+      if (!from) throw new Error('Script não encontrado');
+      demoScripts.delete(String(p.from));
+      const to = String(p.to).endsWith('.sql') ? String(p.to) : `${p.to}.sql`;
+      return putScript(to, from.text, from.info.connId, from.info.favorite);
+    }
+    case 'deleteScript':
+      demoScripts.delete(String(p.path));
+      return null;
+    case 'setScriptMeta': {
+      const x = demoScripts.get(String(p.path));
+      if (!x) throw new Error('Script não encontrado');
+      return putScript(x.info.path, x.text, (p.connId as string) ?? x.info.connId, (p.favorite as boolean) ?? x.info.favorite);
+    }
+    case 'listFavorites':
+      return demoFavorites;
+    case 'setFavorite': {
+      const f = p.favorite as { connId: string; schema: string; name: string; kind: string };
+      const i = demoFavorites.findIndex((x) => x.connId === f.connId && x.schema === f.schema && x.name === f.name);
+      if (i >= 0) demoFavorites.splice(i, 1);
+      if (p.on) demoFavorites.push(f);
+      return [...demoFavorites];
     }
     case 'secretStorage':
       return { keychain: true, problem: null };

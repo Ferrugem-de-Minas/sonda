@@ -195,7 +195,7 @@
       {/if}
       <label class="target" title="Conexão deste editor">
         <span class="dot" style:background={conn?.color ?? 'var(--faint)'}></span>
-        <select bind:value={tab.connId} aria-label="Conexão" disabled={tab.inTransaction}>
+        <select bind:value={tab.connId} aria-label="Conexão" disabled={tab.inTransaction} onchange={() => { const info = app.scripts.find((x) => x.path === tab.scriptPath); if (info) void app.setScriptMeta(info, { connId: tab.connId }); }}>
           {#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
         </select>
       </label>
@@ -224,6 +224,7 @@
           onChange={(v) => {
             if (v !== tab.sql) tab.dirty = true;
             tab.sql = v;
+            app.scriptEdited(tab);
           }}
           onCommand={command}
           onRun={(mode, cursor, sel) => app.run(tab, mode, cursor, sel)}

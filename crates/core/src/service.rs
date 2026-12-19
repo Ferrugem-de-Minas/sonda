@@ -19,6 +19,7 @@ use crate::driver::{self, ExecOptions, Pool, Session};
 use crate::edit::{self, RowChange, SaveResult};
 use crate::export::{self, ExportFormat};
 use crate::model::*;
+use crate::scripts::{Favorite, ScriptInfo};
 use crate::split::{self, Dialect};
 use crate::transfer;
 
@@ -27,6 +28,53 @@ struct Open {
     config: ConnectionConfig,
     /// Kept alive as long as the pool; dropping it closes the forward.
     _tunnel: Option<crate::tunnel::Tunnel>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptPathArg {
+    pub path: String,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveScriptArg {
+    pub path: String,
+    pub text: String,
+    #[serde(default)]
+    #[ts(as = "Option<String>", optional)]
+    pub conn_id: Option<String>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameScriptArg {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptMetaArg {
+    pub path: String,
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub favorite: Option<bool>,
+    #[serde(default)]
+    #[ts(as = "Option<String>", optional)]
+    pub conn_id: Option<String>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SetFavoriteArg {
+    pub favorite: Favorite,
+    pub on: bool,
 }
 
 /// Where the saved passwords are kept, for the connection dialog.
@@ -59,6 +107,8 @@ pub struct Service {
     typed_ssh: std::sync::Mutex<HashMap<String, SshSecrets>>,
     /// Where saved passwords are kept.
     vault: crate::vault::Vault,
+    /// Saved scripts and favourite objects.
+    scripts: crate::scripts::Scripts,
     /// Sessions with a transaction open (manual commit).
     in_transaction: std::sync::Mutex<std::collections::HashSet<String>>,
 }
@@ -297,8 +347,11 @@ impl Service {
                 .join("sonda")
                 .join("connections.json")
         });
+        let scripts =
+            crate::scripts::Scripts::new(store.parent().unwrap_or(std::path::Path::new(".")));
         Self {
             store,
+            scripts,
             open: Mutex::default(),
             sessions: Mutex::default(),
             backends: Default::default(),
@@ -974,6 +1027,38 @@ rpc_methods! {
         s.close(&a.id).await;
         let list: Vec<_> = s.load().into_iter().filter(|c| c.id != a.id).collect();
         s.save_all(&list)?;
+        s.scripts.forget_connection(&a.id)?;
+    }
+    "listScripts" => |s, _a: NoArgs| -> Vec<ScriptInfo> {
+        s.scripts.list()?
+    }
+    "readScript" => |s, a: ScriptPathArg| -> String {
+        s.scripts.read(&a.path)?
+    }
+    "saveScript" => |s, a: SaveScriptArg| -> ScriptInfo {
+        s.scripts.save(&a.path, &a.text, a.conn_id.as_deref())?
+    }
+    "createScript" => |s, a: IdArg| -> ScriptInfo {
+        let folder = s.find(&a.id).map(|c| c.name).unwrap_or_else(|_| "Scripts".into());
+        s.scripts.create(&a.id, &folder)?
+    }
+    "renameScript" => |s, a: RenameScriptArg| -> ScriptInfo {
+        s.scripts.rename(&a.from, &a.to)?
+    }
+    "deleteScript" => |s, a: ScriptPathArg| -> () {
+        s.scripts.delete(&a.path)?
+    }
+    "setScriptMeta" => |s, a: ScriptMetaArg| -> ScriptInfo {
+        s.scripts.set_meta(&a.path, a.favorite, a.conn_id.as_deref())?
+    }
+    "scriptsFolder" => |s, _a: NoArgs| -> String {
+        s.scripts.root().display().to_string()
+    }
+    "listFavorites" => |s, _a: NoArgs| -> Vec<Favorite> {
+        s.scripts.favorites()
+    }
+    "setFavorite" => |s, a: SetFavoriteArg| -> Vec<Favorite> {
+        s.scripts.set_favorite(a.favorite, a.on)?
     }
     "testConnection" => |s, cfg: ConnectionConfig| -> ServerInfo {
         s.test_connection(cfg).await?
