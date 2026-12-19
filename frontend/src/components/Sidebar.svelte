@@ -5,6 +5,7 @@
   import type { DbUser } from '../lib/generated/DbUser';
   import Icon from './Icon.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
+  import ScriptsPanel from './ScriptsPanel.svelte';
 
   const GROUPS: { kinds: string[]; label: string; icon: string }[] = [
     { kinds: ['table', 'partitioned'], label: 'Tabelas', icon: 'table' },
@@ -261,6 +262,7 @@
       }
     }
     items.push('-');
+    items.push({ label: app.isFavorite(c.id, schema, o.name) ? 'Tirar dos favoritos' : 'Adicionar aos favoritos', icon: 'star', action: () => app.toggleFavorite(c.id, schema, o.name, o.kind) });
     items.push({ label: 'Copiar nome', icon: 'copy', action: () => navigator.clipboard?.writeText(q).catch(() => {}) });
     if (o.kind === 'matview' && c.driver === 'postgres')
       items.push({ label: 'Atualizar view materializada', icon: 'refresh', action: () => app.newSqlTab(c.id, `REFRESH MATERIALIZED VIEW ${q};`, schema) });
@@ -323,15 +325,22 @@
 </script>
 
 <aside class="side">
+  <div class="views" role="tablist" aria-label="Painel lateral">
+    <button role="tab" aria-selected={app.sideView === 'tree'} class:on={app.sideView === 'tree'} onclick={() => app.setSideView('tree')}><Icon name="db" size={13} />Conexões</button>
+    <button role="tab" aria-selected={app.sideView === 'scripts'} class:on={app.sideView === 'scripts'} onclick={() => app.setSideView('scripts')}><Icon name="script" size={13} />Scripts</button>
+  </div>
   <div class="top">
     <div class="search">
       <Icon name="search" size={14} />
-      <input class="input" placeholder="Filtrar objetos" bind:value={app.filter} aria-label="Filtrar objetos" />
+      <input class="input" placeholder={app.sideView === 'scripts' ? 'Filtrar scripts' : 'Filtrar objetos'} bind:value={app.filter} aria-label={app.sideView === 'scripts' ? 'Filtrar scripts' : 'Filtrar objetos'} />
       {#if app.filter}<button class="clear" aria-label="Limpar filtro" onclick={() => (app.filter = '')}><Icon name="close" size={12} /></button>{/if}
     </div>
-    <button class="btn icon ghost" title="Nova conexão" aria-label="Nova conexão" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" /></button>
+    {#if app.sideView === 'tree'}<button class="btn icon ghost" title="Nova conexão" aria-label="Nova conexão" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" /></button>{/if}
   </div>
 
+  {#if app.sideView === 'scripts'}
+    <ScriptsPanel />
+  {:else}
   <div class="tree scroll-thin" role="tree">
     {#if app.connections.length === 0}
       <div class="first">
@@ -365,6 +374,30 @@
       {/if}
 
       {#if open}
+        {@const favs = app.favorites.filter((f) => f.connId === c.id && (!filter || f.name.toLowerCase().includes(filter)))}
+        {#if favs.length}
+          {@const fk = `f:${c.id}`}
+          {@const fOpen = app.expanded[fk] ?? true}
+          <div class="node lvl1" role="treeitem" aria-selected="false" aria-expanded={fOpen}>
+            <button class="row" onclick={() => toggle(fk, !fOpen)}>
+              <span class="chev" class:open={fOpen}><Icon name="chevron" size={12} /></span>
+              <span class="ico fav"><Icon name="star" size={14} /></span>
+              <span class="name">Favoritos</span>
+              <span class="count">{favs.length}</span>
+            </button>
+          </div>
+          {#if fOpen}
+            {#each favs as f (f.schema + '.' + f.name)}
+              <div class="node lvl2" role="treeitem" aria-selected="false">
+                <button class="row" onclick={() => app.openTable(c.id, f.schema, f.name, f.kind)} oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY, items: [{ label: 'Abrir', icon: 'table', action: () => app.openTable(c.id, f.schema, f.name, f.kind) }, { label: 'Tirar dos favoritos', icon: 'star', action: () => app.toggleFavorite(c.id, f.schema, f.name, f.kind) }] }; }} title="{f.schema}.{f.name}">
+                  <span class="chev hide"><Icon name="chevron" size={12} /></span>
+                  <span class="ico k-{f.kind}"><Icon name={f.kind === 'system' ? 'table' : f.kind} size={14} /></span>
+                  <span class="name">{f.name}<span class="note">{f.schema}</span></span>
+                </button>
+              </div>
+            {/each}
+          {/if}
+        {/if}
         {#each (app.schemas[c.id] ?? []).filter((s) => app.showSystem || !s.system) as s (s.name)}
           {@const sk = `s:${c.id}|${s.name}`}
           {@const sOpen = app.expanded[sk] || (!!filter && !!objectsOf(c.id, s.name))}
@@ -473,6 +506,7 @@
       {/if}
     {/each}
   </div>
+  {/if}
 </aside>
 
 {#if menu}<ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />{/if}
@@ -484,6 +518,46 @@
     height: 100%;
     background: var(--panel);
     border-right: 1px solid var(--line);
+  }
+  .views {
+    display: flex;
+    gap: 2px;
+    margin: 10px 10px 0;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--line-soft);
+  }
+  .views button {
+    all: unset;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 24px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+  .views button:hover {
+    color: var(--ink-2);
+  }
+  .views button.on {
+    background: var(--panel-3);
+    color: var(--ink);
+    box-shadow: 0 1px 0 var(--line);
+  }
+  .views button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .views button {
+      transition: none;
+    }
   }
   .top {
     display: flex;
@@ -630,6 +704,12 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .ico.fav {
+    color: var(--yellow);
+  }
+  .ico.fav :global(path) {
+    fill: color-mix(in srgb, var(--yellow) 35%, transparent);
   }
   .note {
     margin-left: 6px;

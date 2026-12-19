@@ -65,6 +65,11 @@ App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
   já filtrada.
 - A árvore também mostra triggers e extensões do PostgreSQL, eventos
   agendados do MySQL e as contas do servidor.
+- Scripts salvos: o que você digita no editor SQL vira um arquivo `.sql`
+  numa pasta por conexão, salvo enquanto você digita, e os scripts abertos
+  voltam quando o Sonda abre de novo. O painel Scripts lista, renomeia, move
+  entre pastas, marca favoritos e exclui. Tabelas e views também podem ir
+  para os Favoritos de cada conexão na árvore.
 - Aparência: oito temas (Noite, Dia, Grafite, Floresta, Ameixa, Papel, Areia e
   Alto contraste) ou automático pelo sistema, tamanho do texto do editor e da
   grade e densidade das linhas, em Ctrl+, ou na engrenagem.

@@ -3,6 +3,8 @@ import type { Cell, ConnectionConfig, ObjectInfo, SavedConnection, ResultSet, Sc
 import type { ExportFormat } from './generated/ExportFormat';
 import type { TableDesign } from './generated/TableDesign';
 import type { ErModel } from './generated/ErModel';
+import type { ScriptInfo } from './generated/ScriptInfo';
+import type { Favorite } from './generated/Favorite';
 import { DEFAULT_THEME } from './themes';
 
 export interface SqlTab {
@@ -24,6 +26,10 @@ export interface SqlTab {
   filePath: string | null;
   /** The text differs from the file. */
   dirty: boolean;
+  /** Saved script this tab writes to as you type (relative to the scripts folder). */
+  scriptPath: string | null;
+  /** Text last written to the script. */
+  savedText: string;
   /** Plan of the last "Explicar". */
   plan: { statement: string; dialect: string; result: ResultSet } | null;
 }
@@ -188,6 +194,10 @@ class AppState {
   expanded = $state<Record<string, boolean>>({});
   showSystem = $state(false);
   filter = $state('');
+  /** What the side panel shows. */
+  sideView = $state<'tree' | 'scripts'>(store('sonda.sideView', 'tree'));
+  scripts = $state<ScriptInfo[]>([]);
+  favorites = $state<Favorite[]>([]);
 
   tabs = $state<Tab[]>([]);
   activeTabId = $state<string | null>(null);
@@ -250,6 +260,159 @@ class AppState {
 
   async loadConnections() {
     this.connections = await rpc('listConnections');
+    void this.loadFavorites();
+  }
+
+  // ------------------------------------------------------------ scripts and favourites
+
+  setSideView(v: 'tree' | 'scripts') {
+    this.sideView = v;
+    persist('sonda.sideView', v);
+    if (v === 'scripts') void this.loadScripts();
+  }
+
+  async loadScripts() {
+    try {
+      this.scripts = await rpc('listScripts');
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
+  async loadFavorites() {
+    try {
+      this.favorites = await rpc('listFavorites');
+    } catch {
+      /* the list just stays empty */
+    }
+  }
+
+  isFavorite(connId: string, schema: string, name: string) {
+    return this.favorites.some((f) => f.connId === connId && f.schema === schema && f.name === name);
+  }
+
+  async toggleFavorite(connId: string, schema: string, name: string, kind: string) {
+    const on = !this.isFavorite(connId, schema, name);
+    try {
+      this.favorites = await rpc('setFavorite', { favorite: { connId, schema, name, kind }, on });
+      this.notify(on ? `${name} nos favoritos` : `${name} saiu dos favoritos`, 'ok');
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
+  private scriptTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private scriptQueue = new Map<string, Promise<void>>();
+
+  /** Every edit of a SQL tab lands here; the script is written shortly after typing stops. */
+  scriptEdited(tab: SqlTab) {
+    if (tab.filePath) return;
+    clearTimeout(this.scriptTimers.get(tab.id));
+    this.scriptTimers.set(tab.id, setTimeout(() => void this.flushScript(tab), 600));
+  }
+
+  /** Writes the tab's text to its script, creating the script on the first text. */
+  flushScript(tab: SqlTab): Promise<void> {
+    clearTimeout(this.scriptTimers.get(tab.id));
+    this.scriptTimers.delete(tab.id);
+    const run = async () => {
+      if (tab.filePath || tab.sql === tab.savedText) return;
+      if (!tab.scriptPath) {
+        if (!tab.sql.trim()) return;
+        const created = await rpc('createScript', { id: tab.connId });
+        tab.scriptPath = created.path;
+        tab.title = created.name;
+      }
+      const text = tab.sql;
+      const info = await rpc('saveScript', { path: tab.scriptPath, text, connId: tab.connId });
+      tab.savedText = text;
+      this.upsertScript(info);
+      this.rememberOpenScripts();
+    };
+    const next = (this.scriptQueue.get(tab.id) ?? Promise.resolve()).then(run).catch((e) => {
+      this.notify(`Não deu para salvar o script: ${String((e as Error).message ?? e)}`, 'error');
+    });
+    this.scriptQueue.set(tab.id, next);
+    return next;
+  }
+
+  private upsertScript(info: ScriptInfo) {
+    const i = this.scripts.findIndex((x) => x.path === info.path);
+    if (i >= 0) this.scripts[i] = info;
+    else this.scripts.unshift(info);
+  }
+
+  private rememberOpenScripts() {
+    const open = this.tabs.filter((t): t is SqlTab => t.kind === 'sql' && !!t.scriptPath).map((t) => t.scriptPath!);
+    persist('sonda.openScripts', open);
+  }
+
+  /** Opens a saved script, or shows the tab that already has it. */
+  async openScript(info: ScriptInfo, activate = true) {
+    const open = this.tabs.find((t) => t.kind === 'sql' && t.scriptPath === info.path);
+    if (open) {
+      if (activate) this.activeTabId = open.id;
+      return open as SqlTab;
+    }
+    try {
+      const text = await rpc('readScript', { path: info.path });
+      const connId = info.connId && this.conn(info.connId) ? info.connId : (this.activeConnId ?? this.connections[0]?.id ?? null);
+      const before = this.activeTabId;
+      const tab = this.newSqlTab(connId, text);
+      if (!tab) return;
+      const live = this.tabs.find((t) => t.id === tab.id) as SqlTab;
+      live.scriptPath = info.path;
+      live.savedText = text;
+      live.title = info.name;
+      if (!activate) this.activeTabId = before;
+      this.rememberOpenScripts();
+      return live;
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
+  /** Reopens the scripts that were open when the app last closed. */
+  async restoreScripts() {
+    const paths = store<string[]>('sonda.openScripts', []);
+    if (!paths.length) return;
+    await this.loadScripts();
+    for (const p of paths) {
+      const info = this.scripts.find((x) => x.path === p);
+      if (info) await this.openScript(info, false);
+    }
+    if (!this.activeTabId) this.activeTabId = this.tabs[0]?.id ?? null;
+  }
+
+  async renameScript(info: ScriptInfo, to: string) {
+    try {
+      const r = await rpc('renameScript', { from: info.path, to });
+      this.scripts = this.scripts.map((x) => (x.path === info.path ? r : x));
+      for (const t of this.tabs) if (t.kind === 'sql' && t.scriptPath === info.path) { t.scriptPath = r.path; t.title = r.name; }
+      this.rememberOpenScripts();
+      return r;
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
+  async deleteScript(info: ScriptInfo) {
+    try {
+      await rpc('deleteScript', { path: info.path });
+      this.scripts = this.scripts.filter((x) => x.path !== info.path);
+      for (const t of this.tabs) if (t.kind === 'sql' && t.scriptPath === info.path) { t.scriptPath = null; t.savedText = ''; }
+      this.rememberOpenScripts();
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
+  async setScriptMeta(info: ScriptInfo, meta: { favorite?: boolean; connId?: string }) {
+    try {
+      this.upsertScript(await rpc('setScriptMeta', { path: info.path, ...meta }));
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    }
   }
 
   async saveConnection(cfg: ConnectionConfig) {
@@ -370,6 +533,8 @@ class AppState {
       inTransaction: false,
       filePath: null,
       dirty: false,
+      scriptPath: null,
+      savedText: '',
       plan: null,
     };
     this.tabs.push(tab);
@@ -578,9 +743,23 @@ class AppState {
     if (i < 0) return;
     const t = this.tabs[i];
     if (t.kind === 'sql') void rpc('closeSession', { id: t.connId, session: t.id }).catch(() => {});
+    if (t.kind === 'sql' && !t.filePath) {
+      // A script closed empty is thrown away; anything else is written now.
+      if (t.scriptPath && !t.sql.trim()) {
+        clearTimeout(this.scriptTimers.get(t.id));
+        this.scriptTimers.delete(t.id);
+        const path = t.scriptPath;
+        t.scriptPath = null;
+        void (this.scriptQueue.get(t.id) ?? Promise.resolve()).then(async () => {
+          await rpc('deleteScript', { path }).catch(() => {});
+          this.scripts = this.scripts.filter((x) => x.path !== path);
+        });
+      } else void this.flushScript(t);
+    }
     if (t.kind === 'sessions') void rpc('closeSession', { id: t.connId, session: t.id }).catch(() => {});
     this.tabs.splice(i, 1);
     if (this.activeTabId === id) this.activeTabId = this.tabs[Math.min(i, this.tabs.length - 1)]?.id ?? null;
+    this.rememberOpenScripts();
   }
 
   // ------------------------------------------------------------ queries
