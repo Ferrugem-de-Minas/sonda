@@ -100,7 +100,7 @@ pub struct DebugState {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum DebugStep {
@@ -342,10 +342,7 @@ impl Debugger {
                 cols: vec![],
                 rows: vec![],
             };
-            target
-                .run_simple("BEGIN")
-                .await
-                .map_err(|e| format!("{e:#}"))?;
+            target.run_simple("BEGIN").await.map_err(|e| plain(&e))?;
             let r = target.export(&call, &mut sink).await;
             let end = if keep && r.is_ok() {
                 "COMMIT"
@@ -355,7 +352,7 @@ impl Debugger {
             let _ = target.run_simple(end).await;
             match r {
                 Ok(_) => Ok((sink.cols, sink.rows)),
-                Err(e) => Err(format!("{e:#}")),
+                Err(e) => Err(plain(&e)),
             }
         });
         let mut d = Debugger {
@@ -452,7 +449,35 @@ impl Debugger {
             DebugStep::Continue => "pldbg_continue",
         };
         let sql = format!("SELECT func::bigint, linenumber FROM {f}({})", self.session);
-        match self.proxy_wait(&sql).await? {
+        let mut waited = self.proxy_wait(&sql).await?;
+        // pldebugger keeps a caller in stepping mode after a step into, so
+        // "continue" would stop on the caller's next line. Continue means
+        // "to a breakpoint or the end": go on until it is one.
+        if how == DebugStep::Continue {
+            for _ in 0..10_000 {
+                if !matches!(waited, Waited::Row(ref r) if !r.is_empty() && !r[0].is_null()) {
+                    break;
+                }
+                // The answer's line number is off by one; the stack's is not.
+                let top = one(
+                    &mut self.proxy,
+                    &format!(
+                        "SELECT func::bigint, linenumber FROM pldbg_get_stack({}) ORDER BY level LIMIT 1",
+                        self.session
+                    ),
+                )
+                .await?;
+                let (Some(oid), Some(line)) = (top.first().and_then(int), top.get(1).and_then(int))
+                else {
+                    break;
+                };
+                if oid == i64::from(self.oid) && self.breakpoints.contains(&(line as i32)) {
+                    break;
+                }
+                waited = self.proxy_wait(&sql).await?;
+            }
+        }
+        match waited {
             Waited::Target(r) => Ok(self.ended(id, r).await),
             Waited::Row(row) if row.is_empty() || row[0].is_null() => {
                 // The proxy answered nothing: the target ended; collect it.
@@ -572,7 +597,7 @@ impl Debugger {
         let r = one(
             &mut self.proxy,
             &format!(
-                "SELECT pldbg_deposit_value({s}, {}, 0, {})",
+                "SELECT pldbg_deposit_value({s}, {}, -1, {})",
                 string_literal(name, Dialect::Postgres),
                 string_literal(value, Dialect::Postgres)
             ),
@@ -605,6 +630,16 @@ impl Debugger {
 enum Waited {
     Row(Vec<Value>),
     Target(TargetResult),
+}
+
+/// The server's own words for an error, without the driver's wrapping.
+fn plain(e: &anyhow::Error) -> String {
+    for cause in e.chain() {
+        if let Some(sqlx::Error::Database(d)) = cause.downcast_ref::<sqlx::Error>() {
+            return d.message().to_string();
+        }
+    }
+    e.to_string()
 }
 
 #[cfg(test)]

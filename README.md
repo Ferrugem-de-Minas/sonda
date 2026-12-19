@@ -147,6 +147,14 @@ para paginação; no ClickHouse, `UInt64` e `Int128` nos extremos, `nan`, `Map`,
 banco com espaço no nome. O teste de SQLite roda sempre, porque não precisa de
 servidor.
 
+O depurador tem um teste à parte, que precisa de um PostgreSQL com a extensão
+pldebugger (`shared_preload_libraries = 'plugin_debugger'`) na porta 55434,
+usuário e senha `sonda`, banco `loja`:
+
+```sh
+SONDA_TEST_DEBUGGER=1 cargo test -p sonda-core --test databases debugger_steps -- --test-threads=1
+```
+
 ## Estrutura
 
 | Pasta | O que tem |
