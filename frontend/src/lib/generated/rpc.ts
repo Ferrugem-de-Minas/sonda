@@ -1,6 +1,7 @@
 // Gerado pelo Rust (crates/core/src/service.rs). Não edite: rode `cargo test -p sonda-core`.
 
 import type { ChangeUserArg } from './ChangeUserArg';
+import type { CompareArg } from './CompareArg';
 import type { ConnectionConfig } from './ConnectionConfig';
 import type { ConvertImportArg } from './ConvertImportArg';
 import type { Converted } from './Converted';
@@ -8,6 +9,7 @@ import type { CopyArg } from './CopyArg';
 import type { CopyTableResult } from './CopyTableResult';
 import type { CsvPreview } from './CsvPreview';
 import type { CsvPreviewArg } from './CsvPreviewArg';
+import type { DataDiff } from './DataDiff';
 import type { DataHit } from './DataHit';
 import type { DesignArg } from './DesignArg';
 import type { DesignResult } from './DesignResult';
@@ -30,6 +32,7 @@ import type { SaveResult } from './SaveResult';
 import type { SaveScriptArg } from './SaveScriptArg';
 import type { SavedConnection } from './SavedConnection';
 import type { SchemaArg } from './SchemaArg';
+import type { SchemaDiff } from './SchemaDiff';
 import type { SchemaInfo } from './SchemaInfo';
 import type { ScriptInfo } from './ScriptInfo';
 import type { ScriptMetaArg } from './ScriptMetaArg';
@@ -91,6 +94,8 @@ export interface RpcMethods {
   convertImport: { params: ConvertImportArg; result: Converted };
   importCsv: { params: ImportArg; result: TransferResult };
   copyTables: { params: CopyArg; result: Array<CopyTableResult> };
+  compareSchemas: { params: CompareArg; result: SchemaDiff };
+  compareData: { params: CompareArg; result: DataDiff };
   listTasks: { params: NoArgs; result: Array<Task> };
   saveTask: { params: Task; result: Task };
   deleteTask: { params: IdArg; result: null };

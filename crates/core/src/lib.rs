@@ -2,6 +2,7 @@
 //! desktop app (Tauri) and the web server.
 
 pub mod admin;
+pub mod compare;
 pub mod design;
 pub mod driver;
 pub mod edit;

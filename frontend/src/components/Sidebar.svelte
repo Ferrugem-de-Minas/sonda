@@ -255,6 +255,7 @@
       if (writable && !c.readOnly && o.kind !== 'foreign')
         items.push({ label: 'Importar CSV, JSON ou Excel…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: o.name }) });
       items.push({ label: 'Copiar para outra conexão…', icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [o.name] }) });
+      if (o.kind === 'table' || o.kind === 'partitioned') items.push({ label: 'Comparar dados com…', icon: 'compare', action: () => app.openCompare(c.id, schema, o.name) });
     } else {
       items.push({ label: 'Ver definição', icon: 'braces', action: () => app.openTable(c.id, schema, o.name, o.kind) });
       if ((o.kind === 'function' || o.kind === 'procedure') && !c.readOnly && c.driver !== 'sqlite') {
@@ -316,6 +317,7 @@
         ...(c.readOnly ? [] : [{ label: 'Nova tabela…', icon: 'table', action: () => app.openDesign(c.id, schema, null) }]),
         ...(c.readOnly ? [] : [{ label: 'Importar arquivo para nova tabela…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
         { label: 'Copiar tabelas…', icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [] }) },
+        { label: 'Comparar com outro esquema…', icon: 'compare', action: () => app.openCompare(c.id, schema) },
         { label: 'Fazer backup…', icon: 'save', action: () => app.openAdmin(c.id, 'backup', schema) },
         { label: 'Atualizar', icon: 'refresh', action: () => app.loadObjects(c.id, schema, true) },
         { label: 'Copiar nome', icon: 'copy', action: () => navigator.clipboard?.writeText(schema).catch(() => {}) },
