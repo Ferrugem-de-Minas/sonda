@@ -7,7 +7,7 @@
 use std::io::Write;
 
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
@@ -15,7 +15,7 @@ use crate::driver::{quote_ident, RowSink};
 use crate::model::{ColumnInfo, ValueKind};
 use crate::split::Dialect;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, TS)]
 #[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum ExportFormat {

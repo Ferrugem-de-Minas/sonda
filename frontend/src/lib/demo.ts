@@ -233,6 +233,8 @@ let demoTick = 0;
 
 type DemoScript = { info: { path: string; name: string; folder: string; connId: string | null; favorite: boolean; modified: number; size: number }; text: string };
 const demoScripts = new Map<string, DemoScript>();
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const demoTasks: any[] = [];
 const demoFavorites: { connId: string; schema: string; name: string; kind: string }[] = [];
 function putScript(path: string, text: string, connId: string | null, favorite = false) {
   const prev = demoScripts.get(path);
@@ -478,6 +480,34 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
       if (i >= 0) demoFavorites.splice(i, 1);
       if (p.on) demoFavorites.push(f);
       return [...demoFavorites];
+    }
+    case 'listTasks':
+      return demoTasks;
+    case 'saveTask': {
+      const t = { ...(p as Record<string, any>) };
+      if (!t.id) t.id = `t${demoTasks.length + 1}`;
+      const i = demoTasks.findIndex((x) => x.id === t.id);
+      if (i >= 0) {
+        t.runs = demoTasks[i].runs;
+        demoTasks[i] = t;
+      } else {
+        t.runs = [];
+        demoTasks.push(t);
+      }
+      return t;
+    }
+    case 'deleteTask': {
+      const i = demoTasks.findIndex((x) => x.id === p.id);
+      if (i >= 0) demoTasks.splice(i, 1);
+      return null;
+    }
+    case 'runTask': {
+      await wait(500);
+      const t = demoTasks.find((x) => x.id === p.id);
+      const file = t?.job?.copy ? null : `${t?.folder}/${String(t?.fileName ?? '').replaceAll('{data}', String(p.stamp).split(' ')[0]).replaceAll('{hora}', String(p.stamp).split(' ')[1] ?? '')}`;
+      const run = { at: Date.now(), ms: 480, ok: true, message: t?.job?.copy ? '2 tabelas e 1.240 linhas copiadas' : t?.job?.backup ? '6 tabelas e 41.301 linhas' : '312 linhas exportadas', file, scheduled: !!p.scheduled };
+      t?.runs.unshift(run);
+      return run;
     }
     case 'secretStorage':
       return { keychain: true, problem: null };

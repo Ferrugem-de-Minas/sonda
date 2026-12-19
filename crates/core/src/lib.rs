@@ -12,6 +12,7 @@ pub mod scripts;
 pub mod search;
 pub mod service;
 pub mod split;
+pub mod tasks;
 pub mod transfer;
 pub mod tunnel;
 pub mod vault;

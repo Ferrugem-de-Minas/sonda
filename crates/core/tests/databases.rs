@@ -2421,3 +2421,98 @@ async fn the_tree_lists_triggers_events_and_extensions() {
     );
     my.run("drop event ev_arvore", no_schema()).await;
 }
+
+// ---------------------------------------------------------------- tasks
+
+#[tokio::test]
+async fn saved_tasks_export_back_up_and_copy() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    // The copy goes to SQLite, in a file of its own.
+    let lite_file = temp_dir().join("destino.db");
+    std::fs::File::create(&lite_file).unwrap();
+    let lite = pg
+        .svc
+        .call(
+            "saveConnection",
+            json!({ "id": "", "name": "lite", "driver": "sqlite", "file": lite_file, "savePassword": false }),
+        )
+        .await
+        .unwrap();
+    let lite_id = lite["id"].as_str().unwrap().to_string();
+    pg.svc
+        .call("connect", json!({ "id": lite_id }))
+        .await
+        .unwrap();
+
+    let out = temp_dir().join("saidas");
+    let save = |body: Value| {
+        let svc = &pg.svc;
+        async move { svc.call("saveTask", body).await.unwrap() }
+    };
+    let export = save(json!({
+        "id": "", "name": "Clientes", "folder": out, "fileName": "clientes-{data}_{hora}.csv",
+        "job": { "export": { "id": pg.id, "sql": "select id, nome from loja.clientes order by id limit 5", "format": "csv" } }
+    }))
+    .await;
+    let backup = save(json!({
+        "id": "", "name": "Backup", "folder": out, "fileName": "loja-{data}.sql",
+        "job": { "backup": { "id": pg.id, "schema": "loja", "tables": ["produtos"], "code": false } }
+    }))
+    .await;
+    let copy = save(json!({
+        "id": "", "name": "Copiar produtos",
+        "job": { "copy": { "sourceId": pg.id, "sourceSchema": "loja", "tables": ["produtos"], "targetId": lite_id, "targetSchema": "main", "mode": "create" } }
+    }))
+    .await;
+
+    let run = |id: Value| {
+        let svc = &pg.svc;
+        async move {
+            svc.call("runTask", json!({ "id": id, "stamp": "2026-12-18 21-30" }))
+                .await
+                .unwrap()
+        }
+    };
+    let r = run(export["id"].clone()).await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(r["message"], json!("5 linhas exportadas"));
+    let file = out.join("clientes-2026-12-18_21-30.csv");
+    assert_eq!(r["file"], json!(file.display().to_string()));
+    let csv = std::fs::read_to_string(&file).unwrap();
+    assert!(csv.starts_with("id,nome"), "{csv}");
+    assert_eq!(csv.lines().count(), 6);
+
+    let r = run(backup["id"].clone()).await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(r["message"], json!("1 tabela e 300 linhas"));
+    let sql = std::fs::read_to_string(out.join("loja-2026-12-18.sql")).unwrap();
+    assert!(sql.contains("CREATE TABLE") && sql.contains("INSERT INTO"));
+
+    let r = run(copy["id"].clone()).await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(r["message"], json!("1 tabela e 300 linhas copiadas"));
+    // A second run fails (the table exists) and says why; both stay in the history.
+    let r = run(copy["id"].clone()).await;
+    assert_eq!(r["ok"], json!(false), "{r}");
+    assert!(r["message"].as_str().unwrap().contains("produtos"), "{r}");
+    let list = pg.svc.call("listTasks", json!({})).await.unwrap();
+    let saved = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == copy["id"])
+        .unwrap();
+    assert_eq!(saved["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(saved["runs"][0]["ok"], json!(false), "newest first");
+
+    // Removing the target connection removes the copy task.
+    pg.svc
+        .call("deleteConnection", json!({ "id": lite_id }))
+        .await
+        .unwrap();
+    let list = pg.svc.call("listTasks", json!({})).await.unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 2);
+}

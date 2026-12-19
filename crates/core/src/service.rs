@@ -33,6 +33,31 @@ struct Open {
 #[derive(Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
+pub struct RunTaskArg {
+    pub id: String,
+    /// Local date and time of the run, `YYYY-MM-DD HH-MM`, for the file name.
+    pub stamp: String,
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub scheduled: bool,
+}
+
+/// "1 linha", "1.234 linhas".
+fn plural(n: u64, one: &str, many: &str) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    format!("{out} {}", if n == 1 { one } else { many })
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct ScriptPathArg {
     pub path: String,
 }
@@ -109,6 +134,8 @@ pub struct Service {
     vault: crate::vault::Vault,
     /// Saved scripts and favourite objects.
     scripts: crate::scripts::Scripts,
+    /// Saved exports, backups and copies.
+    tasks: crate::tasks::Tasks,
     /// Sessions with a transaction open (manual commit).
     in_transaction: std::sync::Mutex<std::collections::HashSet<String>>,
 }
@@ -218,7 +245,7 @@ pub struct DesignArg {
 
 /// What to export. The desktop app adds the file path; the web mode sends
 /// the file back as a download.
-#[derive(Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields = nullable)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportArg {
@@ -279,7 +306,7 @@ pub struct ChangeUserArg {
     pub dry_run: bool,
 }
 
-#[derive(Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct DumpArg {
@@ -349,9 +376,11 @@ impl Service {
         });
         let scripts =
             crate::scripts::Scripts::new(store.parent().unwrap_or(std::path::Path::new(".")));
+        let tasks = crate::tasks::Tasks::new(store.parent().unwrap_or(std::path::Path::new(".")));
         Self {
             store,
             scripts,
+            tasks,
             open: Mutex::default(),
             sessions: Mutex::default(),
             backends: Default::default(),
@@ -908,6 +937,148 @@ impl Service {
             .map_err(plain_error)
     }
 
+    pub async fn copy_tables(
+        &self,
+        a: &transfer::CopyArg,
+    ) -> Result<Vec<transfer::CopyTableResult>> {
+        let src = self.pool(&a.source_id).await?;
+        let dst = self.pool(&a.target_id).await?;
+        if dst.config.read_only && !a.dry_run {
+            return Err(anyhow!(
+                "A conexão de destino é somente leitura: nada foi copiado."
+            ));
+        }
+        let mut out = vec![];
+        for t in &a.tables {
+            let result = transfer::copy_table(&src.pool, &dst.pool, a, t).await;
+            out.push(transfer::CopyTableResult {
+                table: t.clone(),
+                result,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Runs a saved task now and keeps the outcome in its history.
+    /// `stamp` is the local date and time, `YYYY-MM-DD HH-MM`.
+    pub async fn run_task(
+        &self,
+        id: &str,
+        stamp: &str,
+        scheduled: bool,
+    ) -> Result<crate::tasks::TaskRun> {
+        use std::io::BufWriter;
+        let task = self.tasks.get(id)?;
+        let started = std::time::Instant::now();
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let target = || -> Result<PathBuf> {
+            let dir = PathBuf::from(task.folder.trim());
+            std::fs::create_dir_all(&dir)
+                .with_context(|| format!("Não deu para usar a pasta {}", dir.display()))?;
+            Ok(dir.join(crate::tasks::file_name(&task.file_name, stamp)))
+        };
+        let outcome: Result<(String, Option<String>)> = async {
+            if let Some(e) = &task.job.export {
+                let path = target()?;
+                let f = std::fs::File::create(&path)
+                    .with_context(|| format!("Não deu para criar {}", path.display()))?;
+                match self.export(e, BufWriter::new(f)).await {
+                    Ok(rows) => Ok((
+                        format!("{} exportadas", plural(rows, "linha", "linhas")),
+                        Some(path.display().to_string()),
+                    )),
+                    Err(err) => {
+                        let _ = std::fs::remove_file(&path);
+                        Err(err)
+                    }
+                }
+            } else if let Some(b) = &task.job.backup {
+                let path = target()?;
+                let f = std::fs::File::create(&path)
+                    .with_context(|| format!("Não deu para criar {}", path.display()))?;
+                match self.dump(b, BufWriter::new(f)).await {
+                    Ok(sum) => {
+                        let mut m = format!(
+                            "{} e {}",
+                            plural(sum.tables as u64, "tabela", "tabelas"),
+                            plural(sum.rows, "linha", "linhas")
+                        );
+                        if !sum.notes.is_empty() {
+                            m.push_str(&format!(
+                                " ({})",
+                                plural(sum.notes.len() as u64, "aviso", "avisos")
+                            ));
+                        }
+                        Ok((m, Some(path.display().to_string())))
+                    }
+                    Err(err) => {
+                        let _ = std::fs::remove_file(&path);
+                        Err(err)
+                    }
+                }
+            } else if let Some(c) = &task.job.copy {
+                let mut c = c.clone();
+                c.dry_run = false;
+                let results = self.copy_tables(&c).await?;
+                let failed: Vec<_> = results
+                    .iter()
+                    .filter(|r| r.result.error.is_some())
+                    .collect();
+                let rows: u64 = results.iter().map(|r| r.result.rows).sum();
+                if let Some(first) = failed.first() {
+                    Err(anyhow!(
+                        "{} de {} não copiaram; {}: {}",
+                        failed.len(),
+                        plural(results.len() as u64, "tabela", "tabelas"),
+                        first.table,
+                        first
+                            .result
+                            .error
+                            .as_ref()
+                            .map(|e| e.message.as_str())
+                            .unwrap_or("")
+                    ))
+                } else {
+                    Ok((
+                        format!(
+                            "{} e {} copiadas",
+                            plural(results.len() as u64, "tabela", "tabelas"),
+                            plural(rows, "linha", "linhas")
+                        ),
+                        None,
+                    ))
+                }
+            } else {
+                Err(anyhow!("Tarefa sem ação"))
+            }
+        }
+        .await;
+        let ms = started.elapsed().as_millis() as u64;
+        let run = match outcome {
+            Ok((message, file)) => crate::tasks::TaskRun {
+                at,
+                ms,
+                ok: true,
+                message,
+                file,
+                scheduled,
+            },
+            Err(e) => crate::tasks::TaskRun {
+                at,
+                ms,
+                ok: false,
+                message: format!("{e:#}"),
+                file: None,
+                scheduled,
+            },
+        };
+        self.tasks.record(id, run.clone())?;
+        Ok(run)
+    }
+
     // ------------------------------------------------------------ dispatch
 
     /// Takes care of saving a connection's password as asked.
@@ -1028,6 +1199,7 @@ rpc_methods! {
         let list: Vec<_> = s.load().into_iter().filter(|c| c.id != a.id).collect();
         s.save_all(&list)?;
         s.scripts.forget_connection(&a.id)?;
+        s.tasks.forget_connection(&a.id)?;
     }
     "listScripts" => |s, _a: NoArgs| -> Vec<ScriptInfo> {
         s.scripts.list()?
@@ -1146,17 +1318,19 @@ rpc_methods! {
         transfer::import_csv(&open.pool, &a).await?
     }
     "copyTables" => |s, a: transfer::CopyArg| -> Vec<transfer::CopyTableResult> {
-        let src = s.pool(&a.source_id).await?;
-        let dst = s.pool(&a.target_id).await?;
-        if dst.config.read_only && !a.dry_run {
-            return Err(anyhow!("A conexão de destino é somente leitura: nada foi copiado."));
-        }
-        let mut out = vec![];
-        for t in &a.tables {
-            let result = transfer::copy_table(&src.pool, &dst.pool, &a, t).await;
-            out.push(transfer::CopyTableResult { table: t.clone(), result });
-        }
-        out
+        s.copy_tables(&a).await?
+    }
+    "listTasks" => |s, _a: NoArgs| -> Vec<crate::tasks::Task> {
+        s.tasks.list()
+    }
+    "saveTask" => |s, t: crate::tasks::Task| -> crate::tasks::Task {
+        s.tasks.save(t)?
+    }
+    "deleteTask" => |s, a: IdArg| -> () {
+        s.tasks.delete(&a.id)?
+    }
+    "runTask" => |s, a: RunTaskArg| -> crate::tasks::TaskRun {
+        s.run_task(&a.id, &a.stamp, a.scheduled).await?
     }
     "cancel" => |s, a: SessionArg| -> () {
         let key = format!("{}\u{1}{}", a.id, a.session);

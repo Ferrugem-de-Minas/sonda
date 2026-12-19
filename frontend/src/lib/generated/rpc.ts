@@ -22,6 +22,7 @@ import type { Privilege } from './Privilege';
 import type { QueryArg } from './QueryArg';
 import type { QueryResult } from './QueryResult';
 import type { RenameScriptArg } from './RenameScriptArg';
+import type { RunTaskArg } from './RunTaskArg';
 import type { SaveChangesArg } from './SaveChangesArg';
 import type { SaveResult } from './SaveResult';
 import type { SaveScriptArg } from './SaveScriptArg';
@@ -42,6 +43,8 @@ import type { SplitArg } from './SplitArg';
 import type { Statement } from './Statement';
 import type { TableDesign } from './TableDesign';
 import type { TableDetails } from './TableDetails';
+import type { Task } from './Task';
+import type { TaskRun } from './TaskRun';
 import type { TransferResult } from './TransferResult';
 import type { UserArg } from './UserArg';
 import type { UserChangeResult } from './UserChangeResult';
@@ -85,6 +88,10 @@ export interface RpcMethods {
   csvPreview: { params: CsvPreviewArg; result: CsvPreview };
   importCsv: { params: ImportArg; result: TransferResult };
   copyTables: { params: CopyArg; result: Array<CopyTableResult> };
+  listTasks: { params: NoArgs; result: Array<Task> };
+  saveTask: { params: Task; result: Task };
+  deleteTask: { params: IdArg; result: null };
+  runTask: { params: RunTaskArg; result: TaskRun };
   cancel: { params: SessionArg; result: null };
   closeSession: { params: SessionArg; result: null };
 }

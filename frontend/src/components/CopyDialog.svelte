@@ -241,6 +241,23 @@
         {#if app.conn(targetId)?.driver === 'clickhouse'}O ClickHouse não desfaz: se der erro no meio, as linhas anteriores ficam.{:else}Cada tabela vai numa transação.{/if}
       </span>
       <button class="btn ghost" onclick={close} disabled={running}>Cancelar</button>
+      <button
+        class="btn"
+        disabled={!ready || running}
+        title="Guarda esta cópia para rodar de novo em Tarefas"
+        onclick={() => {
+          const draft = {
+            id: '',
+            name: `Copiar para ${app.conn(targetId)?.name ?? 'outra conexão'}`,
+            job: { export: null, backup: null, copy: { sourceId: connId, sourceSchema: schema, tables: [...chosen], targetId, targetSchema, mode: mode === 'create' ? ('replace' as CopyMode) : mode, dryRun: false } },
+            folder: '',
+            fileName: '',
+            everyMinutes: null,
+            runs: [],
+          };
+          close();
+          app.openTasks(draft);
+        }}><Icon name="event" size={13} />Salvar como tarefa</button>
       <button class="btn primary" onclick={run} disabled={!ready || running || previewProblems.length > 0}>
         {#if running}<span class="spin"></span>Copiando…{:else}<Icon name="copy" size={13} />Copiar {chosen.length === 1 ? '1 tabela' : `${chosen.length} tabelas`}{/if}
       </button>

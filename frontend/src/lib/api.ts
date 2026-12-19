@@ -50,6 +50,14 @@ export const FORMATS: { id: ExportFormat; label: string; ext: string; note: stri
   { id: 'xml', label: 'XML', ext: 'xml', note: 'Um elemento por linha' },
 ];
 
+/** Asks for a folder in the desktop app; null when cancelled or in the browser. */
+export async function pickFolder(): Promise<string | null> {
+  if (!isTauri) return null;
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const path = await open({ directory: true, multiple: false });
+  return typeof path === 'string' ? path : null;
+}
+
 /** Asks for one file; null when cancelled. Works in the browser and in the desktop window. */
 export function pickFile(accept: string): Promise<File | null> {
   return new Promise((resolve) => {

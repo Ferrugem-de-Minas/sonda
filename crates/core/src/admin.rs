@@ -19,7 +19,7 @@ use crate::transfer::{self, Family};
 
 // ================================================================= backup
 
-#[derive(Debug, Clone, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct DumpOptions {

@@ -84,8 +84,12 @@
     const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
     menu = {
       x: b.left,
-      y: b.top - 8 - FORMATS.length * 32,
-      items: FORMATS.map((f) => ({ label: f.label, hint: f.note, action: () => app.exportResult(tab.connId, r, f.id, 'resultado', schemaName) })),
+      y: b.top - 16 - (FORMATS.length + 1) * 32,
+      items: [
+        ...FORMATS.map((f) => ({ label: f.label, hint: f.note, action: () => app.exportResult(tab.connId, r, f.id, 'resultado', schemaName) })),
+        '-',
+        { label: 'Salvar como tarefa…', icon: 'event', hint: 'Para exportar de novo depois', action: () => app.openTasks(app.exportTask(tab.connId, r.statement, schemaName ?? null, tab.title)) },
+      ],
     };
   }
 

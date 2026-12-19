@@ -1341,7 +1341,7 @@ async fn run_writes(
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
 #[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum CopyMode {
@@ -1354,7 +1354,7 @@ pub enum CopyMode {
     Replace,
 }
 
-#[derive(Debug, Clone, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields = nullable)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyArg {
