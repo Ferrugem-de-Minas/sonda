@@ -48,6 +48,7 @@ export const FORMATS: { id: ExportFormat; label: string; ext: string; note: stri
   { id: 'xlsx', label: 'Excel', ext: 'xlsx', note: 'Planilha com números e cabeçalho fixo' },
   { id: 'html', label: 'HTML', ext: 'html', note: 'Página com a tabela' },
   { id: 'xml', label: 'XML', ext: 'xml', note: 'Um elemento por linha' },
+  { id: 'parquet', label: 'Parquet', ext: 'parquet', note: 'Colunar, para análise de dados' },
 ];
 
 /** Asks for a folder in the desktop app; null when cancelled or in the browser. */

@@ -253,7 +253,7 @@
       }
       items.push('-');
       if (writable && !c.readOnly && o.kind !== 'foreign')
-        items.push({ label: 'Importar CSV…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: o.name }) });
+        items.push({ label: 'Importar CSV, JSON ou Excel…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: o.name }) });
       items.push({ label: 'Copiar para outra conexão…', icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [o.name] }) });
     } else {
       items.push({ label: 'Ver definição', icon: 'braces', action: () => app.openTable(c.id, schema, o.name, o.kind) });
@@ -314,7 +314,7 @@
         { label: 'Buscar texto nas tabelas…', icon: 'search', action: () => app.openSearch(c.id, schema, 'data') },
         { label: 'Diagrama de tabelas', icon: 'diagram', action: () => app.openDiagram(c.id, schema) },
         ...(c.readOnly ? [] : [{ label: 'Nova tabela…', icon: 'table', action: () => app.openDesign(c.id, schema, null) }]),
-        ...(c.readOnly ? [] : [{ label: 'Importar CSV para nova tabela…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
+        ...(c.readOnly ? [] : [{ label: 'Importar arquivo para nova tabela…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
         { label: 'Copiar tabelas…', icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [] }) },
         { label: 'Fazer backup…', icon: 'save', action: () => app.openAdmin(c.id, 'backup', schema) },
         { label: 'Atualizar', icon: 'refresh', action: () => app.loadObjects(c.id, schema, true) },

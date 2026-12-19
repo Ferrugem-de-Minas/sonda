@@ -13,7 +13,19 @@
   // svelte-ignore state_referenced_locally
   const existing = table;
 
+  const ACCEPT = '.csv,.tsv,.txt,.json,.jsonl,.ndjson,.xlsx,.xlsm,.xls,.xlsb,.ods,text/csv,text/plain,application/json';
+  /** What the file is: CSV is read as text; JSON and spreadsheets become CSV first. */
+  type Source = 'csv' | 'json' | 'excel';
+  function sourceOf(name: string): Source {
+    if (/\.(json|jsonl|ndjson)$/i.test(name)) return 'json';
+    if (/\.(xlsx|xlsm|xls|xlsb|ods)$/i.test(name)) return 'excel';
+    return 'csv';
+  }
   let file = $state<{ name: string; size: number; bytes: ArrayBuffer } | null>(null);
+  const source = $derived<Source>(file ? sourceOf(file.name) : 'csv');
+  let sheets = $state<string[]>([]);
+  let sheet = $state('');
+  let note = $state<string | null>(null);
   let encoding = $state<'auto' | 'utf-8' | 'windows-1252'>('auto');
   let usedEncoding = $state<'utf-8' | 'windows-1252'>('utf-8');
   let text = '';
@@ -38,13 +50,19 @@
   let running = $state(false);
   let result = $state<TransferResult | null>(null);
 
-  const options = $derived({
-    delimiter: delimiter || null,
-    header,
-    emptyIsNull,
-    trim,
-    nullText: nullText || null,
-  });
+  // A converted file is CSV with a header and \N for NULL.
+  const options = $derived(
+    source === 'csv'
+      ? { delimiter: delimiter || null, header, emptyIsNull, trim, nullText: nullText || null }
+      : { delimiter: ',', header: true, emptyIsNull: false, trim: false, nullText: '\\N' },
+  );
+
+  function base64(buf: ArrayBuffer) {
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
 
   $effect(() => {
     if (existing) {
@@ -70,16 +88,30 @@
     error = null;
     result = null;
     file = { name: f.name, size: f.size, bytes: await f.arrayBuffer() };
+    sheets = [];
+    sheet = '';
+    note = null;
     if (!existing && !tableName) tableName = cleanName(f.name);
     await read(true);
   }
 
   async function read(resetColumns = false) {
     if (!file) return;
-    const d = decodeText(file.bytes, encoding);
-    text = d.text;
-    usedEncoding = d.encoding;
     try {
+      if (source === 'csv') {
+        const d = decodeText(file.bytes, encoding);
+        text = d.text;
+        usedEncoding = d.encoding;
+      } else {
+        const conv =
+          source === 'json'
+            ? await rpc('convertImport', { format: 'json', text: decodeText(file.bytes, 'utf-8').text, base64: null, sheet: null })
+            : await rpc('convertImport', { format: 'excel', text: null, base64: base64(file.bytes), sheet: sheet || null });
+        text = conv.csv;
+        sheets = conv.sheets;
+        if (conv.sheet && conv.sheet !== sheet) sheet = conv.sheet;
+        note = conv.note ?? null;
+      }
       preview = await rpc('csvPreview', { id: connId, text, options });
       error = null;
     } catch (e) {
@@ -110,7 +142,7 @@
   // Re-read when the reading options change.
   let lastKey = '';
   $effect(() => {
-    const key = JSON.stringify([encoding, delimiter, header, emptyIsNull, trim, nullText]);
+    const key = JSON.stringify([encoding, delimiter, header, emptyIsNull, trim, nullText, sheet]);
     if (!file) return;
     if (lastKey && key !== lastKey) void read(false);
     lastKey = key;
@@ -228,7 +260,7 @@
 <div class="modal-backdrop" role="presentation" onclick={() => !running && close()}></div>
 <div class="modal imp" role="dialog" aria-modal="true" aria-labelledby="imptitle" style:--w="940px">
   <header>
-    <h2 id="imptitle"><Icon name="download" size={16} /> Importar CSV</h2>
+    <h2 id="imptitle"><Icon name="download" size={16} /> Importar arquivo</h2>
     <span class="where">{conn?.name} · {schema} · {existing ? existing : 'nova tabela'}</span>
     <button class="btn icon ghost sm x" aria-label="Fechar" onclick={close} disabled={running}><Icon name="close" size={14} /></button>
   </header>
@@ -237,7 +269,7 @@
     <button
       class="drop"
       class:over={dragging}
-      onclick={async () => choose(await pickFile('.csv,.tsv,.txt,text/csv,text/plain'))}
+      onclick={async () => choose(await pickFile(ACCEPT))}
       ondragover={(e) => {
         e.preventDefault();
         dragging = true;
@@ -250,8 +282,8 @@
       }}
     >
       <Icon name="folder" size={26} />
-      <strong>Escolha um arquivo CSV</strong>
-      <span>ou arraste para cá. Separado por vírgula, ponto e vírgula, tabulação ou barra.</span>
+      <strong>Escolha um arquivo CSV, JSON ou Excel</strong>
+      <span>ou arraste para cá. CSV com vírgula, ponto e vírgula, tabulação ou barra; JSON em lista ou um por linha; planilhas .xlsx, .xls e .ods.</span>
     </button>
     {#if error}<p class="err"><Icon name="warn" size={14} />{error}</p>{/if}
   {:else}
@@ -261,8 +293,19 @@
           <Icon name="snippet" size={15} />
           <span class="mono">{file.name}</span>
           <span class="muted">{size(file.size)}{preview ? ` · ${preview.totalRows.toLocaleString('pt-BR')} linhas` : ''}</span>
-          <button class="btn ghost sm" onclick={async () => choose(await pickFile('.csv,.tsv,.txt,text/csv,text/plain'))}>Trocar arquivo</button>
+          <button class="btn ghost sm" onclick={async () => choose(await pickFile(ACCEPT))}>Trocar arquivo</button>
         </div>
+        {#if source === 'excel'}
+          <div class="opts">
+            <label>
+              <span>Aba</span>
+              <select class="input" bind:value={sheet}>{#each sheets as x (x)}<option value={x}>{x}</option>{/each}</select>
+            </label>
+            <p class="conv">A primeira linha da aba vira o nome das colunas; células vazias viram NULL.</p>
+          </div>
+        {:else if source === 'json'}
+          <p class="conv">{note ?? 'Cada objeto vira uma linha e cada chave, uma coluna.'} Valores aninhados entram como texto JSON; null vira NULL.</p>
+        {:else}
         <div class="opts">
           <label>
             <span>Separador</span>
@@ -292,6 +335,7 @@
             <label class="ck"><input type="checkbox" bind:checked={trim} /> Tirar espaços das pontas</label>
           </div>
         </div>
+        {/if}
       </section>
 
       {#if preview}
@@ -390,6 +434,12 @@
 </div>
 
 <style>
+  .conv {
+    margin: 8px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
   .imp {
     top: 50%;
     padding: 0;

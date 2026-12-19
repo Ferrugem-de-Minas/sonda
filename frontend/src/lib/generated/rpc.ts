@@ -2,6 +2,8 @@
 
 import type { ChangeUserArg } from './ChangeUserArg';
 import type { ConnectionConfig } from './ConnectionConfig';
+import type { ConvertImportArg } from './ConvertImportArg';
+import type { Converted } from './Converted';
 import type { CopyArg } from './CopyArg';
 import type { CopyTableResult } from './CopyTableResult';
 import type { CsvPreview } from './CsvPreview';
@@ -86,6 +88,7 @@ export interface RpcMethods {
   userPrivileges: { params: UserArg; result: Array<Privilege> };
   changeUser: { params: ChangeUserArg; result: UserChangeResult };
   csvPreview: { params: CsvPreviewArg; result: CsvPreview };
+  convertImport: { params: ConvertImportArg; result: Converted };
   importCsv: { params: ImportArg; result: TransferResult };
   copyTables: { params: CopyArg; result: Array<CopyTableResult> };
   listTasks: { params: NoArgs; result: Array<Task> };

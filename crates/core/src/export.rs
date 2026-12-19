@@ -28,6 +28,7 @@ pub enum ExportFormat {
     Xlsx,
     Html,
     Xml,
+    Parquet,
 }
 
 impl ExportFormat {
@@ -41,6 +42,7 @@ impl ExportFormat {
             ExportFormat::Xlsx => "xlsx",
             ExportFormat::Html => "html",
             ExportFormat::Xml => "xml",
+            ExportFormat::Parquet => "parquet",
         }
     }
 
@@ -56,6 +58,7 @@ impl ExportFormat {
             }
             ExportFormat::Html => "text/html; charset=utf-8",
             ExportFormat::Xml => "application/xml; charset=utf-8",
+            ExportFormat::Parquet => "application/vnd.apache.parquet",
         }
     }
 }
@@ -112,6 +115,7 @@ pub fn sink<'a, W: Write + Send + 'a>(
             root: xml_name(table.trim_matches(|c| c == '"' || c == '`')),
             names: vec![],
         }),
+        ExportFormat::Parquet => Box::new(crate::parquet_out::Parquet::new(w)),
     }
 }
 
