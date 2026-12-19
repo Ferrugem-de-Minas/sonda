@@ -2892,3 +2892,149 @@ async fn debugger_explains_what_the_server_lacks() {
 
     pg.exec(&id, "DROP SCHEMA dbg_t CASCADE").await;
 }
+
+/// Needs a PostgreSQL with pldebugger on port 55434 (see the README).
+#[tokio::test]
+async fn debugger_steps_through_a_real_function() {
+    if std::env::var("SONDA_TEST_DEBUGGER").is_err() {
+        return;
+    }
+    let pg = Db::pg(55434, false).await;
+    let id = pg.id.clone();
+    for sql in [
+        "CREATE EXTENSION IF NOT EXISTS pldbgapi",
+        "DROP SCHEMA IF EXISTS dbg_r CASCADE",
+        "CREATE SCHEMA dbg_r",
+        "CREATE TABLE dbg_r.log (n int)",
+        "CREATE FUNCTION dbg_r.dobro(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN x * 2; END $$",
+        "CREATE FUNCTION dbg_r.soma(n int) RETURNS int LANGUAGE plpgsql AS $$
+DECLARE
+  t int := 0;
+BEGIN
+  FOR i IN 1..n LOOP
+    t := t + i;
+  END LOOP;
+  t := t + dbg_r.dobro(n);
+  INSERT INTO dbg_r.log VALUES (t);
+  RETURN t;
+END $$",
+        "CREATE FUNCTION dbg_r.falha() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'quebrou aqui'; END $$",
+    ] {
+        pg.exec(&id, sql).await;
+    }
+    let s = pg
+        .svc
+        .call("debugSupport", json!({ "id": id }))
+        .await
+        .unwrap();
+    assert_eq!(s["ok"], true, "{s}");
+    let oid = |name: &'static str| {
+        let svc = &pg.svc;
+        let id = id.clone();
+        async move {
+            let t = svc
+                .call(
+                    "debugTargets",
+                    json!({ "id": id, "schema": "dbg_r", "name": name }),
+                )
+                .await
+                .unwrap();
+            t[0]["oid"].clone()
+        }
+    };
+    let var = |st: &Value, name: &str| -> Value {
+        st["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == name)
+            .map(|v| v["value"].clone())
+            .unwrap_or(Value::Null)
+    };
+    let step = |d: &Value, how: &str| {
+        pg.svc
+            .call("debugStep", json!({ "debugId": d, "step": how }))
+    };
+
+    // Stops on the first statement, with the arguments filled in.
+    let soma = oid("soma").await;
+    let st = pg
+        .svc
+        .call(
+            "debugStart",
+            json!({ "id": id, "schema": "dbg_r", "name": "soma", "oid": soma, "values": ["3"] }),
+        )
+        .await
+        .unwrap();
+    let d = st["debugId"].clone();
+    assert_eq!(st["finished"], false);
+    assert_eq!(st["line"], 5, "{st}");
+    assert_eq!(var(&st, "n"), "3");
+
+    // A breakpoint after the loop, a changed value, a step into the nested call.
+    let bps = pg
+        .svc
+        .call(
+            "debugBreakpoint",
+            json!({ "debugId": d, "line": 8, "on": true }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bps, json!([8]));
+    let st = step(&d, "continue").await.unwrap();
+    assert_eq!(st["line"], 8, "{st}");
+    assert_eq!(var(&st, "t"), "6");
+    let st = pg
+        .svc
+        .call(
+            "debugSetValue",
+            json!({ "debugId": d, "name": "t", "value": "100" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(var(&st, "t"), "100");
+    let st = step(&d, "into").await.unwrap();
+    assert_eq!(st["stack"].as_array().unwrap().len(), 2, "{st}");
+    assert!(st["stack"][0]["name"].as_str().unwrap().contains("dobro"));
+    assert!(st["source"].as_str().unwrap().contains("x * 2"));
+    let st = step(&d, "continue").await.unwrap();
+    assert_eq!(st["finished"], true, "{st}");
+    assert_eq!(st["rows"][0][0].to_string().trim_matches('"'), "106");
+    // Without "keep", the insert is undone.
+    assert_eq!(pg.count(&id, "dbg_r.log").await, 0);
+
+    // With "keep", it stays.
+    let st = pg.svc.call("debugStart", json!({ "id": id, "schema": "dbg_r", "name": "soma", "oid": soma, "values": ["2"], "keep": true })).await.unwrap();
+    let st = step(&st["debugId"], "continue").await.unwrap();
+    assert_eq!(st["finished"], true);
+    assert_eq!(pg.count(&id, "dbg_r.log").await, 1);
+
+    // Stopping midway undoes the run and frees the session.
+    let st = pg.svc.call("debugStart", json!({ "id": id, "schema": "dbg_r", "name": "soma", "oid": soma, "values": ["2"], "keep": true })).await.unwrap();
+    pg.svc
+        .call("debugStop", json!({ "debugId": st["debugId"] }))
+        .await
+        .unwrap();
+    assert_eq!(pg.count(&id, "dbg_r.log").await, 1);
+    assert!(step(&st["debugId"], "over").await.is_err());
+
+    // An error ends the run with the server's own words.
+    let falha = oid("falha").await;
+    let st = pg
+        .svc
+        .call(
+            "debugStart",
+            json!({ "id": id, "schema": "dbg_r", "name": "falha", "oid": falha, "values": [] }),
+        )
+        .await
+        .unwrap();
+    let st = if st["finished"] == true {
+        st
+    } else {
+        step(&st["debugId"], "continue").await.unwrap()
+    };
+    assert_eq!(st["finished"], true);
+    assert_eq!(st["error"], "quebrou aqui", "{st}");
+
+    pg.exec(&id, "DROP SCHEMA dbg_r CASCADE").await;
+}

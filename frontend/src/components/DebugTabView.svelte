@@ -15,6 +15,7 @@
   let pick = $state(0);
   let values = $state<string[]>([]);
   let keep = $state(false);
+  let ranKeep = $state(false);
   let error = $state<string | null>(null);
   let busy = $state(false);
   let st = $state<DebugState | null>(null);
@@ -53,6 +54,7 @@
     if (!target) return;
     busy = true;
     error = null;
+    ranKeep = keep;
     try {
       remember(await rpc('debugStart', { id: tab.connId, schema: tab.schema, name: tab.name, oid: target.oid, values: $state.snapshot(values), keep }));
     } catch (e) {
@@ -218,6 +220,7 @@ CREATE EXTENSION IF NOT EXISTS pldbgapi;`}</pre>
           <section>
             <h4>{st.error ? 'Terminou com erro' : 'Terminou'}</h4>
             {#if st.error}<p class="errtext">{st.error}</p>{/if}
+            {#if !st.error}<p class="muted small">{ranKeep ? 'O que a função gravou ficou no banco.' : 'O que a função gravou foi desfeito.'}</p>{/if}
             {#if st.columns.length}
               <div class="res scroll-thin">
                 <table>
