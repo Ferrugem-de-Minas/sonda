@@ -3,7 +3,12 @@
   import { rpc, isTauri, isDemo } from '../lib/api';
   import type { ConnectionConfig, Dialect, SavedConnection, ServerInfo } from '../lib/types';
   import type { SshConfig } from '../lib/generated/SshConfig';
+  import type { SecretStorage } from '../lib/generated/SecretStorage';
   import Icon from './Icon.svelte';
+
+  // Where a remembered password goes: the system keychain or the file.
+  let vault = $state<SecretStorage | null>(null);
+  rpc('secretStorage', {}).then((v) => (vault = v), () => {});
 
   let { config }: { config: Partial<SavedConnection> | null } = $props();
 
@@ -272,7 +277,7 @@
         </label>
         <label class="check full">
           <input type="checkbox" bind:checked={form.savePassword} />
-          <span>Lembrar a senha neste computador<small>{form.savePassword ? 'Fica gravada no arquivo de conexões, visível só para o seu usuário.' : 'Você digita a senha a cada vez que abrir o programa.'}</small></span>
+          <span>Lembrar a senha neste computador<small>{form.savePassword ? (vault?.keychain ? 'Fica no chaveiro do sistema, protegida pela sua sessão.' : 'Fica gravada no arquivo de conexões, visível só para o seu usuário.' + (vault?.problem ? ' O chaveiro do sistema não respondeu.' : '')) : 'Você digita a senha a cada vez que abrir o programa.'}</small></span>
         </label>
         <label class="full">
           <span>SSL</span>

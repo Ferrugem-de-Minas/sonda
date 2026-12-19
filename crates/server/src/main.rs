@@ -1,7 +1,7 @@
 //! Sonda web mode: serves the same interface as the desktop app in a browser,
 //! backed by the same core. Listens on 127.0.0.1 only.
 //!
-//!   sonda-server [--port 7878] [--dist path/to/frontend/dist] [--store connections.json]
+//!   sonda-server [--port 7878] [--dist path/to/frontend/dist] [--store connections.json] [--keychain]
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -150,7 +150,11 @@ async fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("frontend/dist"));
     let store = arg("--store").map(PathBuf::from);
-    let app: App = Arc::new(Service::new(store));
+    let mut service = Service::new(store);
+    if std::env::args().any(|a| a == "--keychain") {
+        service = service.with_vault(sonda_core::vault::Vault::system());
+    }
+    let app: App = Arc::new(service);
 
     let static_files = ServeDir::new(&dist).fallback(ServeFile::new(dist.join("index.html")));
     let router = Router::new()

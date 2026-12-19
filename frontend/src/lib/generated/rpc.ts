@@ -27,6 +27,7 @@ import type { SchemaArg } from './SchemaArg';
 import type { SchemaInfo } from './SchemaInfo';
 import type { SearchNamesArg } from './SearchNamesArg';
 import type { SearchTableArg } from './SearchTableArg';
+import type { SecretStorage } from './SecretStorage';
 import type { ServerInfo } from './ServerInfo';
 import type { ServerStats } from './ServerStats';
 import type { SessionArg } from './SessionArg';
@@ -41,6 +42,7 @@ import type { UserList } from './UserList';
 
 export interface RpcMethods {
   listConnections: { params: NoArgs; result: Array<SavedConnection> };
+  secretStorage: { params: NoArgs; result: SecretStorage };
   saveConnection: { params: ConnectionConfig; result: SavedConnection };
   deleteConnection: { params: IdArg; result: null };
   testConnection: { params: ConnectionConfig; result: ServerInfo };
