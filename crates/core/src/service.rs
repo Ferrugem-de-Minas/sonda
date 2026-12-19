@@ -29,6 +29,17 @@ struct Open {
     _tunnel: Option<crate::tunnel::Tunnel>,
 }
 
+/// Where the saved passwords are kept, for the connection dialog.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretStorage {
+    /// In the system keychain; otherwise in the connections file.
+    pub keychain: bool,
+    /// Why the keychain is not used, when it was tried.
+    pub problem: Option<String>,
+}
+
 /// SSH secrets typed for this run only.
 #[derive(Default, Clone)]
 struct SshSecrets {
@@ -46,6 +57,8 @@ pub struct Service {
     /// Passwords typed for this run only (not saved).
     typed_passwords: std::sync::Mutex<HashMap<String, String>>,
     typed_ssh: std::sync::Mutex<HashMap<String, SshSecrets>>,
+    /// Where saved passwords are kept.
+    vault: crate::vault::Vault,
     /// Sessions with a transaction open (manual commit).
     in_transaction: std::sync::Mutex<std::collections::HashSet<String>>,
 }
@@ -292,25 +305,59 @@ impl Service {
             session_schema: Default::default(),
             typed_passwords: Default::default(),
             typed_ssh: Default::default(),
+            vault: crate::vault::Vault::file(),
             in_transaction: Default::default(),
+        }
+    }
+
+    /// Keeps saved passwords in `vault` instead of the connections file, and
+    /// moves there any the file still holds.
+    pub fn with_vault(mut self, vault: crate::vault::Vault) -> Self {
+        self.vault = vault;
+        if self.vault.uses_keychain() {
+            let raw = self.read_file();
+            if raw
+                .iter()
+                .any(|c| !crate::vault::Secrets::take(&mut c.clone()).is_empty())
+            {
+                let mut list = raw;
+                self.vault.fill(&mut list);
+                let _ = self.save_all(&list);
+            }
+        }
+        self
+    }
+
+    pub fn secret_storage(&self) -> SecretStorage {
+        SecretStorage {
+            keychain: self.vault.uses_keychain(),
+            problem: self.vault.problem(),
         }
     }
 
     // ------------------------------------------------------------ storage
 
-    pub fn load(&self) -> Vec<ConnectionConfig> {
+    fn read_file(&self) -> Vec<ConnectionConfig> {
         std::fs::read_to_string(&self.store)
             .ok()
             .and_then(|s| ConnectionConfig::parse_saved(&s).ok())
             .unwrap_or_default()
     }
 
+    pub fn load(&self) -> Vec<ConnectionConfig> {
+        let mut list = self.read_file();
+        self.vault.fill(&mut list);
+        list
+    }
+
     fn save_all(&self, list: &[ConnectionConfig]) -> Result<()> {
         if let Some(dir) = self.store.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        let mut list = list.to_vec();
+        self.vault.strip(&mut list);
         let tmp = self.store.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(list)?)?;
+        std::fs::write(&tmp, serde_json::to_string_pretty(&list)?)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -916,6 +963,9 @@ macro_rules! rpc_methods {
 rpc_methods! {
     "listConnections" => |s, _a: NoArgs| -> Vec<SavedConnection> {
         s.load().iter().map(Service::public).collect()
+    }
+    "secretStorage" => |s, _a: NoArgs| -> SecretStorage {
+        s.secret_storage()
     }
     "saveConnection" => |s, cfg: ConnectionConfig| -> SavedConnection {
         s.save_connection(cfg)?

@@ -430,6 +430,8 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
         notes: [],
       };
     }
+    case 'secretStorage':
+      return { keychain: true, problem: null };
     case 'searchNames': {
       await wait(180);
       const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

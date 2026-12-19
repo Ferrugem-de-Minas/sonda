@@ -13,5 +13,6 @@ pub mod service;
 pub mod split;
 pub mod transfer;
 pub mod tunnel;
+pub mod vault;
 
 pub use service::Service;

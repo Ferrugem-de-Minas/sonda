@@ -137,10 +137,11 @@ desktop, modo navegador e protótipo usam o mesmo código de tela.
 
 ## Limites conhecidos
 
-- **Senhas salvas** ficam no arquivo `connections.json` da pasta de
-  configuração do app, legível só pelo seu usuário. Ainda não usam o
-  chaveiro do sistema. Deixe "Salvar senha" desmarcado para digitar a cada
-  conexão.
+- **Senhas salvas** ficam no chaveiro do sistema (Chaves no macOS,
+  Gerenciador de Credenciais no Windows, GNOME Keyring ou KWallet no Linux).
+  Se nenhum chaveiro responder, voltam ao arquivo `connections.json` da pasta
+  de configuração, legível só pelo seu usuário, e a janela da conexão avisa.
+  O modo web (`sonda-server`) só usa o chaveiro com `--keychain`.
 - **Transação aberta no PostgreSQL**: para paginar, o Sonda envolve o
   `SELECT` em `SELECT * FROM (…) LIMIT`. Se o comando não aceitar esse
   envelope e você estiver dentro de um `BEGIN`, a tentativa marca a transação

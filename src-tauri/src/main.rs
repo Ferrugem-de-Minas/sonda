@@ -85,7 +85,11 @@ fn main() {
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let service: App = Arc::new(Service::new(Some(dir.join("connections.json"))));
+            // Saved passwords go to the system keychain when there is one.
+            let service: App = Arc::new(
+                Service::new(Some(dir.join("connections.json")))
+                    .with_vault(sonda_core::vault::Vault::system()),
+            );
             app.manage(service);
             Ok(())
         })
