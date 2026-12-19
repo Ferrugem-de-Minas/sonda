@@ -41,12 +41,14 @@ App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
 - Editor de estrutura: criar e alterar tabelas, colunas, índices, chaves
   primárias e estrangeiras nos quatro bancos, com o SQL na tela antes de
   aplicar.
-- Importar CSV: descobre separador e codificação, adivinha os tipos (decimal
+- Importar CSV, JSON (lista de objetos ou um por linha) e planilhas
+  (.xlsx, .xls, .ods, escolhendo a aba). No CSV, descobre separador e codificação, adivinha os tipos (decimal
   com vírgula e data dd/mm/aaaa inclusive), cria a tabela ou grava numa que
   já existe, tudo numa transação.
 - Copiar tabelas entre conexões, também entre bancos diferentes: colunas,
   chave primária, índices e dados.
-- Exportar também em Excel (.xlsx), HTML e XML.
+- Exportar também em Excel (.xlsx), HTML, XML e Parquet (inteiros, datas e
+  booleanos com tipo; decimais como texto, sem perder casas).
 - Diagrama de tabelas de um esquema, com as ligações das chaves
   estrangeiras, zoom, busca, posições guardadas e exportação em PNG ou SVG.
 - Administração por conexão: painel do servidor ao vivo, sessões, quem trava

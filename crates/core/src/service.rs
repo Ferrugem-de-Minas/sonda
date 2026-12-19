@@ -42,12 +42,24 @@ pub struct RunTaskArg {
     pub scheduled: bool,
 }
 
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertImportArg {
+    pub format: crate::import_formats::SourceFormat,
+    /// JSON text.
+    pub text: Option<String>,
+    /// Spreadsheet bytes, in base64.
+    pub base64: Option<String>,
+    pub sheet: Option<String>,
+}
+
 /// "1 linha", "1.234 linhas".
 fn plural(n: u64, one: &str, many: &str) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push('.');
         }
         out.push(c);
@@ -1309,6 +1321,20 @@ rpc_methods! {
     "csvPreview" => |s, a: CsvPreviewArg| -> transfer::CsvPreview {
         let d = s.pool(&a.id).await?.pool.dialect();
         transfer::preview(&a.text, &a.options, d, 50).map_err(|e| anyhow!(e))?
+    }
+    "convertImport" => |_s, a: ConvertImportArg| -> crate::import_formats::Converted {
+        use crate::import_formats::{from_excel, from_json, SourceFormat};
+        match a.format {
+            SourceFormat::Json => from_json(a.text.as_deref().unwrap_or("")),
+            SourceFormat::Excel => {
+                use base64::Engine;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(a.base64.as_deref().unwrap_or(""))
+                    .map_err(|e| anyhow!("Arquivo inválido: {e}"))?;
+                from_excel(&bytes, a.sheet.as_deref())
+            }
+        }
+        .map_err(|e| anyhow!(e))?
     }
     "importCsv" => |s, a: transfer::ImportArg| -> transfer::TransferResult {
         let open = s.pool(&a.id).await?;

@@ -2516,3 +2516,147 @@ async fn saved_tasks_export_back_up_and_copy() {
     let list = pg.svc.call("listTasks", json!({})).await.unwrap();
     assert_eq!(list.as_array().unwrap().len(), 2);
 }
+
+// ---------------------------------------------------------------- json, excel, parquet
+
+/// Imports CSV text made from a JSON or Excel file, with the options the
+/// import dialog uses for those.
+async fn import_converted(db: &Db, id: &str, schema: &str, table: &str, csv: &str) -> Value {
+    db.exec(id, &format!("DROP TABLE IF EXISTS {schema}.{table}"))
+        .await;
+    let opts = json!({ "delimiter": ",", "header": true, "nullText": "\\N" });
+    let pv = db
+        .svc
+        .call(
+            "csvPreview",
+            json!({ "id": id, "text": csv, "options": opts }),
+        )
+        .await
+        .unwrap();
+    let columns: Vec<Value> = pv["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, c)| json!({ "source": i, "target": c["name"], "sqlType": c["sqlType"] }))
+        .collect();
+    let r = db
+        .svc
+        .call(
+            "importCsv",
+            json!({ "id": id, "schema": schema, "table": table, "text": csv, "options": opts, "columns": columns, "create": true }),
+        )
+        .await
+        .unwrap();
+    assert!(r["error"].is_null(), "{table}: {}", r["error"]);
+    pv
+}
+
+#[tokio::test]
+async fn json_and_excel_import_and_parquet_export() {
+    use base64::Engine;
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    let sql = "SELECT id, nome, email, nascimento, ativo, preferencias FROM loja.clientes WHERE id <= 40 ORDER BY id";
+
+    // Excel made by the export comes back in through the import.
+    let req: sonda_core::service::ExportArg =
+        serde_json::from_value(json!({ "id": pg.id, "sql": sql, "format": "xlsx" })).unwrap();
+    let mut xlsx = Vec::new();
+    assert_eq!(pg.svc.export(&req, &mut xlsx).await.unwrap(), 40);
+    let conv = pg
+        .svc
+        .call(
+            "convertImport",
+            json!({ "format": "excel", "base64": base64::engine::general_purpose::STANDARD.encode(&xlsx) }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conv["rows"], 40);
+    let pv = import_converted(
+        &pg,
+        &pg.id,
+        "loja",
+        "de_excel",
+        conv["csv"].as_str().unwrap(),
+    )
+    .await;
+    let guessed: Vec<&str> = pv["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["guessed"].as_str().unwrap())
+        .collect();
+    assert_eq!(guessed[0], "integer", "{guessed:?}");
+    assert_eq!(pg.count(&pg.id, "loja.de_excel").await, 40);
+    let row = pg
+        .first(&pg.id, "SELECT nome, email FROM loja.de_excel WHERE id = 2")
+        .await;
+    let orig = pg
+        .first(&pg.id, "SELECT nome, email FROM loja.clientes WHERE id = 2")
+        .await;
+    assert_eq!(row, orig);
+
+    // JSON made by the export, into MySQL.
+    let (_, json_text) = pg.export(sql, None, "json").await.unwrap();
+    let conv = pg
+        .svc
+        .call(
+            "convertImport",
+            json!({ "format": "json", "text": json_text }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conv["rows"], 40);
+    let my = pg
+        .add(json!({
+            "id": "", "name": "my", "driver": "mysql", "host": "127.0.0.1", "port": 53306,
+            "database": "loja", "user": "sonda", "password": "sonda", "savePassword": false,
+            "sslMode": "disable", "readOnly": false
+        }))
+        .await;
+    import_converted(&pg, &my, "loja", "de_json", conv["csv"].as_str().unwrap()).await;
+    assert_eq!(pg.count(&my, "loja.de_json").await, 40);
+    let prefs = pg
+        .first(&my, "SELECT preferencias FROM loja.de_json WHERE id = 1")
+        .await;
+    assert!(
+        text_of(&prefs[0]).contains("tema"),
+        "nested JSON kept as text: {prefs:?}"
+    );
+
+    // Parquet keeps types: integers, dates, booleans, and decimals as text.
+    let req: sonda_core::service::ExportArg = serde_json::from_value(json!({
+        "id": pg.id,
+        "sql": "SELECT id, nascimento, ativo, (id * 1.25)::numeric(10,2) AS valor, preferencias FROM loja.clientes WHERE id <= 1000 ORDER BY id",
+        "format": "parquet"
+    }))
+    .unwrap();
+    let path = temp_dir().join("clientes.parquet");
+    let n = pg
+        .svc
+        .export(
+            &req,
+            std::io::BufWriter::new(std::fs::File::create(&path).unwrap()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(n, 1000);
+    use parquet::file::reader::{FileReader, SerializedFileReader};
+    let r = SerializedFileReader::new(std::fs::File::open(&path).unwrap()).unwrap();
+    assert_eq!(r.metadata().file_metadata().num_rows(), 1000);
+    let first = r
+        .get_row_iter(None)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .to_string();
+    assert!(first.starts_with("{id: 1, nascimento: "), "{first}");
+    assert!(first.contains("valor: \"1.25\""), "{first}");
+
+    pg.exec(&pg.id, "DROP TABLE loja.de_excel").await;
+    pg.exec(&my, "DROP TABLE loja.de_json").await;
+}

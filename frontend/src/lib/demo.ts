@@ -355,6 +355,20 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
       });
       return { schema: p.schema, tables, links, skipped: 0, failed: [], outside: 0 };
     }
+    case 'convertImport': {
+      if (p.format !== 'json') throw new Error('Na demonstração, planilhas não abrem. Use CSV ou JSON.');
+      const data = JSON.parse(String(p.text));
+      const list: Record<string, unknown>[] = Array.isArray(data) ? data : [data];
+      const names: string[] = [];
+      for (const o of list) for (const k of Object.keys(o ?? {})) if (!names.includes(k)) names.push(k);
+      const q = (v: unknown) => {
+        if (v === null || v === undefined) return '\\N';
+        const t = typeof v === 'object' ? JSON.stringify(v) : String(v);
+        return /[",\n]/.test(t) ? `"${t.replaceAll('"', '""')}"` : t;
+      };
+      const csv = [names.join(','), ...list.map((o) => names.map((n) => q(o?.[n])).join(','))].join('\n');
+      return { csv, sheets: [], sheet: null, rows: list.length, note: null };
+    }
     case 'csvPreview': {
       // A small reader for the prototype; the app uses the full one on the Rust side.
       const lines = String(p.text).replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());

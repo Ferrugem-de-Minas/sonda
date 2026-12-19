@@ -67,3 +67,6 @@ seguem suas próprias licenças. As que mais pesam no produto:
 | sql-formatter | MIT | Formatar SQL |
 | rust_xlsxwriter | MIT ou Apache-2.0 | Exportar Excel |
 | csv | MIT ou Unlicense | Ler e escrever CSV |
+| calamine | MIT | Ler planilhas na importação |
+| parquet (Apache Arrow) | Apache-2.0 | Exportar Parquet |
+| keyring | MIT ou Apache-2.0 | Senhas no chaveiro do sistema |
