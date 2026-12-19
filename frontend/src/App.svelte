@@ -18,6 +18,7 @@
   import SearchTabView from './components/SearchTabView.svelte';
   import TasksTabView from './components/TasksTabView.svelte';
   import CompareTabView from './components/CompareTabView.svelte';
+  import DebugTabView from './components/DebugTabView.svelte';
   import { applyTheme } from './lib/themes';
   import Icon from './components/Icon.svelte';
 
@@ -119,6 +120,7 @@
     if (t.kind === 'search') return 'search';
     if (t.kind === 'tasks') return 'event';
     if (t.kind === 'compare') return 'compare';
+    if (t.kind === 'debug') return 'bug';
     return t.objKind === 'system' ? 'table' : t.objKind;
   }
 
@@ -205,7 +207,7 @@
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else if t.kind === 'compare'}<CompareTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else if t.kind === 'compare'}<CompareTabView tab={t} />{:else if t.kind === 'debug'}<DebugTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
           </div>
         {/each}
       </div>

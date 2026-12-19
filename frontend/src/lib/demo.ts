@@ -244,8 +244,70 @@ function putScript(path: string, text: string, connId: string | null, favorite =
   return info;
 }
 
+// A pretend run through total_cliente, for the debugger screen.
+const DEBUG_SRC = `
+DECLARE
+  v_total numeric := 0;
+  v_pedidos integer := 0;
+  r record;
+BEGIN
+  FOR r IN SELECT total FROM loja.pedidos WHERE cliente_id = p_cliente LOOP
+    v_total := v_total + r.total;
+    v_pedidos := v_pedidos + 1;
+  END LOOP;
+  IF v_pedidos = 0 THEN
+    RAISE NOTICE 'cliente % sem pedidos', p_cliente;
+  END IF;
+  RETURN v_total;
+END;
+`;
+const DEBUG_PATH = [7, 8, 9, 8, 9, 8, 9, 11, 14];
+const debugRun = { at: 0, bps: [] as number[] };
+function debugState(): unknown {
+  const i = debugRun.at;
+  const done = i >= DEBUG_PATH.length;
+  const pedidos = Math.min(3, Math.floor(i / 2));
+  const total = [0, 0, 189.9, 189.9, 437.4, 437.4, 512.3, 512.3, 512.3][Math.min(i, 8)];
+  return {
+    debugId: 'demo-dbg', finished: done, oid: 16501, line: done ? 0 : DEBUG_PATH[i], source: DEBUG_SRC, breakpoints: debugRun.bps,
+    stack: done ? [] : [{ level: 0, name: 'loja.total_cliente', oid: 16501, line: DEBUG_PATH[i], args: 'p_cliente=42' }],
+    variables: done ? [] : [
+      { name: 'p_cliente', class: 'A', dataType: 'bigint', value: '42' },
+      { name: 'v_total', class: 'L', dataType: 'numeric', value: String(total) },
+      { name: 'v_pedidos', class: 'L', dataType: 'integer', value: String(pedidos) },
+      { name: 'r', class: 'L', dataType: 'record', value: i >= 1 ? `(${[189.9, 247.5, 74.9][Math.min(2, pedidos)]})` : null },
+    ],
+    columns: done ? ['total_cliente'] : [], rows: done ? [[512.3]] : [], error: null,
+  };
+}
+
 export async function demoRpc(method: string, p: Record<string, any>): Promise<unknown> {
   switch (method) {
+    case 'debugSupport':
+      return { ok: true, missing: [] };
+    case 'debugTargets':
+      return p.name === 'total_cliente' || p.name === 'cancelar_pedido'
+        ? [{ oid: 16501, name: p.name, signature: 'p_cliente bigint', procedure: p.name !== 'total_cliente', args: [{ name: p.name === 'total_cliente' ? 'p_cliente' : 'p_id', dataType: 'bigint', mode: 'in' }], returns: p.name === 'total_cliente' ? 'numeric' : null }]
+        : [];
+    case 'debugStart':
+      await wait(300);
+      debugRun.at = 0;
+      return debugState();
+    case 'debugStep':
+      await wait(120);
+      if (p.step === 'continue') {
+        let j = debugRun.at + 1;
+        while (j < DEBUG_PATH.length && !debugRun.bps.includes(DEBUG_PATH[j])) j++;
+        debugRun.at = j;
+      } else debugRun.at++;
+      return debugState();
+    case 'debugBreakpoint':
+      debugRun.bps = p.on ? [...new Set([...debugRun.bps, p.line])] : debugRun.bps.filter((l) => l !== p.line);
+      return debugRun.bps;
+    case 'debugSetValue':
+      return debugState();
+    case 'debugStop':
+      return null;
     case 'listConnections':
       return connections;
     case 'saveConnection':

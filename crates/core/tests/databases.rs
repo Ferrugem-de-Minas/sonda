@@ -2826,3 +2826,69 @@ async fn compare_schemas_and_rows() {
     pg.exec(&id, "DROP SCHEMA cmp_a CASCADE").await;
     pg.exec(&id, "DROP SCHEMA cmp_b CASCADE").await;
 }
+
+#[tokio::test]
+async fn debugger_explains_what_the_server_lacks() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    let id = pg.id.clone();
+    for sql in [
+        "DROP SCHEMA IF EXISTS dbg_t CASCADE",
+        "CREATE SCHEMA dbg_t",
+        "CREATE FUNCTION dbg_t.dobro(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN x * 2; END $$",
+        "CREATE FUNCTION dbg_t.dobro(x text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RETURN x || x; END $$",
+        "CREATE FUNCTION dbg_t.em_sql(x int) RETURNS int LANGUAGE sql AS 'SELECT x'",
+    ] {
+        pg.exec(&id, sql).await;
+    }
+    // The test servers have no pldebugger: the screen says what is missing.
+    let s = pg
+        .svc
+        .call("debugSupport", json!({ "id": id }))
+        .await
+        .unwrap();
+    assert_eq!(s["ok"], false);
+    let missing = s["missing"].as_array().unwrap();
+    assert!(
+        missing
+            .iter()
+            .any(|m| m.as_str().unwrap().contains("plugin_debugger")),
+        "{s}"
+    );
+
+    // Only PL/pgSQL functions are targets, one per overload.
+    let t = pg
+        .svc
+        .call(
+            "debugTargets",
+            json!({ "id": id, "schema": "dbg_t", "name": "dobro" }),
+        )
+        .await
+        .unwrap();
+    let t = t.as_array().unwrap();
+    assert_eq!(t.len(), 2, "{t:?}");
+    assert!(t
+        .iter()
+        .all(|x| x["args"][0]["name"] == "x" && x["procedure"] == false));
+    let sql = pg
+        .svc
+        .call(
+            "debugTargets",
+            json!({ "id": id, "schema": "dbg_t", "name": "em_sql" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sql.as_array().unwrap().len(), 0);
+
+    // Starting says the same thing in words, instead of a server error.
+    let err = pg
+        .svc
+        .call("debugStart", json!({ "id": id, "schema": "dbg_t", "name": "dobro", "oid": t[0]["oid"], "values": ["21"] }))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("plugin_debugger"), "{err}");
+
+    pg.exec(&id, "DROP SCHEMA dbg_t CASCADE").await;
+}

@@ -260,6 +260,7 @@
       items.push({ label: 'Ver definição', icon: 'braces', action: () => app.openTable(c.id, schema, o.name, o.kind) });
       if ((o.kind === 'function' || o.kind === 'procedure') && !c.readOnly && c.driver !== 'sqlite') {
         items.push({ label: 'Editar código', icon: 'edit', action: () => editRoutine(c, schema, o) });
+        if (c.driver === 'postgres') items.push({ label: 'Depurar…', icon: 'bug', action: () => app.openDebug(c.id, schema, o.name) });
       }
     }
     items.push('-');
