@@ -1,5 +1,13 @@
 // Gerado pelo Rust (crates/core/src/service.rs). Não edite: rode `cargo test -p sonda-core`.
 
+import type { AiAskArg } from './AiAskArg';
+import type { AiConfig } from './AiConfig';
+import type { AiJobArg } from './AiJobArg';
+import type { AiKnowledgeArg } from './AiKnowledgeArg';
+import type { AiPoll } from './AiPoll';
+import type { AiPollArg } from './AiPollArg';
+import type { AiStarted } from './AiStarted';
+import type { AiStatus } from './AiStatus';
 import type { ChangeUserArg } from './ChangeUserArg';
 import type { CompareArg } from './CompareArg';
 import type { ConnectionConfig } from './ConnectionConfig';
@@ -28,6 +36,7 @@ import type { ErModel } from './ErModel';
 import type { Favorite } from './Favorite';
 import type { IdArg } from './IdArg';
 import type { ImportArg } from './ImportArg';
+import type { Knowledge } from './Knowledge';
 import type { NameResult } from './NameResult';
 import type { NoArgs } from './NoArgs';
 import type { ObjectInfo } from './ObjectInfo';
@@ -68,6 +77,13 @@ export interface RpcMethods {
   listConnections: { params: NoArgs; result: Array<SavedConnection> };
   secretStorage: { params: NoArgs; result: SecretStorage };
   saveConnection: { params: ConnectionConfig; result: SavedConnection };
+  aiStatus: { params: NoArgs; result: AiStatus };
+  saveAiConfig: { params: AiConfig; result: AiStatus };
+  aiKnowledge: { params: IdArg; result: Knowledge };
+  saveAiKnowledge: { params: AiKnowledgeArg; result: Knowledge };
+  aiAsk: { params: AiAskArg; result: AiStarted };
+  aiPoll: { params: AiPollArg; result: AiPoll };
+  aiCancel: { params: AiJobArg; result: null };
   deleteConnection: { params: IdArg; result: null };
   listScripts: { params: NoArgs; result: Array<ScriptInfo> };
   readScript: { params: ScriptPathArg; result: string };

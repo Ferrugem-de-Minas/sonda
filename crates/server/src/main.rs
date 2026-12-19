@@ -145,6 +145,17 @@ async fn dump(State(app): State<App>, headers: HeaderMap, Json(params): Json<Val
 
 #[tokio::main]
 async fn main() {
+    // `sonda-server --mcp-db --store <file> <id>`: the assistant's read-only
+    // database server, over stdin and stdout.
+    if std::env::args().nth(1).as_deref() == Some("--mcp-db") {
+        let store = arg("--store").map(PathBuf::from).expect("--store");
+        let id = std::env::args().next_back().expect("id");
+        if let Err(e) = sonda_core::mcp::run_from_env(store, id).await {
+            eprintln!("{e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let port: u16 = arg("--port").and_then(|p| p.parse().ok()).unwrap_or(7878);
     let dist = arg("--dist")
         .map(PathBuf::from)
@@ -153,6 +164,10 @@ async fn main() {
     let mut service = Service::new(store);
     if std::env::args().any(|a| a == "--keychain") {
         service = service.with_vault(sonda_core::vault::Vault::system());
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let store = service.store_path().display().to_string();
+        service = service.with_mcp_command(exe, vec!["--mcp-db".into(), "--store".into(), store]);
     }
     let app: App = Arc::new(service);
 

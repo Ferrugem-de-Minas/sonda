@@ -19,10 +19,27 @@
   import TasksTabView from './components/TasksTabView.svelte';
   import CompareTabView from './components/CompareTabView.svelte';
   import DebugTabView from './components/DebugTabView.svelte';
+  import AiPanel from './components/AiPanel.svelte';
   import { applyTheme } from './lib/themes';
   import Icon from './components/Icon.svelte';
 
   let sideW = $state(Number(localStorage.getItem('sonda.side') ?? 280));
+  let aiW = $state(Number(localStorage.getItem('sonda.aiWidth') ?? 420));
+
+  function dragAi(e: PointerEvent) {
+    const start = e.clientX;
+    const w0 = aiW;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => (aiW = Math.max(320, Math.min(760, w0 + start - ev.clientX)));
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      localStorage.setItem('sonda.aiWidth', String(aiW));
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+  }
   let ready = $state(false);
   let loadError = $state<string | null>(null);
 
@@ -53,6 +70,7 @@
   onMount(async () => {
     try {
       await app.loadConnections();
+      if (app.aiOpen) void app.loadAiStatus();
       if (isDemo) {
         const first = app.connections[0];
         if (first && (await app.connect(first.id))) {
@@ -101,6 +119,9 @@
     } else if (k === 'w' && app.activeTabId) {
       e.preventDefault();
       app.requestClose(app.activeTabId);
+    } else if (k === 'j' && !e.shiftKey) {
+      e.preventDefault();
+      app.toggleAi();
     } else if (k === ',') {
       e.preventDefault();
       app.dialog = { kind: 'settings' };
@@ -137,7 +158,7 @@
 
 <svelte:window onkeydown={shortcuts} />
 
-<div class="shell" style:--side="{sideW}px">
+<div class="shell" class:withai={app.aiOpen} style:--side="{sideW}px" style:--ai="{aiW}px">
   <header class="top">
     <div class="brand">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -163,6 +184,7 @@
     <div class="tools">
       <button class="btn sm ghost" onclick={() => app.openTasks()} title="Exportações, backups e cópias guardados"><Icon name="event" size={14} />Tarefas{#if app.tasks.some((t) => t.runs[0] && !t.runs[0].ok)}<span class="taskbad" title="A última execução de uma tarefa falhou"></span>{/if}</button>
       <button class="btn sm ghost" onclick={() => app.newSqlTab()} title="Novo editor SQL (Ctrl+T)"><Icon name="plus" size={14} />Editor SQL</button>
+      <button class="btn sm ghost aibtn" class:on={app.aiOpen} onclick={() => app.toggleAi()} title="Assistente com o Claude (Ctrl+J)" aria-pressed={app.aiOpen}><Icon name="sparkle" size={14} />Assistente</button>
       <button class="btn icon ghost" aria-label="Tema e preferências" title="Tema e preferências (Ctrl+,)" onclick={() => (app.dialog = { kind: 'settings' })}>
         <Icon name="gear" />
       </button>
@@ -235,6 +257,10 @@
       </div>
     {/if}
   </main>
+  {#if app.aiOpen}
+    <div class="aidrag" role="separator" aria-orientation="vertical" aria-label="Largura do assistente" onpointerdown={dragAi}></div>
+    <aside class="assist"><AiPanel /></aside>
+  {/if}
 </div>
 
 {#if app.dialog?.kind === 'connection'}
@@ -281,6 +307,27 @@
   .unsaved.file {
     background: transparent;
     box-shadow: inset 0 0 0 1.5px var(--muted);
+  }
+  .shell.withai {
+    grid-template-columns: var(--side) 0 minmax(0, 1fr) 0 var(--ai);
+  }
+  .assist {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .aidrag {
+    position: relative;
+    z-index: 5;
+    cursor: col-resize;
+  }
+  .aidrag::after {
+    content: '';
+    position: absolute;
+    inset: 0 -3px;
+  }
+  .aibtn.on {
+    color: var(--accent);
+    background: var(--accent-soft);
   }
   .shell {
     display: grid;

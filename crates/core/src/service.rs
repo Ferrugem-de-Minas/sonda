@@ -204,12 +204,21 @@ pub struct Service {
     vault: crate::vault::Vault,
     /// Saved scripts and favourite objects.
     scripts: crate::scripts::Scripts,
+    /// Assistant settings and each connection's knowledge.
+    ai: crate::ai::Store,
     /// Saved exports, backups and copies.
     tasks: crate::tasks::Tasks,
     /// PL/pgSQL debugging runs, by id.
     debuggers: std::sync::Mutex<HashMap<String, Arc<Mutex<crate::debug::Debugger>>>>,
     /// Sessions with a transaction open (manual commit).
     in_transaction: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Every connection opens read-only (the assistant's database server).
+    force_read_only: bool,
+    /// Assistant conversations running now, by id.
+    ai_jobs: std::sync::Mutex<HashMap<String, Arc<std::sync::Mutex<crate::ai::Job>>>>,
+    /// How to start the database server the assistant uses: the program and
+    /// the arguments before the connection id.
+    mcp_command: Option<(PathBuf, Vec<String>)>,
 }
 
 // ------------------------------------------------------------ RPC types
@@ -438,6 +447,175 @@ fn parse<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T> {
     serde_json::from_value(v).map_err(|e| anyhow!("parâmetros inválidos: {e}"))
 }
 
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct AiAskArg {
+    pub id: String,
+    #[serde(default)]
+    #[ts(as = "Option<String>", optional)]
+    pub schema: Option<String>,
+    pub prompt: String,
+    /// Continue this Claude Code conversation.
+    #[serde(default)]
+    #[ts(as = "Option<String>", optional)]
+    pub session_id: Option<String>,
+    /// Answer with SQL only (the editor's `@ai`).
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub sql_only: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct AiPollArg {
+    pub job_id: String,
+    #[serde(default)]
+    #[ts(as = "Option<usize>", optional)]
+    pub from: usize,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct AiJobArg {
+    pub job_id: String,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct AiStarted {
+    pub job_id: String,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct AiKnowledgeArg {
+    pub id: String,
+    pub knowledge: crate::ai::Knowledge,
+}
+
+impl Service {
+    /// Starts one assistant turn.
+    async fn ai_ask(&self, a: AiAskArg) -> Result<AiStarted> {
+        let config = self.ai.config();
+        let claude = crate::ai::find_claude(&config).ok_or_else(|| {
+            anyhow!("Não achei o Claude Code neste computador. Instale-o, entre com a sua conta rodando `claude` num terminal e tente de novo.")
+        })?;
+        let conn = self.find(&a.id)?;
+        let driver = serde_json::to_value(conn.driver)?
+            .as_str()
+            .unwrap_or("postgres")
+            .to_string();
+        let knowledge = self.ai.knowledge(&a.id);
+        let mut message = String::new();
+        if a.session_id.is_none() {
+            let mut tables = vec![];
+            if let (Ok(open), Some(schema)) = (self.pool(&a.id).await, a.schema.as_deref()) {
+                if let Ok(c) = open.pool.completion(schema).await {
+                    tables = c.into_iter().collect();
+                }
+            }
+            message.push_str(&crate::ai::context_block(
+                &conn.name,
+                &driver,
+                &conn.database,
+                a.schema.as_deref(),
+                &knowledge,
+                &tables,
+            ));
+        } else if let Some(schema) = &a.schema {
+            message.push_str(&format!("(Esquema aberto no editor: {schema})\n\n"));
+        }
+        message.push_str(a.prompt.trim());
+        if a.sql_only {
+            message.push_str("\n\nResponda só com um bloco ```sql com o comando pedido, sem explicação. Se precisar avisar algo, use um comentário SQL dentro do bloco.");
+        }
+        let dir = self.store.parent().unwrap_or(std::path::Path::new("."));
+        let safe: String =
+            a.id.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect();
+        let workdir = dir.join("assistente").join(if safe.is_empty() {
+            "conexao".into()
+        } else {
+            safe
+        });
+        std::fs::create_dir_all(&workdir)?;
+        let mcp = match &self.mcp_command {
+            Some((program, args)) => {
+                let mut args = args.clone();
+                args.push(a.id.clone());
+                let mut env = vec![(
+                    "SONDA_MCP_KEYCHAIN".to_string(),
+                    if self.vault.uses_keychain() { "1" } else { "0" }.to_string(),
+                )];
+                // A password typed for this run (not saved) goes in a file only
+                // this user can read; the database server deletes it on start.
+                if let Some(p) = self.typed_passwords.lock().unwrap().get(&a.id).cloned() {
+                    let path = workdir.join(format!(".segredo-{}", uuid::Uuid::new_v4()));
+                    write_private(&path, &p)?;
+                    env.push(("SONDA_MCP_SECRET_FILE".into(), path.display().to_string()));
+                }
+                Some((program.clone(), args, env))
+            }
+            None => None,
+        };
+        let turn = crate::ai::Turn {
+            claude,
+            config,
+            workdir,
+            knowledge,
+            rules: crate::ai::rules(&conn.name, &driver),
+            message,
+            resume: a.session_id,
+            mcp,
+        };
+        let job = Arc::new(std::sync::Mutex::new(crate::ai::Job::default()));
+        crate::ai::start(turn, job.clone())?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut jobs = self.ai_jobs.lock().unwrap();
+        // Forget old finished turns.
+        if jobs.len() > 40 {
+            let done: Vec<String> = jobs
+                .iter()
+                .filter(|(_, j)| j.lock().unwrap().done)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in done {
+                jobs.remove(&k);
+            }
+        }
+        jobs.insert(id.clone(), job);
+        Ok(AiStarted { job_id: id })
+    }
+
+    fn ai_job(&self, id: &str) -> Result<Arc<std::sync::Mutex<crate::ai::Job>>> {
+        self.ai_jobs
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| anyhow!("Essa resposta não existe mais."))
+    }
+}
+
+fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)?.write_all(text.as_bytes())?;
+    Ok(())
+}
+
 impl Service {
     pub fn new(store: Option<PathBuf>) -> Self {
         let store = store.unwrap_or_else(|| {
@@ -449,10 +627,12 @@ impl Service {
         let scripts =
             crate::scripts::Scripts::new(store.parent().unwrap_or(std::path::Path::new(".")));
         let tasks = crate::tasks::Tasks::new(store.parent().unwrap_or(std::path::Path::new(".")));
+        let ai = crate::ai::Store::new(store.parent().unwrap_or(std::path::Path::new(".")));
         Self {
             store,
             scripts,
             tasks,
+            ai,
             debuggers: Default::default(),
             open: Mutex::default(),
             sessions: Mutex::default(),
@@ -462,7 +642,27 @@ impl Service {
             typed_ssh: Default::default(),
             vault: crate::vault::Vault::file(),
             in_transaction: Default::default(),
+            force_read_only: false,
+            ai_jobs: Default::default(),
+            mcp_command: None,
         }
+    }
+
+    /// The connections file.
+    pub fn store_path(&self) -> &std::path::Path {
+        &self.store
+    }
+
+    /// Opens every connection read-only, whatever its settings say.
+    pub fn read_only_everywhere(mut self) -> Self {
+        self.force_read_only = true;
+        self
+    }
+
+    /// How to start the assistant's database server: `program args… <id>`.
+    pub fn with_mcp_command(mut self, program: PathBuf, args: Vec<String>) -> Self {
+        self.mcp_command = Some((program, args));
+        self
     }
 
     /// Keeps saved passwords in `vault` instead of the connections file, and
@@ -613,6 +813,9 @@ impl Service {
 
     async fn open(&self, id: &str, password: Option<String>) -> Result<ServerInfo> {
         let mut cfg = self.find(id)?;
+        if self.force_read_only {
+            cfg.read_only = true;
+        }
         if let Some(p) = password.filter(|p| !p.is_empty()) {
             self.typed_passwords
                 .lock()
@@ -1276,12 +1479,40 @@ rpc_methods! {
     "saveConnection" => |s, cfg: ConnectionConfig| -> SavedConnection {
         s.save_connection(cfg)?
     }
+    "aiStatus" => |s, _a: NoArgs| -> crate::ai::AiStatus {
+        crate::ai::status(s.ai.config()).await
+    }
+    "saveAiConfig" => |s, a: crate::ai::AiConfig| -> crate::ai::AiStatus {
+        s.ai.set_config(a)?;
+        crate::ai::status(s.ai.config()).await
+    }
+    "aiKnowledge" => |s, a: IdArg| -> crate::ai::Knowledge {
+        s.ai.knowledge(&a.id)
+    }
+    "saveAiKnowledge" => |s, a: AiKnowledgeArg| -> crate::ai::Knowledge {
+        s.find(&a.id)?;
+        s.ai.set_knowledge(&a.id, a.knowledge)?
+    }
+    "aiAsk" => |s, a: AiAskArg| -> AiStarted {
+        s.ai_ask(a).await?
+    }
+    "aiPoll" => |s, a: AiPollArg| -> crate::ai::AiPoll {
+        let job = s.ai_job(&a.job_id)?;
+        let j = job.lock().unwrap();
+        crate::ai::poll(&j, a.from)
+    }
+    "aiCancel" => |s, a: AiJobArg| -> () {
+        if let Ok(job) = s.ai_job(&a.job_id) {
+            job.lock().unwrap().cancel();
+        }
+    }
     "deleteConnection" => |s, a: IdArg| -> () {
         s.close(&a.id).await;
         let list: Vec<_> = s.load().into_iter().filter(|c| c.id != a.id).collect();
         s.save_all(&list)?;
         s.scripts.forget_connection(&a.id)?;
         s.tasks.forget_connection(&a.id)?;
+        s.ai.forget_connection(&a.id);
     }
     "listScripts" => |s, _a: NoArgs| -> Vec<ScriptInfo> {
         s.scripts.list()?

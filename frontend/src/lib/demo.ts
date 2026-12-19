@@ -281,8 +281,51 @@ function debugState(): unknown {
   };
 }
 
+// The assistant in the prototype: a scripted answer that arrives in pieces.
+const demoKnowledge: Record<string, { folders: string[]; notes: string }> = {};
+const demoJobs = new Map<string, { started: number; events: { kind: string; text: string; tool?: string }[] }>();
+function demoAnswer(prompt: string, sqlOnly: boolean) {
+  if (sqlOnly) {
+    return [{ kind: 'text', text: '```sql\nselect status, count(*) as pedidos, sum(total) as valor\nfrom pedidos\ngroup by status\norder by pedidos desc\n```' }];
+  }
+  return [
+    { kind: 'text', text: 'Vou olhar a tabela e contar.' },
+    { kind: 'tool', tool: 'mcp__sonda__describe_table', text: 'loja.pedidos' },
+    { kind: 'tool', tool: 'mcp__sonda__run_query', text: 'select status, count(*) from pedidos group by status' },
+    {
+      kind: 'text',
+      text:
+        (/erro/i.test(prompt) ? 'O comando usa uma coluna que não existe. ' : '') +
+        'Há **8.000** pedidos. A maior parte já foi paga:\n\n| Situação | Pedidos |\n|---|---|\n| pago | 4.890 |\n| enviado | 1.920 |\n| cancelado | 1.190 |\n\nPara acompanhar por situação:\n\n```sql\nselect status, count(*) as pedidos\nfrom pedidos\ngroup by status\norder by pedidos desc;\n```',
+    },
+  ];
+}
+
 export async function demoRpc(method: string, p: Record<string, any>): Promise<unknown> {
   switch (method) {
+    case 'aiStatus':
+    case 'saveAiConfig':
+      return { found: true, path: '/usr/local/bin/claude', version: '2.1 (Claude Code)', problem: null, config: { claudePath: p.claudePath ?? null, model: p.model ?? null } };
+    case 'aiKnowledge':
+      return demoKnowledge[p.id] ?? { folders: [], notes: '' };
+    case 'saveAiKnowledge':
+      demoKnowledge[p.id] = p.knowledge;
+      return p.knowledge;
+    case 'aiAsk': {
+      const id = `job${demoJobs.size + 1}`;
+      demoJobs.set(id, { started: Date.now(), events: demoAnswer(p.prompt, !!p.sqlOnly) });
+      return { jobId: id };
+    }
+    case 'aiPoll': {
+      const j = demoJobs.get(p.jobId);
+      if (!j) throw new Error('Essa resposta não existe mais.');
+      const shown = Math.min(j.events.length, Math.floor((Date.now() - j.started) / 450) + 1);
+      const done = shown >= j.events.length && Date.now() - j.started > 450 * j.events.length;
+      const from = Math.min(p.from ?? 0, shown);
+      return { events: j.events.slice(from, shown).map((e) => ({ tool: null, ...e })), next: done ? shown : Math.max(from, shown - 1), done, sessionId: 'demo' };
+    }
+    case 'aiCancel':
+      return null;
     case 'debugSupport':
       return { ok: true, missing: [] };
     case 'debugTargets':

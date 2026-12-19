@@ -79,17 +79,55 @@ fn write_data_url(path: PathBuf, url: String) -> Result<(), String> {
     std::fs::write(&path, bytes).map_err(|e| format!("Não consegui salvar o arquivo: {e}"))
 }
 
+/// `sonda --mcp-db --store <file> <id>`: the read-only database server the
+/// assistant's Claude Code process starts. Runs instead of the window.
+fn mcp_mode() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) != Some("--mcp-db") {
+        return false;
+    }
+    let store = args
+        .iter()
+        .position(|a| a == "--store")
+        .and_then(|i| args.get(i + 1))
+        .map(PathBuf::from);
+    let (Some(store), Some(id)) = (store, args.last().cloned()) else {
+        eprintln!("uso: sonda --mcp-db --store <arquivo> <id>");
+        std::process::exit(2);
+    };
+    let rt = tokio::runtime::Runtime::new().expect("tokio");
+    if let Err(e) = rt.block_on(sonda_core::mcp::run_from_env(store, id)) {
+        eprintln!("{e:#}");
+        std::process::exit(1);
+    }
+    true
+}
+
 fn main() {
+    if mcp_mode() {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             std::fs::create_dir_all(&dir)?;
             // Saved passwords go to the system keychain when there is one.
-            let service: App = Arc::new(
-                Service::new(Some(dir.join("connections.json")))
-                    .with_vault(sonda_core::vault::Vault::system()),
-            );
+            let store = dir.join("connections.json");
+            let mut service =
+                Service::new(Some(store.clone())).with_vault(sonda_core::vault::Vault::system());
+            // The assistant starts this same program as its database server.
+            if let Ok(exe) = std::env::current_exe() {
+                service = service.with_mcp_command(
+                    exe,
+                    vec![
+                        "--mcp-db".into(),
+                        "--store".into(),
+                        store.display().to_string(),
+                    ],
+                );
+            }
+            let service: App = Arc::new(service);
             app.manage(service);
             Ok(())
         })
