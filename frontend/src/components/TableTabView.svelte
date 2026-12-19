@@ -311,12 +311,16 @@
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     menu = {
       x: r.left,
-      y: r.top - 8 - FORMATS.length * 32,
-      items: FORMATS.map((f) => ({
-        label: f.label,
-        hint: f.note,
-        action: () => tab.data && app.exportResult(tab.connId, { ...tab.data, statement: app.tableSql(tab) }, f.id, tab.name, undefined, quoted),
-      })),
+      y: r.top - 16 - (FORMATS.length + 1) * 32,
+      items: [
+        ...FORMATS.map((f) => ({
+          label: f.label,
+          hint: f.note,
+          action: () => tab.data && app.exportResult(tab.connId, { ...tab.data, statement: app.tableSql(tab) }, f.id, tab.name, undefined, quoted),
+        })),
+        '-',
+        { label: 'Salvar como tarefa…', icon: 'event', hint: 'Para exportar de novo depois', action: () => app.openTasks(app.exportTask(tab.connId, app.tableSql(tab), null, tab.name)) },
+      ],
     };
   }
 

@@ -273,6 +273,20 @@
     </div>
 
     <div class="go">
+      <button
+        class="btn"
+        disabled={!schema || (!structure && !data) || (!all && picked.length === 0)}
+        title="Guarda este backup para rodar de novo em Tarefas"
+        onclick={() =>
+          app.openTasks({
+            id: '',
+            name: `Backup de ${schema}`,
+            job: { export: null, backup: { id: tab.connId, schema, tables: all ? [] : [...picked], structure, data, drop, code: withCode }, copy: null },
+            folder: '',
+            fileName: `${(conn?.name ?? 'banco').replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${schema}-{data}.sql`,
+            everyMinutes: null,
+            runs: [],
+          })}><Icon name="event" size={14} />Salvar como tarefa</button>
       <button class="btn primary" onclick={save} disabled={saving || !schema || (!structure && !data) || (!all && picked.length === 0)}>
         {#if saving}<span class="spin sm"></span>Salvando…{:else}<Icon name="download" size={14} />Salvar backup…{/if}
       </button>

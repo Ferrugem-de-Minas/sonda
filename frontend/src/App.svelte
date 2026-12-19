@@ -16,6 +16,7 @@
   import CopyDialog from './components/CopyDialog.svelte';
   import ErTabView from './components/ErTabView.svelte';
   import SearchTabView from './components/SearchTabView.svelte';
+  import TasksTabView from './components/TasksTabView.svelte';
   import { applyTheme } from './lib/themes';
   import Icon from './components/Icon.svelte';
 
@@ -44,6 +45,9 @@
     root.setProperty('--grid-font', `${app.settings.gridFont}px`);
   });
 
+  let taskTimer: ReturnType<typeof setInterval> | undefined;
+  $effect(() => () => clearInterval(taskTimer));
+
   onMount(async () => {
     try {
       await app.loadConnections();
@@ -56,6 +60,9 @@
           );
         }
       } else await app.restoreScripts();
+      // Saved tasks with an interval run by themselves while the app is open.
+      await app.loadTasks();
+      taskTimer = setInterval(() => void app.tickTasks(), 30_000);
     } catch (e) {
       loadError = String((e as Error).message ?? e);
     } finally {
@@ -109,6 +116,7 @@
     if (t.kind === 'design') return 'edit';
     if (t.kind === 'er') return 'diagram';
     if (t.kind === 'search') return 'search';
+    if (t.kind === 'tasks') return 'event';
     return t.objKind === 'system' ? 'table' : t.objKind;
   }
 
@@ -149,6 +157,7 @@
     </div>
 
     <div class="tools">
+      <button class="btn sm ghost" onclick={() => app.openTasks()} title="Exportações, backups e cópias guardados"><Icon name="event" size={14} />Tarefas{#if app.tasks.some((t) => t.runs[0] && !t.runs[0].ok)}<span class="taskbad" title="A última execução de uma tarefa falhou"></span>{/if}</button>
       <button class="btn sm ghost" onclick={() => app.newSqlTab()} title="Novo editor SQL (Ctrl+T)"><Icon name="plus" size={14} />Editor SQL</button>
       <button class="btn icon ghost" aria-label="Tema e preferências" title="Tema e preferências (Ctrl+,)" onclick={() => (app.dialog = { kind: 'settings' })}>
         <Icon name="gear" />
@@ -194,7 +203,7 @@
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
           </div>
         {/each}
       </div>
@@ -251,6 +260,13 @@
 {/if}
 
 <style>
+  .taskbad {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--red);
+    margin-left: 2px;
+  }
   .unsaved {
     width: 7px;
     height: 7px;

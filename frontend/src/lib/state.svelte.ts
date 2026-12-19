@@ -5,6 +5,8 @@ import type { TableDesign } from './generated/TableDesign';
 import type { ErModel } from './generated/ErModel';
 import type { ScriptInfo } from './generated/ScriptInfo';
 import type { Favorite } from './generated/Favorite';
+import type { Task } from './generated/Task';
+import type { TaskRun } from './generated/TaskRun';
 import { DEFAULT_THEME } from './themes';
 
 export interface SqlTab {
@@ -119,7 +121,19 @@ export interface SearchTab {
   mode: 'names' | 'data';
 }
 
-export type Tab = SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab;
+export interface TasksTab {
+  id: string;
+  kind: 'tasks';
+  title: string;
+  /** Not tied to one connection. */
+  connId: string;
+  /** A task to edit as soon as the tab opens (from "Salvar como tarefa"). */
+  draft: Task | null;
+  /** Task whose history is shown. */
+  selected: string | null;
+}
+
+export type Tab = SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab;
 
 export interface Settings {
   /** A theme id from themes.ts, or 'auto' to follow the system. */
@@ -619,6 +633,104 @@ class AppState {
     const tab: SearchTab = { id: uid('b'), kind: 'search', title: `Busca · ${this.conn(connId)?.name ?? ''}`, connId, schema, mode };
     this.tabs.push(tab);
     this.activeTabId = tab.id;
+  }
+
+  // ------------------------------------------------------------ saved tasks
+
+  tasks = $state<Task[]>([]);
+  /** Tasks running now, by id. */
+  taskRunning = $state<Record<string, boolean>>({});
+  private startedAt = Date.now();
+
+  async loadTasks() {
+    try {
+      this.tasks = await rpc('listTasks');
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
+  /** A new export task for a query, ready to be named and saved. */
+  exportTask(connId: string, sql: string, schema: string | null, name: string): Task {
+    const safe = name.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'resultado';
+    return {
+      id: '',
+      name: name === 'resultado' ? '' : name,
+      job: { export: { id: connId, sql, schema, format: 'csv', table: null }, backup: null, copy: null },
+      folder: '',
+      fileName: `${safe}-{data}_{hora}.csv`,
+      everyMinutes: null,
+      runs: [],
+    };
+  }
+
+  /** Opens the Tarefas tab, optionally with a new task to fill in. */
+  openTasks(draft: Task | null = null) {
+    const open = this.tabs.find((t) => t.kind === 'tasks') as TasksTab | undefined;
+    if (open) {
+      if (draft) open.draft = draft;
+      this.activeTabId = open.id;
+      return;
+    }
+    const tab: TasksTab = { id: uid('k'), kind: 'tasks', title: 'Tarefas', connId: '', draft, selected: null };
+    this.tabs.push(tab);
+    this.activeTabId = tab.id;
+    void this.loadTasks();
+  }
+
+  async saveTask(t: Task) {
+    const saved = await rpc('saveTask', t);
+    const i = this.tasks.findIndex((x) => x.id === saved.id);
+    if (i >= 0) this.tasks[i] = saved;
+    else this.tasks.push(saved);
+    return saved;
+  }
+
+  async deleteTask(id: string) {
+    try {
+      await rpc('deleteTask', { id });
+      this.tasks = this.tasks.filter((t) => t.id !== id);
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
+  async runTask(id: string, scheduled = false): Promise<TaskRun | null> {
+    if (this.taskRunning[id]) return null;
+    const task = this.tasks.find((t) => t.id === id);
+    this.taskRunning[id] = true;
+    try {
+      // Every connection the task uses has to be open first.
+      const job = task?.job;
+      const conns = [job?.export?.id, job?.backup?.id, job?.copy?.sourceId, job?.copy?.targetId].filter((x): x is string => !!x);
+      for (const c of conns) {
+        if (scheduled && !this.servers[c] && this.needsPassword(c)) throw new Error(`${this.conn(c)?.name ?? 'Uma conexão'} pede a senha; conecte e a tarefa roda na próxima vez`);
+        if (!(await this.ensureConnected(c))) throw new Error(`Não deu para conectar em ${this.conn(c)?.name ?? 'uma conexão'}`);
+      }
+      const d = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}-${pad(d.getMinutes())}`;
+      const run = await rpc('runTask', { id, stamp, scheduled });
+      const t = this.tasks.find((x) => x.id === id);
+      if (t) t.runs = [run, ...t.runs].slice(0, 20);
+      if (!scheduled || !run.ok) this.notify(`${task?.name ?? 'Tarefa'}: ${run.message}`, run.ok ? 'ok' : 'error');
+      return run;
+    } catch (e) {
+      this.notify(`${task?.name ?? 'Tarefa'}: ${String((e as Error).message ?? e)}`, 'error');
+      return null;
+    } finally {
+      this.taskRunning[id] = false;
+    }
+  }
+
+  /** Runs the tasks whose interval has passed; called every half minute. */
+  async tickTasks() {
+    const now = Date.now();
+    for (const t of this.tasks) {
+      if (!t.everyMinutes || this.taskRunning[t.id]) continue;
+      const last = Math.max(t.runs[0]?.at ?? 0, this.startedAt);
+      if (now - last >= t.everyMinutes * 60_000) await this.runTask(t.id, true);
+    }
   }
 
   openSessions(connId: string) {
