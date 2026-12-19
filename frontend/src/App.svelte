@@ -1,4 +1,5 @@
 <script lang="ts">
+  import logo from './assets/logo.svg';
   import { onMount } from 'svelte';
   import { app } from './lib/state.svelte';
   import { isDemo } from './lib/api';
@@ -161,11 +162,7 @@
 <div class="shell" class:withai={app.aiOpen} style:--side="{sideW}px" style:--ai="{aiW}px">
   <header class="top">
     <div class="brand">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-        <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".35" />
-        <circle cx="12" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".7" />
-        <circle cx="12" cy="12" r="2" fill="var(--teal)" />
-      </svg>
+      <img src={logo} width="22" height="22" alt="" draggable="false" />
       <span>Sonda</span>
       {#if isDemo}<span class="demo">protótipo</span>{/if}
     </div>
