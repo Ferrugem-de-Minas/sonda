@@ -2,6 +2,8 @@
 // directly through Tauri commands instead of HTTP.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updater;
+
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
@@ -109,6 +111,7 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -129,6 +132,7 @@ fn main() {
             }
             let service: App = Arc::new(service);
             app.manage(service);
+            updater::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -139,6 +143,11 @@ fn main() {
             write_text_file,
             write_data_url
         ])
-        .run(tauri::generate_context!())
-        .expect("erro ao iniciar o Sonda");
+        .build(tauri::generate_context!())
+        .expect("erro ao iniciar o Sonda")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                updater::install_on_exit(app);
+            }
+        });
 }

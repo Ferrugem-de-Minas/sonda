@@ -132,12 +132,18 @@ O protótipo com dados de exemplo, sem banco nenhum, sai de
 node frontend/node_modules/@tauri-apps/cli/tauri.js build
 ```
 
-O workflow `.github/workflows/build.yml` gera instaladores para Linux
-(`.deb`, `.AppImage`), Windows (`.msi`, `.exe`) e macOS (`.dmg` universal) ao
-criar uma tag `v*` ou ao rodar à mão. Eles saem **sem assinatura**. Para
-assinar, configure no repositório os segredos que o
-[guia do Tauri](https://v2.tauri.app/distribute/sign/) descreve (certificado
-da Apple e da Microsoft) e passe-os ao passo "Build installers".
+## Versões e atualização automática
+
+Cada push na `main` roda o workflow `.github/workflows/ci.yml`, que testa, compila, assina e
+publica uma versão nova para Linux (`.AppImage` e `.deb`) em
+[Releases](https://github.com/Ferrugem-de-Minas/sonda/releases). Mudanças só em documentação não
+geram versão.
+
+O app instalado procura versão nova ao abrir e a cada 5 minutos, baixa em segundo plano e pergunta
+antes de reiniciar. Prefira o **AppImage**: ele se atualiza sem pedir senha. O `.deb` pede a senha
+do computador a cada atualização.
+
+O número da versão é o `<maior>.<menor>` do `tauri.conf.json` mais o número da execução do workflow.
 
 ## Testes
 
