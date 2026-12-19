@@ -5,6 +5,9 @@
   import { layout, type Positions } from '../lib/erLayout';
   import type { ErTable } from '../lib/generated/ErTable';
   import type { ErLink } from '../lib/generated/ErLink';
+  import type { TableDesign } from '../lib/generated/TableDesign';
+  import type { ForeignKeyDesign } from '../lib/generated/ForeignKeyDesign';
+  import { rpc } from '../lib/api';
   import Icon from './Icon.svelte';
 
   let { tab }: { tab: ErTab } = $props();
@@ -272,6 +275,7 @@
     | { kind: 'pan'; x: number; y: number; vx: number; vy: number }
     | { kind: 'move'; name: string; x: number; y: number; px: number; py: number; moved: boolean }
     | { kind: 'pinch'; d: number; k: number; cx: number; cy: number; vx: number; vy: number }
+    | { kind: 'link' }
     | null = null;
   let grabbing = $state(false);
 
@@ -315,6 +319,12 @@
       view = { k, x: g.cx - (g.cx - g.vx) * f, y: g.cy - (g.cy - g.vy) * f };
     } else if (g.kind === 'pan') {
       view = { ...view, x: g.vx + p.x - g.x, y: g.vy + p.y - g.y };
+    } else if (g.kind === 'link' && linkDrag) {
+      const w = world(p);
+      linkDrag.x = w.x;
+      linkDrag.y = w.y;
+      const t = hitColumn(w.x, w.y);
+      linkDrag.target = t && !(t.table === linkDrag.from && t.col === linkDrag.col) ? t : null;
     } else if (g.kind === 'move') {
       const dx = (p.x - g.x) / view.k;
       const dy = (p.y - g.y) / view.k;
@@ -330,9 +340,149 @@
     if (pointers.size > 0) return;
     gesture = null;
     grabbing = false;
+    if (g?.kind === 'link') {
+      const d = linkDrag;
+      linkDrag = null;
+      if (d?.target) void startFk(d.from, d.col, d.target.table, d.target.col);
+      return;
+    }
     if (g?.kind === 'move') {
       if (g.moved) savePositions();
       else selected = g.name;
+    }
+  }
+
+  // ------------------------------------------------------------ editing keys with the mouse
+
+  /** Keys can be drawn where the database has them and the connection may change it. */
+  const editable = $derived(!!conn && !conn.readOnly && conn.driver !== 'clickhouse');
+
+  /** A key being drawn: from a column's handle to the pointer. */
+  let linkDrag = $state<{ from: string; col: string; x0: number; y0: number; x: number; y: number; target: { table: string; col: string } | null } | null>(null);
+
+  function world(p: { x: number; y: number }) {
+    return { x: (p.x - view.x) / view.k, y: (p.y - view.y) / view.k };
+  }
+
+  /** The column under a point of the diagram; the header means the primary key. */
+  function hitColumn(wx: number, wy: number): { table: string; col: string } | null {
+    for (const [name, s] of shapes) {
+      const p = pos[name];
+      if (!p || wx < p.x || wx > p.x + s.w || wy < p.y || wy > p.y + s.h) continue;
+      if (!['table', 'partitioned'].includes(s.t.kind)) return null;
+      if (wy < p.y + HEAD + 5) {
+        const pk = s.t.columns.find((c) => c.primaryKey) ?? s.t.columns.find((c) => c.unique);
+        return pk ? { table: name, col: pk.name } : null;
+      }
+      const i = Math.floor((wy - p.y - HEAD - 5) / ROW);
+      const c = s.cols[Math.min(Math.max(i, 0), s.cols.length - 1)];
+      return c ? { table: name, col: c.name } : null;
+    }
+    return null;
+  }
+
+  function startLink(e: PointerEvent, table: string, col: string) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    host.focus({ preventScroll: true });
+    host.setPointerCapture?.(e.pointerId);
+    pointers.set(e.pointerId, local(e));
+    const s = shapes.get(table)!;
+    const x0 = pos[table].x + s.w;
+    const y0 = rowY(table, col);
+    linkDrag = { from: table, col, x0, y0, x: x0, y: y0, target: null };
+    gesture = { kind: 'link' };
+    hover = null;
+  }
+
+  /** A new or removed key waiting for the person's yes, with its SQL. */
+  let fkDraft = $state<{
+    mode: 'add' | 'drop';
+    table: string;
+    fk: ForeignKeyDesign;
+    design: TableDesign;
+    statements: string[] | null;
+    note: string | null;
+    error: string | null;
+    busy: boolean;
+  } | null>(null);
+
+  function keyName(table: string, col: string) {
+    return `fk_${table}_${col}`.replace(/[^\p{L}\p{N}_]+/gu, '_').slice(0, 60);
+  }
+
+  async function planFk() {
+    const d = fkDraft;
+    if (!d) return;
+    d.busy = true;
+    d.error = null;
+    try {
+      const r = await rpc('designTable', { id: tab.connId, design: $state.snapshot(d.design) as TableDesign, dryRun: true });
+      d.statements = r.statements;
+      d.note = r.note ?? null;
+      if (r.error) d.error = r.error.message;
+    } catch (e) {
+      d.error = String((e as Error).message ?? e);
+    } finally {
+      d.busy = false;
+    }
+  }
+
+  async function startFk(from: string, col: string, to: string, toCol: string) {
+    try {
+      const design = await rpc('tableDesign', { id: tab.connId, schema: tab.schema, name: from });
+      const fk: ForeignKeyDesign = { original: null, name: keyName(from, col), columns: [col], refSchema: tab.schema, refTable: to, refColumns: [toCol], onDelete: null, onUpdate: null };
+      design.foreignKeys.push(fk);
+      fkDraft = { mode: 'add', table: from, fk, design, statements: null, note: null, error: null, busy: false };
+      await planFk();
+    } catch (e) {
+      app.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
+  async function startDrop(l: ErLink) {
+    edgeHover = null;
+    if (!editable) return;
+    try {
+      const design = await rpc('tableDesign', { id: tab.connId, schema: tab.schema, name: l.from });
+      const fk = design.foreignKeys.find((f) => f.original === l.name || f.name === l.name);
+      if (!fk) throw new Error(`Não achei a chave ${l.name} em ${l.from}.`);
+      design.foreignKeys = design.foreignKeys.filter((f) => f !== fk);
+      fkDraft = { mode: 'drop', table: l.from, fk, design, statements: null, note: null, error: null, busy: false };
+      await planFk();
+    } catch (e) {
+      app.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
+  // The name and ON DELETE live in the design: change them there and plan again.
+  function setFk(patch: Partial<ForeignKeyDesign>) {
+    const d = fkDraft;
+    if (!d || d.mode !== 'add') return;
+    const live = d.design.foreignKeys[d.design.foreignKeys.length - 1];
+    Object.assign(live, patch);
+    Object.assign(d.fk, patch);
+    void planFk();
+  }
+
+  async function applyFk() {
+    const d = fkDraft;
+    if (!d) return;
+    d.busy = true;
+    d.error = null;
+    try {
+      const r = await rpc('designTable', { id: tab.connId, design: $state.snapshot(d.design) as TableDesign, dryRun: false });
+      if (r.error || !r.saved) {
+        d.error = r.error?.message ?? 'Nada foi salvo.';
+        return;
+      }
+      app.notify(d.mode === 'add' ? `Chave ${d.fk.name} criada` : `Chave ${d.fk.name} excluída`, 'ok');
+      fkDraft = null;
+      void app.loadDiagram(tab);
+    } catch (e) {
+      d.error = String((e as Error).message ?? e);
+    } finally {
+      if (fkDraft) fkDraft.busy = false;
     }
   }
 
@@ -589,10 +739,19 @@
                 onpointerenter={(ev) => (edgeHover = { e, ...local(ev) })}
                 onpointermove={(ev) => (edgeHover = { e, ...local(ev) })}
                 onpointerleave={() => (edgeHover = null)}
+                oncontextmenu={(ev) => {
+                  ev.preventDefault();
+                  void startDrop(e.l);
+                }}
               />
             </g>
           {/each}
         </g>
+        {#if linkDrag}
+          {@const c = Math.max(40, Math.abs(linkDrag.x - linkDrag.x0) / 2.2)}
+          <path class="linking" class:ok={!!linkDrag.target} d="M{linkDrag.x0},{linkDrag.y0} C{linkDrag.x0 + c},{linkDrag.y0} {linkDrag.x - (linkDrag.x > linkDrag.x0 ? c : -c)},{linkDrag.y} {linkDrag.x},{linkDrag.y}" />
+          <circle class="linkend" cx={linkDrag.x} cy={linkDrag.y} r="4" />
+        {/if}
         {#each [...shapes.values()] as s (s.t.name)}
           {@const p = pos[s.t.name]}
           {#if p}
@@ -629,8 +788,21 @@
                 {:else if !c.nullable}
                   <circle class="req" cx={PAD + 5} cy={y} r="2.4" />
                 {/if}
+                {#if linkDrag?.target?.table === s.t.name && linkDrag.target.col === c.name}
+                  <rect class="target" x="3" y={y - ROW / 2} width={s.w - 6} height={ROW} rx="5" />
+                {:else if linkDrag?.from === s.t.name && linkDrag.col === c.name}
+                  <rect class="source" x="3" y={y - ROW / 2} width={s.w - 6} height={ROW} rx="5" />
+                {/if}
                 <text class="cname" class:pkname={c.primaryKey} x={PAD + 19} y={y}>{c.name}</text>
                 <text class="ctype" x={s.w - PAD} y={y}>{s.types[i]}</text>
+                {#if editable && !linkDrag && hover === s.t.name && ['table', 'partitioned'].includes(s.t.kind)}
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <g class="handle" transform="translate({s.w} {y})" onpointerdown={(e) => startLink(e, s.t.name, c.name)} data-noexport>
+                    <title>Arraste até a coluna que {c.name} referencia para criar uma chave estrangeira</title>
+                    <circle r="9" class="hitring" />
+                    <circle r="4.5" class="knob" />
+                  </g>
+                {/if}
               {/each}
             </g>
           {/if}
@@ -642,6 +814,7 @@
       <div class="tip" style:left="{edgeHover.x + 14}px" style:top="{edgeHover.y + 12}px">
         <strong class="mono">{edgeLabel(edgeHover.e.l)}</strong>
         <span>{edgeHover.e.l.name} · {edgeHover.e.l.oneToOne ? 'um para um' : 'muitos para um'}{edgeHover.e.l.optional ? ', pode ficar vazia' : ''}</span>
+        {#if editable}<span class="hint2">Botão direito para excluir a chave</span>{/if}
       </div>
     {/if}
 
@@ -672,7 +845,44 @@
           <rect class="port" x={mini.ox + (-view.x / view.k) * mini.s} y={mini.oy + (-view.y / view.k) * mini.s} width={(size.w / view.k) * mini.s} height={(size.h / view.k) * mini.s} rx="2" />
         </svg>
       {/if}
-      {#if selected && shapes.get(selected)}
+      {#if fkDraft}
+        {@const d = fkDraft}
+        <div class="fkpanel" onpointerdown={(e) => e.stopPropagation()} role="dialog" aria-label={d.mode === 'add' ? 'Nova chave estrangeira' : 'Excluir chave estrangeira'} tabindex="-1">
+          <header>
+            <span class="fkic" class:drop={d.mode === 'drop'}><Icon name={d.mode === 'add' ? 'link' : 'trash'} size={15} /></span>
+            <div>
+              <strong>{d.mode === 'add' ? 'Nova chave estrangeira' : 'Excluir chave estrangeira'}</strong>
+              <span class="mono path">{d.table}.{d.fk.columns.join(', ')} → {d.fk.refTable}.{d.fk.refColumns.join(', ')}</span>
+            </div>
+          </header>
+          {#if d.mode === 'add'}
+            <div class="fkrow">
+              <label>Nome<input class="input sm mono" value={d.fk.name} onchange={(e) => setFk({ name: (e.target as HTMLInputElement).value })} /></label>
+              <label>Ao excluir a linha referenciada
+                <select class="input sm" value={d.fk.onDelete ?? ''} onchange={(e) => setFk({ onDelete: (e.target as HTMLSelectElement).value || null })}>
+                  <option value="">Impedir (padrão)</option>
+                  <option value="CASCADE">Excluir junto (CASCADE)</option>
+                  <option value="SET NULL">Deixar vazio (SET NULL)</option>
+                  <option value="RESTRICT">Recusar (RESTRICT)</option>
+                </select>
+              </label>
+            </div>
+          {/if}
+          {#if d.statements}
+            <pre class="fksql scroll-thin">{d.statements.join(';\n\n')};</pre>
+          {:else if d.busy}
+            <p class="fkwait"><span class="spin"></span>Montando o SQL…</p>
+          {/if}
+          {#if d.note}<p class="fknote"><Icon name="info" size={12} />{d.note}</p>{/if}
+          {#if d.error}<p class="fkerr"><Icon name="warn" size={13} />{d.error}</p>{/if}
+          <footer>
+            <button class="btn sm ghost" onclick={() => (fkDraft = null)} disabled={d.busy}>Cancelar</button>
+            <button class="btn sm {d.mode === 'add' ? 'primary' : 'danger'}" onclick={applyFk} disabled={d.busy || !d.statements?.length}>
+              {#if d.busy}<span class="spin"></span>{/if}{d.mode === 'add' ? 'Criar chave' : 'Excluir chave'}
+            </button>
+          </footer>
+        </div>
+      {:else if selected && shapes.get(selected)}
         <div class="selbar" onpointerdown={(e) => e.stopPropagation()} role="toolbar" aria-label="Tabela escolhida" tabindex="-1">
           <span class="mono">{selected}</span>
           <button class="btn sm ghost" onclick={() => selected && openData(selected)}><Icon name="table" size={13} />Abrir dados</button>
@@ -1085,6 +1295,154 @@
     font-size: 13px;
     color: var(--ink);
     cursor: default;
+  }
+  .handle {
+    cursor: crosshair;
+  }
+  .handle .hitring {
+    fill: transparent;
+  }
+  .handle .knob {
+    fill: var(--panel);
+    stroke: var(--accent);
+    stroke-width: 1.6;
+    transition: r 0.12s;
+  }
+  .handle:hover .knob {
+    fill: var(--accent);
+    r: 5.5;
+  }
+  .linking {
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 1.6;
+    stroke-dasharray: 5 4;
+    pointer-events: none;
+  }
+  .linking.ok {
+    stroke: var(--accent);
+    stroke-dasharray: none;
+  }
+  .linkend {
+    fill: var(--accent);
+    pointer-events: none;
+  }
+  .target {
+    fill: color-mix(in srgb, var(--accent) 24%, transparent);
+    stroke: var(--accent);
+    stroke-width: 1;
+  }
+  .source {
+    fill: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  .hint2 {
+    color: var(--faint);
+    font-size: 11px;
+  }
+  .fkpanel {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    width: min(560px, calc(100% - 28px));
+    padding: 14px 16px 12px;
+    border-radius: 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+    font-size: 13px;
+    color: var(--ink);
+    cursor: default;
+    animation: rise 0.16s ease-out;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 8px);
+    }
+  }
+  .fkpanel header {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .fkpanel header div {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .fkic {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    flex: none;
+  }
+  .fkic.drop {
+    background: color-mix(in srgb, var(--red) 14%, transparent);
+    color: var(--red);
+  }
+  .path {
+    font-size: 12px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fkrow {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .fkrow label {
+    display: grid;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .fksql {
+    margin: 0;
+    max-height: 140px;
+    overflow: auto;
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--line-soft);
+    font: 12px/1.5 var(--mono);
+    color: var(--ink-2);
+    white-space: pre-wrap;
+  }
+  .fkwait,
+  .fknote,
+  .fkerr {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+    margin: 8px 0 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .fkerr {
+    color: var(--red);
+  }
+  .fkpanel footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 12px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fkpanel {
+      animation: none;
+    }
+    .handle .knob {
+      transition: none;
+    }
   }
   .selbar .mono {
     margin-right: 6px;

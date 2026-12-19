@@ -51,6 +51,9 @@ App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
   booleanos com tipo; decimais como texto, sem perder casas).
 - Diagrama de tabelas de um esquema, com as ligações das chaves
   estrangeiras, zoom, busca, posições guardadas e exportação em PNG ou SVG.
+  Dá para criar uma chave estrangeira arrastando de uma coluna até a coluna
+  que ela referencia, e excluir uma com o botão direito na ligação; o SQL
+  aparece antes de aplicar.
 - Administração por conexão: painel do servidor ao vivo, sessões, quem trava
   quem, contas e papéis, permissões, troca de senha, e backup em `.sql` que
   restaura no mesmo banco, tudo ou nada.
