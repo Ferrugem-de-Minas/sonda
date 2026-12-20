@@ -28,7 +28,7 @@ WHERE ID <> CONNECTION_ID()
 ORDER BY COMMAND = 'Sleep', TIME DESC`,
     clickhouse: `SELECT query_id AS id, user AS usuario, current_database AS banco, client_name AS aplicacao,
   toString(address) AS cliente, 'active' AS estado,
-  concat(formatReadableQuantity(read_rows), ' linhas lidas, ', formatReadableSize(memory_usage)) AS espera,
+  concat(formatReadableQuantity(read_rows), '${tr(' linhas lidas, ', ' rows read, ')}', formatReadableSize(memory_usage)) AS espera,
   elapsed AS segundos, NULL AS transacao, query AS consulta
 FROM system.processes
 WHERE query_id != queryID()

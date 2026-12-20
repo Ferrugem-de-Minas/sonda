@@ -168,8 +168,11 @@
 
   function summary(t: Task) {
     const j = t.job;
-    if (j.export) return `${FORMATS.find((f) => f.id === j.export!.format)?.label ?? j.export.format} de ${connName(j.export.id)}`;
-    if (j.backup) return `${j.backup.schema} em ${connName(j.backup.id)}${j.backup.tables.length ? `, ${j.backup.tables.length} ${j.backup.tables.length === 1 ? tr('tabela', 'table') : tr('tabelas', 'tables')}` : ''}`;
+    if (j.export) {
+      const format = FORMATS.find((f) => f.id === j.export!.format)?.label ?? j.export.format;
+      return tr(`${format} de ${connName(j.export.id)}`, `${format} from ${connName(j.export.id)}`);
+    }
+    if (j.backup) return `${j.backup.schema} ${tr('em', 'in')} ${connName(j.backup.id)}${j.backup.tables.length ? `, ${j.backup.tables.length} ${j.backup.tables.length === 1 ? tr('tabela', 'table') : tr('tabelas', 'tables')}` : ''}`;
     if (j.copy) return tr(`${j.copy.tables.length} ${j.copy.tables.length === 1 ? 'tabela' : 'tabelas'} de ${connName(j.copy.sourceId)} para ${connName(j.copy.targetId)}`, `${j.copy.tables.length} ${j.copy.tables.length === 1 ? 'table' : 'tables'} from ${connName(j.copy.sourceId)} to ${connName(j.copy.targetId)}`);
     return '';
   }

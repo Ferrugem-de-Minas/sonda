@@ -77,7 +77,7 @@
       await app.ensureConnected(tab.connId);
       const r = await dumpToFile(
         { id: tab.connId, schema, tables: all ? [] : picked, structure, data, drop, code: withCode },
-        tr(`${(conn?.name ?? 'banco').replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${schema}-${stamp()}.sql`, `${(conn?.name ?? 'database').replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${schema}-${stamp()}.sql`),
+        tr(`${(conn?.name ?? tr('banco', 'database')).replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${schema}-${stamp()}.sql`, `${(conn?.name ?? 'database').replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${schema}-${stamp()}.sql`),
       );
       if (r) {
         saved = r;
@@ -281,10 +281,10 @@
         onclick={() =>
           app.openTasks({
             id: '',
-            name: `Backup de ${schema}`,
+            name: tr(`Backup de ${schema}`, `Backup of ${schema}`),
             job: { export: null, backup: { id: tab.connId, schema, tables: all ? [] : [...picked], structure, data, drop, code: withCode }, copy: null },
             folder: '',
-            fileName: `${(conn?.name ?? 'banco').replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${schema}-{data}.sql`,
+            fileName: `${(conn?.name ?? tr('banco', 'database')).replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${schema}-{data}.sql`,
             everyMinutes: null,
             runs: [],
           })}><Icon name="event" size={14} />{tr('Salvar como tarefa', 'Save as task')}</button>

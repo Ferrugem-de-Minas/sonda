@@ -309,7 +309,7 @@ pub async fn schemas(src: &Pool, a: &CompareArg, dst: &Pool) -> Result<SchemaDif
                 out.push(TableDiff {
                     name: t.name.clone(),
                     status: DiffStatus::OnlySource,
-                    changes: vec![format!("{} colunas", t.columns.len())],
+                    changes: vec![crate::trf!("{} colunas", "{} columns", t.columns.len())],
                     statements,
                 });
             }
@@ -360,7 +360,7 @@ pub async fn schemas(src: &Pool, a: &CompareArg, dst: &Pool) -> Result<SchemaDif
             out.push(TableDiff {
                 name: t.name.clone(),
                 status: DiffStatus::OnlyTarget,
-                changes: vec![format!("{} colunas", t.columns.len())],
+                changes: vec![crate::trf!("{} colunas", "{} columns", t.columns.len())],
                 statements,
             });
         }

@@ -224,7 +224,7 @@
       void save(true);
     }}
   >
-    <div class="drivers" role="radiogroup" aria-label="Banco de dados">
+    <div class="drivers" role="radiogroup" aria-label={tr('Banco de dados', 'Database')}>
       {#each DRIVERS as d (d.id)}
         <button type="button" role="radio" aria-checked={form.driver === d.id} class:on={form.driver === d.id} onclick={() => setDriver(d.id)}>
           <span class="dname">{d.label}</span>

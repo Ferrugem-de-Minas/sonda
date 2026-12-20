@@ -22,7 +22,7 @@
        FROM pg_locks l JOIN pg_class c ON c.oid = l.relation JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE l.pid = w.pid AND NOT l.granted),
     -- Waiting on a row: the transaction id is the lock, the tuple lock names the table.
-    (SELECT 'linha de ' || string_agg(DISTINCT n.nspname || '.' || c.relname, ', ')
+    (SELECT '${tr('linha de ', 'row of ')}' || string_agg(DISTINCT n.nspname || '.' || c.relname, ', ')
        FROM pg_locks l JOIN pg_class c ON c.oid = l.relation JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE l.pid = w.pid AND l.locktype = 'tuple'),
     (SELECT string_agg(DISTINCT l.locktype, ', ') FROM pg_locks l WHERE l.pid = w.pid AND NOT l.granted)) AS object,
@@ -43,7 +43,7 @@ UNION ALL
 SELECT rt.PROCESSLIST_ID, rt.PROCESSLIST_USER, rt.PROCESSLIST_INFO, rt.PROCESSLIST_TIME,
   bt.PROCESSLIST_ID, bt.PROCESSLIST_USER, bt.PROCESSLIST_COMMAND, bt.PROCESSLIST_INFO,
   (SELECT TIMESTAMPDIFF(SECOND, x.trx_started, NOW()) FROM information_schema.INNODB_TRX x WHERE x.trx_mysql_thread_id = bt.PROCESSLIST_ID),
-  CONCAT(p.OBJECT_SCHEMA, '.', p.OBJECT_NAME), CONCAT('metadados ', p.LOCK_TYPE)
+  CONCAT(p.OBJECT_SCHEMA, '.', p.OBJECT_NAME), CONCAT('${tr('metadados ', 'metadata ')}', p.LOCK_TYPE)
 FROM performance_schema.metadata_locks p
 JOIN performance_schema.metadata_locks g ON g.OBJECT_TYPE = p.OBJECT_TYPE AND g.OBJECT_SCHEMA = p.OBJECT_SCHEMA
   AND g.OBJECT_NAME = p.OBJECT_NAME AND g.LOCK_STATUS = 'GRANTED' AND g.OWNER_THREAD_ID <> p.OWNER_THREAD_ID
@@ -80,7 +80,7 @@ JOIN performance_schema.threads t ON t.THREAD_ID = l.THREAD_ID
 WHERE t.PROCESSLIST_ID IS NULL OR t.PROCESSLIST_ID <> CONNECTION_ID()
 GROUP BY t.PROCESSLIST_ID, t.PROCESSLIST_USER, l.OBJECT_SCHEMA, l.OBJECT_NAME, l.INDEX_NAME, l.LOCK_TYPE, l.LOCK_MODE, l.LOCK_STATUS, t.PROCESSLIST_COMMAND, t.PROCESSLIST_INFO
 UNION ALL
-SELECT t.PROCESSLIST_ID, t.PROCESSLIST_USER, CONCAT(m.OBJECT_SCHEMA, '.', m.OBJECT_NAME), CONCAT('metadados ', m.LOCK_TYPE),
+SELECT t.PROCESSLIST_ID, t.PROCESSLIST_USER, CONCAT(m.OBJECT_SCHEMA, '.', m.OBJECT_NAME), CONCAT('${tr('metadados ', 'metadata ')}', m.LOCK_TYPE),
   m.LOCK_STATUS = 'GRANTED', 1, t.PROCESSLIST_COMMAND, NULL, t.PROCESSLIST_INFO
 FROM performance_schema.metadata_locks m
 JOIN performance_schema.threads t ON t.THREAD_ID = m.OWNER_THREAD_ID
