@@ -14,7 +14,7 @@ const current = async (id: string) => config((await rpc('listConnections')).find
 function apply(base: ConnectionConfig, a: Args): ConnectionConfig {
   const c: ConnectionConfig = {
     ...base,
-    ...given({ name: a.name, host: a.host, port: a.port, database: a.database, user: a.user, sslMode: a.ssl_mode, file: a.file && absolute(a.file), color: a.color, readOnly: a.read_only, savePassword: a.save_password }),
+    ...given({ name: a.name, host: a.host, port: a.port, database: a.database, user: a.user, sslMode: a.ssl_mode, file: a.file && absolute(a.file), color: a.color, readOnly: a.read_only, savePassword: a.save_password, noPassword: a.no_password }),
   };
   if (a.ssh) {
     const same = base.ssh?.host === a.ssh.host && (a.ssh.port ?? 22) === (base.ssh?.port ?? 22);
@@ -49,7 +49,7 @@ async function secrets(c: ConnectionConfig, database: boolean, ssh: boolean, tit
 const text = (c: SavedConnection) =>
   show({
     id: c.id, name: c.name, driver: c.driver, host: c.driver === 'sqlite' ? null : c.host, port: c.port, database: c.database, user: c.user, file: c.file, ssl_mode: c.driver === 'sqlite' ? null : c.sslMode,
-    color: c.color, read_only: c.readOnly, saved_in_this_computer: c.hasPassword, ssh: c.ssh && { host: c.ssh.host, port: c.ssh.port, user: c.ssh.user, key_file: c.ssh.keyFile },
+    color: c.color, read_only: c.readOnly, saved_in_this_computer: c.hasPassword, no_password: c.noPassword || null, ssh: c.ssh && { host: c.ssh.host, port: c.ssh.port, user: c.ssh.user, key_file: c.ssh.keyFile },
     open: !!app.servers[c.id], version: app.servers[c.id]?.version,
   });
 
@@ -59,7 +59,7 @@ export const connections: Record<string, Handler> = {
   create_connection: async (a, call) => {
     const base: ConnectionConfig = { id: '', name: '', driver: a.driver, host: 'localhost', port: PORT[a.driver as Dialect], database: '', user: '', password: null, savePassword: true, sslMode: a.driver === 'clickhouse' ? 'disable' : 'prefer', file: null, color: null, readOnly: false, ssh: null };
     let c = apply(base, a);
-    if (c.driver !== 'sqlite') c = await secrets(c, a.ask_password !== false, true, tr(`Criar a conexão ${c.name}`, `Create the connection ${c.name}`), call);
+    if (c.driver !== 'sqlite') c = await secrets(c, a.ask_password !== false && !c.noPassword, true, tr(`Criar a conexão ${c.name}`, `Create the connection ${c.name}`), call);
     const saved = await app.saveConnection(c);
     const after = await current(saved.id);
     call.done(tr(`Conexão "${saved.name}" criada`, `Connection "${saved.name}" created`), restore(() => current(saved.id).catch(() => null), after, () => app.deleteConnection(saved.id)));
@@ -77,7 +77,8 @@ export const connections: Record<string, Handler> = {
     let next = apply(before, a);
     const moved = describe(next).join() !== describe(before).join();
     const unlocked = before.readOnly && !next.readOnly;
-    if (a.change_password || a.ssh?.host) next = await secrets(next, !!a.change_password, !!a.ssh?.host, tr(`Mudar a conexão ${c.name}`, `Change the connection ${c.name}`), call);
+    const typePassword = !!a.change_password && !next.noPassword;
+    if (typePassword || a.ssh?.host) next = await secrets(next, typePassword, !!a.ssh?.host, tr(`Mudar a conexão ${c.name}`, `Change the connection ${c.name}`), call);
     // The saved password goes to whatever server is here, and read-only is what protects production.
     if (moved || unlocked) {
       await call.confirm(
@@ -89,7 +90,9 @@ export const connections: Record<string, Handler> = {
     await app.saveConnection(next);
     const after = await current(c.id);
     call.done(tr(`Conexão "${next.name}" alterada`, `Connection "${next.name}" changed`), restore(() => current(c.id), after, () => app.saveConnection(before)));
-    return text(connection(c.id));
+    const now = connection(c.id);
+    const missing = now.driver !== 'sqlite' && now.savePassword && !now.hasPassword && !now.noPassword;
+    return text(now) + (missing ? '\nNo password is saved yet: use change_password so the user types it, or no_password if this user has none.' : '');
   },
 
   delete_connections: async (a, call) => {

@@ -55,6 +55,7 @@
     user: initial?.user ?? '',
     password: '',
     savePassword: initial?.savePassword ?? false,
+    noPassword: initial?.noPassword ?? false,
     sslMode: initial?.sslMode ?? (initial?.driver === 'clickhouse' ? 'disable' : 'prefer'),
     file: initial?.file ?? '',
     color: initial?.color ?? COLORS[0],
@@ -141,7 +142,7 @@
   }
 
   function payload(): ConnectionConfig {
-    const p: ConnectionConfig = { ...form, password: form.password || null, ssh: null };
+    const p: ConnectionConfig = { ...form, password: (!form.noPassword && form.password) || null, ssh: null };
     if (sshOn && form.driver !== 'sqlite' && ssh.host.trim()) {
       const key = sshAuth === 'key';
       p.ssh = {
@@ -176,7 +177,7 @@
     try {
       const saved = await app.saveConnection(payload());
       app.dialog = null;
-      if (connect) await app.connect(saved.id, form.password || undefined);
+      if (connect) await app.connect(saved.id, (!form.noPassword && form.password) || undefined);
     } catch (e) {
       test = { ok: false, text: String((e as Error).message ?? e) };
     } finally {
@@ -274,12 +275,18 @@
         </label>
         <label class="full">
           <span>{tr('Senha', 'Password')}</span>
-          <input class="input mono" type="password" bind:value={form.password} autocomplete="new-password" placeholder={hadPassword ? tr('Deixe em branco para manter a salva', 'Leave blank to keep the saved one') : ''} />
+          <input class="input mono" type="password" bind:value={form.password} disabled={form.noPassword} autocomplete="new-password" placeholder={form.noPassword ? tr('Sem senha', 'No password') : hadPassword ? tr('Deixe em branco para manter a salva', 'Leave blank to keep the saved one') : ''} />
         </label>
+        <label class="check full">
+          <input type="checkbox" bind:checked={form.noPassword} />
+          <span>{tr('Este usuário não tem senha', 'This user has no password')}<small>{tr('Entra com a senha vazia, sem perguntar.', 'Logs in with an empty password, without asking.')}</small></span>
+        </label>
+        {#if !form.noPassword}
         <label class="check full">
           <input type="checkbox" bind:checked={form.savePassword} />
           <span>{tr('Lembrar a senha neste computador', 'Remember the password on this computer')}<small>{form.savePassword ? (vault?.keychain ? tr('Fica no chaveiro do sistema, protegida pela sua sessão.', 'Stored in the system keychain, protected by your session.') : tr('Fica gravada no arquivo de conexões, visível só para o seu usuário.', 'Stored in the connections file, visible only to your user.') + (vault?.problem ? tr(' O chaveiro do sistema não respondeu.', " The system keychain didn't respond.") : '')) : tr('Você digita a senha a cada vez que abrir o programa.', 'You type the password each time you open the program.')}</small></span>
         </label>
+        {/if}
         <label class="full">
           <span>SSL</span>
           <select class="input" value={form.sslMode} onchange={(e) => setSsl(e.currentTarget.value)}>

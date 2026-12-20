@@ -21,6 +21,11 @@ driver: Dialect, host: string, port: number | null, database: string, user: stri
  */
 password: string | null, savePassword: boolean, 
 /**
+ * The user logs in without a password: an empty one is sent, and none
+ * saved or typed earlier is used.
+ */
+noPassword?: boolean, 
+/**
  * disable | prefer | require | verify-ca | verify-full
  */
 sslMode: string | null, 

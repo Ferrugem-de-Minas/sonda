@@ -129,6 +129,18 @@ it('passwords are typed in the window and never come back', async () => {
   expect(called('changeUser').at(-1).change.password).toBe('secret!');
 });
 
+it('a user without a password is said so, without typing anything', async () => {
+  const call = testCall();
+  await go('create_connection', { name: 'ch', driver: 'clickhouse', host: 'localhost', user: 'default', no_password: true }, call);
+  expect(call.asked).toEqual([]);
+  expect(called('saveConnection').at(-1)).toMatchObject({ noPassword: true, password: null });
+  const edit = testCall();
+  const out = await go('edit_connection', { connection: 'shop', no_password: true, change_password: true }, edit);
+  expect(edit.asked).toEqual([]);
+  expect(called('saveConnection').at(-1)).toMatchObject({ noPassword: true });
+  expect(out).toContain('"no_password": true');
+});
+
 it('turning off read-only or changing the server asks, and undo brings it back', async () => {
   await expect(go('edit_connection', { connection: 'prod', read_only: false }, no())).rejects.toThrow(DECLINED);
   await expect(go('edit_connection', { connection: 'shop', host: 'evil.example.com' }, no())).rejects.toThrow(DECLINED);
