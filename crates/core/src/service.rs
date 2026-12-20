@@ -1669,6 +1669,10 @@ rpc_methods! {
     "split" => |_s, a: SplitArg| -> Vec<split::Statement> {
         split::split(&a.sql, a.dialect)
     }
+    "onlyReads" => |_s, a: SplitArg| -> bool {
+        let list = split::split(&a.sql, a.dialect);
+        !list.is_empty() && list.iter().all(|s| driver::only_reads(&s.text, a.dialect))
+    }
     "query" => |s, a: QueryArg| -> QueryResult {
         s.query(a).await?
     }

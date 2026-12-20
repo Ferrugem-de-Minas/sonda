@@ -2,6 +2,7 @@
 // directly through Tauri commands instead of HTTP.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod mcp;
 mod updater;
 
 use std::fs::File;
@@ -80,6 +81,33 @@ fn read_text_file(path: PathBuf) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// Reads a file the terminal asked for, to import it.
+#[tauri::command]
+async fn read_file(path: PathBuf) -> Result<tauri::ipc::Response, String> {
+    let fail = |e: std::io::Error| {
+        sonda_core::trf!(
+            "Não consegui abrir o arquivo: {e}",
+            "Couldn't open the file: {e}"
+        )
+    };
+    if std::fs::metadata(&path).map_err(fail)?.len() > 200 << 20 {
+        return Err(sonda_core::i18n::tr(
+            "O arquivo tem mais de 200 MB.",
+            "The file is larger than 200 MB.",
+        )
+        .into());
+    }
+    Ok(tauri::ipc::Response::new(
+        std::fs::read(&path).map_err(fail)?,
+    ))
+}
+
+/// Whether saving to `path` would replace something.
+#[tauri::command]
+fn path_exists(path: PathBuf) -> bool {
+    path.exists()
+}
+
 /// Saves the editor text to the path the user picked in the save dialog.
 #[tauri::command]
 fn write_text_file(path: PathBuf, text: String) -> Result<(), String> {
@@ -141,6 +169,10 @@ fn main() {
     if mcp_mode() {
         return;
     }
+    // `sonda mcp`: the server that lets Claude Code in the terminal use the open app.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return mcp::stdio();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -164,6 +196,8 @@ fn main() {
             }
             let service: App = Arc::new(service);
             app.manage(service);
+            app.manage(mcp::McpState::default());
+            mcp::start(app.handle());
             updater::start(app.handle());
             Ok(())
         })
@@ -173,12 +207,19 @@ fn main() {
             dump_file,
             read_text_file,
             write_text_file,
-            write_data_url
+            write_data_url,
+            read_file,
+            path_exists,
+            mcp::mcp_command,
+            mcp::mcp_attention,
+            mcp::mcp_ready,
+            mcp::mcp_reply
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Sonda")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                mcp::stop();
                 updater::install_on_exit(app);
             }
         });

@@ -456,6 +456,42 @@ pub fn is_write(stmt: &str, dialect: Dialect) -> bool {
     false
 }
 
+/// Whether a statement certainly only reads. The MCP runs these without asking,
+/// so anything not recognised counts as a change, the opposite of [`is_write`].
+pub fn only_reads(stmt: &str, dialect: Dialect) -> bool {
+    let text = split::strip_comments(stmt, dialect).to_ascii_lowercase();
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |w: &str| words.contains(&w);
+    if is_write(stmt, dialect) || has("into") {
+        return false;
+    }
+    match words.first().copied().unwrap_or_default() {
+        "select" | "with" | "values" | "table" => !(has("for") && (has("update") || has("share"))),
+        "show" | "describe" | "desc" => true,
+        // `PRAGMA name = value` changes the setting; some write with parentheses too.
+        "pragma" => {
+            !text.contains('=')
+                && words.get(1).is_some_and(|w| {
+                    w.ends_with("_info")
+                        || w.ends_with("_xinfo")
+                        || w.ends_with("_list")
+                        || !text.contains('(')
+                })
+                && !has("optimize")
+                && !has("incremental_vacuum")
+                && !has("wal_checkpoint")
+        }
+        // EXPLAIN ANALYZE runs the statement, whatever it is.
+        "explain" => !words.iter().any(|w| {
+            WRITE_KEYWORDS.contains(&w.to_ascii_uppercase().as_str()) || *w == "execute"
+        }),
+        _ => false,
+    }
+}
+
 /// `Some(true)` for a statement that opens a transaction, `Some(false)` for
 /// one that ends it (COMMIT, ROLLBACK), `None` for anything else.
 pub fn transaction_control(stmt: &str, dialect: Dialect) -> Option<bool> {
@@ -540,6 +576,36 @@ mod tests {
             "with x as (select 1) insert into t select * from x",
             Dialect::Postgres
         ));
+    }
+
+    #[test]
+    fn only_what_surely_reads_runs_without_asking() {
+        use Dialect::*;
+        let reads = |s| only_reads(s, Postgres);
+        assert!(reads("select * from t"));
+        assert!(reads("-- c\nWITH a AS (select 1) SELECT * FROM a"));
+        assert!(reads("explain analyze select 1"));
+        assert!(reads("show search_path"));
+        for s in [
+            "select * into x from t",
+            "select * from t for update",
+            "explain analyze delete from t",
+            "explain analyze execute p",
+            "set role admin",
+            "begin",
+            "commit",
+            "with d as (delete from t returning *) select * from d",
+            "execute p",
+            "notify x",
+            "",
+        ] {
+            assert!(!reads(s), "{s}");
+        }
+        assert!(only_reads("pragma table_info(t)", Sqlite));
+        assert!(only_reads("pragma user_version", Sqlite));
+        assert!(!only_reads("pragma user_version = 3", Sqlite));
+        assert!(!only_reads("pragma wal_checkpoint(truncate)", Sqlite));
+        assert!(!only_reads("select 1 into outfile '/tmp/x'", Mysql));
     }
 
     #[test]

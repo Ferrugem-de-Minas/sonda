@@ -3,7 +3,7 @@
   import logo from './assets/logo.svg';
   import { onMount } from 'svelte';
   import { app } from './lib/state.svelte';
-  import { isDemo } from './lib/api';
+  import { isDemo, isTauri } from './lib/api';
   import Sidebar from './components/Sidebar.svelte';
   import SqlTabView from './components/SqlTabView.svelte';
   import TableTabView from './components/TableTabView.svelte';
@@ -24,6 +24,8 @@
   import AiPanel from './components/AiPanel.svelte';
   import { applyTheme } from './lib/themes';
   import Icon from './components/Icon.svelte';
+  import McpButton from './mcp/McpButton.svelte';
+  import McpHost from './mcp/McpHost.svelte';
 
   let sideW = $state(Number(localStorage.getItem('sonda.side') ?? 280));
   let aiW = $state(Number(localStorage.getItem('sonda.aiWidth') ?? 420));
@@ -183,6 +185,7 @@
       <button class="btn sm ghost" onclick={() => app.openTasks()} title={tr('Exportações, backups e cópias guardados', 'Saved exports, backups and copies')}><Icon name="event" size={14} />{tr('Tarefas', 'Tasks')}{#if app.tasks.some((t) => t.runs[0] && !t.runs[0].ok)}<span class="taskbad" title={tr('A última execução de uma tarefa falhou', 'The last run of a task failed')}></span>{/if}</button>
       <button class="btn sm ghost" onclick={() => app.newSqlTab()} title={tr('Novo editor SQL (Ctrl+T)', 'New SQL editor (Ctrl+T)')}><Icon name="plus" size={14} />{tr('Editor SQL', 'SQL editor')}</button>
       <button class="btn sm ghost aibtn" class:on={app.aiOpen} onclick={() => app.toggleAi()} title={tr('Assistente com o Claude (Ctrl+J)', 'Assistant with Claude (Ctrl+J)')} aria-pressed={app.aiOpen}><Icon name="sparkle" size={14} />{tr('Assistente', 'Assistant')}</button>
+      {#if isTauri && !isDemo}<McpButton />{/if}
       <button class="btn icon ghost" aria-label={tr('Tema e preferências', 'Theme and preferences')} title={tr('Tema e preferências (Ctrl+,)', 'Theme and preferences (Ctrl+,)')} onclick={() => (app.dialog = { kind: 'settings' })}>
         <Icon name="gear" />
       </button>
@@ -276,6 +279,8 @@
 {:else if app.dialog?.kind === 'copy'}
   {#key app.dialog}<CopyDialog connId={app.dialog.connId} schema={app.dialog.schema} tables={app.dialog.tables} />{/key}
 {/if}
+
+{#if isTauri && !isDemo && ready}<McpHost />{/if}
 
 {#if app.toast}
   {#key app.toast.id}
