@@ -146,14 +146,18 @@ async fn one(s: &mut Session, sql: &str) -> Result<Vec<Value>> {
         .map_err(|e| anyhow!("{}", e.message))?;
     rows.into_iter()
         .next()
-        .ok_or_else(|| anyhow!("sem resposta"))
+        .ok_or_else(|| anyhow!("{}", crate::trf!("sem resposta", "no response")))
 }
 
 pub async fn support(pool: &Pool) -> Result<DebugSupport> {
     if pool.dialect() != Dialect::Postgres {
         return Ok(DebugSupport {
             ok: false,
-            missing: vec!["O depurador é só para PostgreSQL.".into()],
+            missing: vec![crate::i18n::tr(
+                "O depurador é só para PostgreSQL.",
+                "The debugger is only for PostgreSQL.",
+            )
+            .into()],
         });
     }
     let mut s = pool.acquire().await?;
@@ -172,7 +176,7 @@ pub async fn support(pool: &Pool) -> Result<DebugSupport> {
     let mut missing = vec![];
     if !available {
         missing.push(
-            "O servidor não tem a extensão pldebugger instalada (pacote postgresql-NN-pldebugger)."
+            crate::i18n::tr("O servidor não tem a extensão pldebugger instalada (pacote postgresql-NN-pldebugger).", "The server doesn't have the pldebugger extension installed (package postgresql-NN-pldebugger).")
                 .into(),
         );
     }
@@ -180,13 +184,25 @@ pub async fn support(pool: &Pool) -> Result<DebugSupport> {
         .split(',')
         .any(|x| x.trim().trim_matches('"').ends_with("plugin_debugger"))
     {
-        missing.push("Falta shared_preload_libraries = 'plugin_debugger' no postgresql.conf, e reiniciar o servidor.".into());
+        missing.push(crate::i18n::tr("Falta shared_preload_libraries = 'plugin_debugger' no postgresql.conf, e reiniciar o servidor.", "shared_preload_libraries = 'plugin_debugger' is missing from postgresql.conf, and the server must be restarted.").into());
     }
     if available && !installed {
-        missing.push("Falta rodar CREATE EXTENSION pldbgapi neste banco.".into());
+        missing.push(
+            crate::i18n::tr(
+                "Falta rodar CREATE EXTENSION pldbgapi neste banco.",
+                "CREATE EXTENSION pldbgapi has not been run in this database.",
+            )
+            .into(),
+        );
     }
     if !superuser {
-        missing.push("As funções do depurador pedem um usuário superusuário.".into());
+        missing.push(
+            crate::i18n::tr(
+                "As funções do depurador pedem um usuário superusuário.",
+                "The debugger functions require a superuser.",
+            )
+            .into(),
+        );
     }
     Ok(DebugSupport {
         ok: missing.is_empty(),
@@ -257,9 +273,13 @@ pub fn call_sql(schema: &str, t: &DebugTarget, values: &[String]) -> Result<Stri
         .collect();
     if values.len() != inputs.len() {
         bail!(
-            "A função pede {} valores e vieram {}.",
-            inputs.len(),
-            values.len()
+            "{}",
+            crate::trf!(
+                "A função pede {} valores e vieram {}.",
+                "The function takes {} values and got {}.",
+                inputs.len(),
+                values.len()
+            )
         );
     }
     let mut args = vec![];
@@ -267,8 +287,12 @@ pub fn call_sql(schema: &str, t: &DebugTarget, values: &[String]) -> Result<Stri
         let v = v.trim();
         if v.contains(';') && !v.starts_with('\'') {
             bail!(
-                "Valor de {} inválido: use uma expressão SQL simples.",
-                a.name
+                "{}",
+                crate::trf!(
+                    "Valor de {} inválido: use uma expressão SQL simples.",
+                    "Invalid value for {}: use a simple SQL expression.",
+                    a.name
+                )
             );
         }
         let v = if v.is_empty() { "NULL" } else { v };
@@ -326,12 +350,25 @@ impl Debugger {
         proxy.close_on_drop();
         let mut target = pool.acquire().await?;
         target.close_on_drop();
-        let pid = target
-            .backend_id()
-            .await
-            .ok_or_else(|| anyhow!("Não deu para saber o processo da conexão"))?;
+        let pid = target.backend_id().await.ok_or_else(|| {
+            anyhow!(
+                "{}",
+                crate::trf!(
+                    "Não deu para saber o processo da conexão",
+                    "Couldn't find out the connection's process"
+                )
+            )
+        })?;
         let session = int(&one(&mut proxy, "SELECT pldbg_create_listener()").await?[0])
-            .ok_or_else(|| anyhow!("pldbg_create_listener não respondeu"))?;
+            .ok_or_else(|| {
+                anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "pldbg_create_listener não respondeu",
+                        "pldbg_create_listener didn't respond"
+                    )
+                )
+            })?;
         one(
             &mut proxy,
             &format!("SELECT pldbg_set_global_breakpoint({session}, {oid}, -1, {pid})"),
@@ -395,10 +432,9 @@ impl Debugger {
     /// The state of a run that ended before stopping anywhere (an error in
     /// the arguments, or the breakpoint never reached).
     pub fn final_state(&mut self, id: &str) -> DebugState {
-        let r = self
-            .outcome
-            .take()
-            .unwrap_or_else(|| Err("a função terminou".into()));
+        let r = self.outcome.take().unwrap_or_else(|| {
+            Err(crate::i18n::tr("a função terminou", "the function ended").into())
+        });
         let mut st = DebugState {
             debug_id: id.into(),
             finished: true,
@@ -410,8 +446,11 @@ impl Debugger {
                 st.columns = c;
                 st.rows = rows;
                 st.error = Some(
-                    "A função terminou sem parar no depurador: o servidor não ligou a parada nela."
-                        .into(),
+                    crate::i18n::tr(
+                        "A função terminou sem parar no depurador: o servidor não ligou a parada nela.",
+                        "The function ended without stopping in the debugger: the server didn't set the breakpoint on it.",
+                    )
+                    .into(),
                 );
             }
             Err(e) => st.error = Some(e),
@@ -422,10 +461,12 @@ impl Debugger {
     /// Runs a proxy call that blocks until the target stops again, unless
     /// the target ends first.
     async fn proxy_wait(&mut self, sql: &str) -> Result<Waited> {
-        let target = self
-            .target
-            .as_mut()
-            .ok_or_else(|| anyhow!("a função já terminou"))?;
+        let target = self.target.as_mut().ok_or_else(|| {
+            anyhow!(
+                "{}",
+                crate::trf!("a função já terminou", "the function has already ended")
+            )
+        })?;
         tokio::select! {
             r = self.proxy.fetch(sql, 1) => {
                 let rows = r.map_err(|e| anyhow!("{}", e.message))?;
@@ -441,7 +482,10 @@ impl Debugger {
     /// Steps or continues, then reads where it stopped.
     pub async fn step(&mut self, id: &str, how: DebugStep) -> Result<DebugState> {
         if self.finished {
-            bail!("A função já terminou.");
+            bail!(
+                "{}",
+                crate::trf!("A função já terminou.", "The function has already ended.")
+            );
         }
         let f = match how {
             DebugStep::Into => "pldbg_step_into",
@@ -484,9 +528,12 @@ impl Debugger {
                 let r = match self.target.take() {
                     Some(h) => tokio::time::timeout(Duration::from_secs(30), h)
                         .await
-                        .map_err(|_| "a função não terminou".to_string())
+                        .map_err(|_| {
+                            crate::i18n::tr("a função não terminou", "the function didn't end")
+                                .to_string()
+                        })
                         .and_then(|j| j.unwrap_or_else(|e| Err(e.to_string()))),
-                    None => Err("a função terminou".into()),
+                    None => Err(crate::i18n::tr("a função terminou", "the function ended").into()),
                 };
                 Ok(self.ended(id, r).await)
             }
@@ -516,7 +563,10 @@ impl Debugger {
     /// Where the target is now: stack, variables, source of the top frame.
     pub async fn state(&mut self, id: &str) -> Result<DebugState> {
         if self.finished {
-            bail!("A função já terminou.");
+            bail!(
+                "{}",
+                crate::trf!("A função já terminou.", "The function has already ended.")
+            );
         }
         let s = self.session;
         let frames = self
@@ -604,7 +654,13 @@ impl Debugger {
         )
         .await?;
         if r.first() == Some(&Value::Bool(false)) || text(&r[0]).as_deref() == Some("f") {
-            bail!("O servidor não aceitou o valor para {name}.");
+            bail!(
+                "{}",
+                crate::trf!(
+                    "O servidor não aceitou o valor para {name}.",
+                    "The server didn't accept the value for {name}."
+                )
+            );
         }
         Ok(())
     }

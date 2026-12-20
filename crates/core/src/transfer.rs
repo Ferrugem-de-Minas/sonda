@@ -135,9 +135,11 @@ pub fn parse_csv(text: &str, o: &CsvOptions) -> Result<ParsedCsv, String> {
         .map(|b| b as char)
         .unwrap_or_else(|| detect_delimiter(text));
     if !delim.is_ascii() {
-        return Err(
-            "O separador precisa ser um caractere simples, como vírgula ou ponto e vírgula.".into(),
-        );
+        return Err(crate::i18n::tr(
+            "O separador precisa ser um caractere simples, como vírgula ou ponto e vírgula.",
+            "The separator must be a single simple character, such as a comma or semicolon.",
+        )
+        .into());
     }
     let quote = one_char(o.quote.as_deref().filter(|s| !s.is_empty())).unwrap_or(b'"');
     let mut rdr = csv::ReaderBuilder::new()
@@ -150,7 +152,7 @@ pub fn parse_csv(text: &str, o: &CsvOptions) -> Result<ParsedCsv, String> {
     let mut header: Option<Vec<String>> = None;
     let mut rows = Vec::new();
     for (n, rec) in rdr.records().enumerate() {
-        let rec = rec.map_err(|e| format!("Linha {}: {e}", n + 1))?;
+        let rec = rec.map_err(|e| crate::trf!("Linha {}: {e}", "Row {}: {e}", n + 1))?;
         if o.header && header.is_none() {
             header = Some(rec.iter().map(|s| s.trim().to_string()).collect());
             continue;
@@ -1150,12 +1152,16 @@ pub async fn import_csv(pool: &Pool, a: &ImportArg) -> Result<TransferResult> {
         }
     };
     if a.columns.is_empty() {
-        out.error = Some(db_error("Escolha ao menos uma coluna para importar."));
+        out.error = Some(db_error(crate::i18n::tr(
+            "Escolha ao menos uma coluna para importar.",
+            "Choose at least one column to import.",
+        )));
         return Ok(out);
     }
     if let Some(c) = a.columns.iter().find(|c| c.source >= names.len()) {
-        out.error = Some(db_error(format!(
+        out.error = Some(db_error(crate::trf!(
             "O arquivo não tem a coluna {}.",
+            "The file doesn't have the column {}.",
             c.source + 1
         )));
         return Ok(out);
@@ -1202,8 +1208,9 @@ pub async fn import_csv(pool: &Pool, a: &ImportArg) -> Result<TransferResult> {
             match t.columns.iter().find(|c| &c.name == name) {
                 Some(c) => fams.push(family(&c.data_type)),
                 None => {
-                    out.error = Some(db_error(format!(
+                    out.error = Some(db_error(crate::trf!(
                         "A tabela {} não tem a coluna {name}.",
+                        "The table {} doesn't have the column {name}.",
                         a.table
                     )));
                     return Ok(out);
@@ -1403,7 +1410,10 @@ impl CopySink {
         if ok {
             Ok(())
         } else {
-            Err(anyhow!("cópia interrompida"))
+            Err(anyhow!(
+                "{}",
+                crate::trf!("cópia interrompida", "copy interrupted")
+            ))
         }
     }
 }
@@ -1464,9 +1474,9 @@ async fn copy_table_inner(
             });
         if taken {
             return Err(anyhow!(
-                "Já existe {name} em {} no destino. Escolha adicionar ou substituir as linhas, ou desmarque essa tabela.",
+                "{}", crate::trf!("Já existe {name} em {} no destino. Escolha adicionar ou substituir as linhas, ou desmarque essa tabela.", "{name} already exists in {} at the target. Choose to add or replace the rows, or uncheck this table.",
                 a.target_schema
-            ));
+            )));
         }
         let design = copy_design(&details, from, &a.target_schema, name, to);
         let plan = crate::design::create(&design, to).map_err(|e| anyhow!(e))?;
@@ -1479,7 +1489,7 @@ async fn copy_table_inner(
         (plan.all(), cols, fams)
     } else {
         let t = dst.table_details(&a.target_schema, name).await.map_err(|e| {
-            anyhow!("A tabela {name} não foi encontrada no destino ({e:#}). Escolha criar a tabela.")
+            anyhow!("{}", crate::trf!("A tabela {name} não foi encontrada no destino ({e:#}). Escolha criar a tabela.", "The table {name} was not found at the target ({e:#}). Choose to create the table."))
         })?;
         let mut cols = vec![];
         let mut fams = vec![];
@@ -1495,7 +1505,11 @@ async fn copy_table_inner(
         }
         if cols.is_empty() {
             return Err(anyhow!(
-                "Nenhuma coluna de {name} existe na tabela de destino."
+                "{}",
+                crate::trf!(
+                    "Nenhuma coluna de {name} existe na tabela de destino.",
+                    "None of the columns of {name} exist in the target table."
+                )
             ));
         }
         (vec![], cols, fams)
@@ -1508,14 +1522,21 @@ async fn copy_table_inner(
         .collect();
     let mut notes = vec![];
     if !skipped.is_empty() {
-        notes.push(format!(
+        notes.push(crate::trf!(
             "Ficam de fora as colunas que o destino não tem: {}.",
+            "Columns the target doesn't have are left out: {}.",
             skipped.join(", ")
         ));
     }
     let has_fk = details.constraints.iter().any(|c| c.kind == "foreign");
     if a.mode == CopyMode::Create && has_fk {
-        notes.push("As chaves estrangeiras não são copiadas.".into());
+        notes.push(
+            crate::i18n::tr(
+                "As chaves estrangeiras não são copiadas.",
+                "Foreign keys are not copied.",
+            )
+            .into(),
+        );
     }
     out.note = (!notes.is_empty()).then(|| notes.join(" "));
     // Same order as the target columns.
@@ -1543,11 +1564,12 @@ async fn copy_table_inner(
             out.statements.push(empty_table(&target, to));
         }
         let head = insert_head(&target, &columns, to);
-        out.statements.push(format!(
+        out.statements.push(crate::trf!(
             "{head}…\n-- as linhas de: {select}{}",
+            "{head}…\n-- the rows from: {select}{}",
             details
                 .row_estimate
-                .map(|n| format!(" (cerca de {n} linhas)"))
+                .map(|n| crate::trf!(" (cerca de {n} linhas)", " (about {n} rows)"))
                 .unwrap_or_default()
         ));
         return Ok(());
@@ -1658,7 +1680,13 @@ async fn run_copy(
         out.rows = done as u64;
         result = match (written, read) {
             (Err(e), _) => Err(e),
-            (Ok(()), Err(e)) => Err((db_error(format!("Erro ao ler a origem: {e:#}")), None)),
+            (Ok(()), Err(e)) => Err((
+                db_error(crate::trf!(
+                    "Erro ao ler a origem: {e:#}",
+                    "Error reading the source: {e:#}"
+                )),
+                None,
+            )),
             (Ok(()), Ok(())) => Ok(()),
         };
     } else {

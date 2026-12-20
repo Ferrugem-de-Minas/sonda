@@ -348,7 +348,7 @@ pub async fn in_table(pool: &Pool, schema: &str, table: &str, text: &str, limit:
     let (cond, used) = condition(d, &cols, text);
     hit.columns = used;
     if cond.is_empty() {
-        hit.skipped = Some("sem colunas de texto".into());
+        hit.skipped = Some(crate::i18n::tr("sem colunas de texto", "no text columns").into());
         return hit;
     }
     let limit = limit.clamp(1, 100_000);

@@ -10,6 +10,7 @@ pub mod driver;
 pub mod edit;
 pub mod er;
 pub mod export;
+pub mod i18n;
 pub mod import_formats;
 pub mod mcp;
 pub mod model;

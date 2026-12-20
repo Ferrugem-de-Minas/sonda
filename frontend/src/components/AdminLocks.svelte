@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app, type SessionsTab } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
   import type { ResultSet } from '../lib/types';
@@ -145,7 +146,7 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
   }
   function friendly(msg: string) {
     if (dialect === 'mysql' && /PROCESS|performance_schema|denied/i.test(msg)) {
-      return 'Esta conta não pode ver as travas. O MySQL pede o privilégio PROCESS e leitura no performance_schema.';
+      return tr('Esta conta não pode ver as travas. O MySQL pede o privilégio PROCESS e leitura no performance_schema.', "This account can't see the locks. MySQL requires the PROCESS privilege and read access to performance_schema.");
     }
     return msg;
   }
@@ -153,7 +154,7 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
   async function run(sql: string) {
     const r = await rpc('query', { id: tab.connId, session: tab.id, sql, mode: 'exact', limit: 2000 });
     const rs = r.results[0];
-    if (!rs) throw new Error('Sem resposta do servidor.');
+    if (!rs) throw new Error(tr('Sem resposta do servidor.', 'No response from the server.'));
     if (rs.error) throw new Error(rs.error.message);
     return rs;
   }
@@ -256,7 +257,7 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
     const m = Math.floor(secs / 60);
     if (m < 60) return `${m} min ${Math.floor(secs % 60)} s`;
     const h = Math.floor(m / 60);
-    return h < 48 ? `${h} h ${m % 60} min` : `${Math.floor(h / 24)} dias`;
+    return h < 48 ? `${h} h ${m % 60} min` : tr(`${Math.floor(h / 24)} dias`, `${Math.floor(h / 24)} days`);
   }
 
   function act(title: string, body: string, sql: string, label: string, done: string) {
@@ -284,32 +285,32 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
   function endBlocker(w: Wait) {
     const sql = dialect === 'postgres' ? `SELECT pg_terminate_backend(${Number(w.bId)})` : `KILL ${Number(w.bId)}`;
     act(
-      'Encerrar a sessão que trava?',
-      `A sessão ${w.bId}${w.bUser ? ` (${w.bUser})` : ''} cai e a transação dela é desfeita. Quem está esperando segue em frente.`,
+      tr('Encerrar a sessão que trava?', 'End the blocking session?'),
+      tr(`A sessão ${w.bId}${w.bUser ? ` (${w.bUser})` : ''} cai e a transação dela é desfeita. Quem está esperando segue em frente.`, `Session ${w.bId}${w.bUser ? ` (${w.bUser})` : ''} is dropped and its transaction is undone. Whoever is waiting moves on.`),
       sql,
-      'Encerrar sessão',
-      `Sessão ${w.bId} encerrada.`,
+      tr('Encerrar sessão', 'End session'),
+      tr(`Sessão ${w.bId} encerrada.`, `Session ${w.bId} ended.`),
     );
   }
   function cancelWaiter(w: Wait) {
     const sql = dialect === 'postgres' ? `SELECT pg_cancel_backend(${Number(w.wId)})` : `KILL QUERY ${Number(w.wId)}`;
     act(
-      'Cancelar a consulta que espera?',
-      `A consulta da sessão ${w.wId} para com erro e larga a fila. A conexão continua aberta.`,
+      tr('Cancelar a consulta que espera?', 'Cancel the waiting query?'),
+      tr(`A consulta da sessão ${w.wId} para com erro e larga a fila. A conexão continua aberta.`, `The query in session ${w.wId} stops with an error and leaves the queue. The connection stays open.`),
       sql,
-      'Cancelar consulta',
-      `Consulta da sessão ${w.wId} cancelada.`,
+      tr('Cancelar consulta', 'Cancel query'),
+      tr(`Consulta da sessão ${w.wId} cancelada.`, `Query in session ${w.wId} canceled.`),
     );
   }
   function killMutation(m: Mutation) {
     const lit = (v: string) => `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
     const sql = `KILL MUTATION WHERE database = ${lit(m.db)} AND table = ${lit(m.table)} AND mutation_id = ${lit(m.id)}`;
     act(
-      'Parar esta alteração?',
-      `A alteração em ${m.db}.${m.table} para. As partes já reescritas ficam como estão; as que faltam (${m.parts}) não mudam.`,
+      tr('Parar esta alteração?', 'Stop this mutation?'),
+      tr(`A alteração em ${m.db}.${m.table} para. As partes já reescritas ficam como estão; as que faltam (${m.parts}) não mudam.`, `The mutation on ${m.db}.${m.table} stops. The parts already rewritten stay as they are; the remaining ones (${m.parts}) don't change.`),
       sql,
-      'Parar alteração',
-      'Alteração parada.',
+      tr('Parar alteração', 'Stop mutation'),
+      tr('Alteração parada.', 'Mutation stopped.'),
     );
   }
 </script>
@@ -317,10 +318,10 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
 <div class="locks">
   {#if dialect === 'clickhouse'}
     <div class="bar">
-      <p class="lead">O ClickHouse não trava linhas. O que fica na fila são as alterações (ALTER … UPDATE/DELETE), que reescrevem partes da tabela em segundo plano.</p>
+      <p class="lead">{tr('O ClickHouse não trava linhas. O que fica na fila são as alterações (ALTER … UPDATE/DELETE), que reescrevem partes da tabela em segundo plano.', "ClickHouse doesn't lock rows. What gets queued are the mutations (ALTER … UPDATE/DELETE), which rewrite parts of the table in the background.")}</p>
       <span class="grow"></span>
-      <label class="toggle"><input type="checkbox" bind:checked={auto} /><span>Atualizar sozinho</span></label>
-      <button class="btn" onclick={load} disabled={loading}><Icon name="refresh" size={14} />Atualizar</button>
+      <label class="toggle"><input type="checkbox" bind:checked={auto} /><span>{tr('Atualizar sozinho', 'Refresh automatically')}</span></label>
+      <button class="btn" onclick={load} disabled={loading}><Icon name="refresh" size={14} />{tr('Atualizar', 'Refresh')}</button>
     </div>
     <div class="scroll scroll-thin">
       {#if error}
@@ -328,16 +329,16 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
       {:else if !loaded}
         <div class="empty"><span class="spin"></span></div>
       {:else if mutations.length === 0}
-        <div class="calm"><Icon name="check" size={18} /><p>Nenhuma alteração pendente.</p></div>
+        <div class="calm"><Icon name="check" size={18} /><p>{tr('Nenhuma alteração pendente.', 'No pending mutations.')}</p></div>
       {:else}
-        <h3>Alterações pendentes <span>{mutations.length}</span></h3>
+        <h3>{tr('Alterações pendentes', 'Pending mutations')} <span>{mutations.length}</span></h3>
         {#each mutations as m (m.db + m.table + m.id)}
           <div class="mut" class:failing={m.fail}>
             <div class="mhead">
               <b class="mono">{m.db}.{m.table}</b>
-              <span class="muted">há {duration(m.secs)} · faltam {m.parts} {m.parts === 1 ? 'parte' : 'partes'}</span>
+              <span class="muted">{tr('há', 'for')} {duration(m.secs)} {tr('· faltam', '· remaining')} {m.parts} {m.parts === 1 ? tr('parte', 'part') : tr('partes', 'parts')}</span>
               <span class="grow"></span>
-              {#if canKill}<button class="btn sm danger" onclick={() => killMutation(m)}><Icon name="stop" size={13} />Parar</button>{/if}
+              {#if canKill}<button class="btn sm danger" onclick={() => killMutation(m)}><Icon name="stop" size={13} />{tr('Parar', 'Stop')}</button>{/if}
             </div>
             <pre class="sql">{m.command}</pre>
             {#if m.fail}<p class="fail"><Icon name="warn" size={13} />{m.fail}</p>{/if}
@@ -349,18 +350,18 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
     <div class="bar">
       <div class="state" class:bad={waits.length > 0} class:warn={!!error}>
         {#if !loaded}
-          <span class="spin sm"></span><span>Lendo…</span>
+          <span class="spin sm"></span><span>{tr('Lendo…', 'Reading…')}</span>
         {:else if error}
-          <Icon name="warn" size={16} /><span>Não deu para ler as esperas</span>
+          <Icon name="warn" size={16} /><span>{tr('Não deu para ler as esperas', "Couldn't read the waits")}</span>
         {:else if waits.length === 0}
-          <Icon name="check" size={16} /><span>Ninguém esperando por trava agora</span>
+          <Icon name="check" size={16} /><span>{tr('Ninguém esperando por trava agora', 'Nobody is waiting for a lock right now')}</span>
         {:else}
-          <Icon name="lock" size={16} /><span>{waitingIds.size} {waitingIds.size === 1 ? 'sessão esperando' : 'sessões esperando'} por {chains.length} {chains.length === 1 ? 'outra' : 'outras'}</span>
+          <Icon name="lock" size={16} /><span>{waitingIds.size} {waitingIds.size === 1 ? tr('sessão esperando', 'session waiting') : tr('sessões esperando', 'sessions waiting')} {tr('por', 'for')} {chains.length} {chains.length === 1 ? tr('outra', 'other') : tr('outras', 'others')}</span>
         {/if}
       </div>
       <span class="grow"></span>
-      <label class="toggle"><input type="checkbox" bind:checked={auto} /><span>Atualizar sozinho</span></label>
-      <button class="btn" onclick={load} disabled={loading}><Icon name="refresh" size={14} />Atualizar</button>
+      <label class="toggle"><input type="checkbox" bind:checked={auto} /><span>{tr('Atualizar sozinho', 'Refresh automatically')}</span></label>
+      <button class="btn" onclick={load} disabled={loading}><Icon name="refresh" size={14} />{tr('Atualizar', 'Refresh')}</button>
     </div>
     <div class="scroll scroll-thin">
       {#if error}
@@ -369,17 +370,17 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
       {#each chains as c (c.blocker.bId)}
         <article class="chain">
           <div class="blocker">
-            <span class="tag">Travando</span>
+            <span class="tag">{tr('Travando', 'Blocking')}</span>
             <div class="sess">
               <b class="mono">{c.blocker.bId}</b>
               <span>{c.blocker.bUser || '—'}</span>
-              {#if c.blocker.bState}<span class="pill" class:stuck={c.blocker.bState.startsWith('idle in') || c.blocker.bState === 'Sleep'}>{c.blocker.bState === 'idle in transaction' || c.blocker.bState === 'Sleep' ? 'parada com transação aberta' : c.blocker.bState}</span>{/if}
-              {#if c.blocker.bXact != null}<span class="muted">transação há {duration(c.blocker.bXact)}</span>{/if}
+              {#if c.blocker.bState}<span class="pill" class:stuck={c.blocker.bState.startsWith('idle in') || c.blocker.bState === 'Sleep'}>{c.blocker.bState === 'idle in transaction' || c.blocker.bState === 'Sleep' ? tr('parada com transação aberta', 'idle with an open transaction') : c.blocker.bState}</span>{/if}
+              {#if c.blocker.bXact != null}<span class="muted">{tr('transação há', 'transaction open for')} {duration(c.blocker.bXact)}</span>{/if}
             </div>
-            <pre class="q mono">{c.blocker.bQuery || 'Sem consulta registrada.'}</pre>
+            <pre class="q mono">{c.blocker.bQuery || tr('Sem consulta registrada.', 'No query recorded.')}</pre>
             <div class="acts">
-              {#if c.blocker.bQuery}<button class="btn sm ghost" onclick={() => app.newSqlTab(tab.connId, c.blocker.bQuery)}>Abrir no editor</button>{/if}
-              {#if canKill}<button class="btn sm danger" onclick={() => endBlocker(c.blocker)}><Icon name="close" size={13} />Encerrar sessão</button>{/if}
+              {#if c.blocker.bQuery}<button class="btn sm ghost" onclick={() => app.newSqlTab(tab.connId, c.blocker.bQuery)}>{tr('Abrir no editor', 'Open in editor')}</button>{/if}
+              {#if canKill}<button class="btn sm danger" onclick={() => endBlocker(c.blocker)}><Icon name="close" size={13} />{tr('Encerrar sessão', 'End session')}</button>{/if}
             </div>
           </div>
           <div class="arrow" aria-hidden="true"><span></span></div>
@@ -389,14 +390,14 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
                 <div class="sess">
                   <b class="mono">{w.wId}</b>
                   <span>{w.wUser || '—'}</span>
-                  <span class="wait">esperando há {duration(w.wSecs)}</span>
+                  <span class="wait">{tr('esperando há', 'waiting for')} {duration(w.wSecs)}</span>
                 </div>
                 <div class="on">
                   {#if w.object}<span class="mono obj">{w.object}</span>{/if}
                   {#if w.mode}<span class="mode">{w.mode}</span>{/if}
                 </div>
                 <pre class="q mono">{w.wQuery || '—'}</pre>
-                {#if canKill}<button class="btn sm ghost" onclick={() => cancelWaiter(w)}><Icon name="stop" size={13} />Cancelar esta consulta</button>{/if}
+                {#if canKill}<button class="btn sm ghost" onclick={() => cancelWaiter(w)}><Icon name="stop" size={13} />{tr('Cancelar esta consulta', 'Cancel this query')}</button>{/if}
               </li>
             {/each}
           </ul>
@@ -405,23 +406,23 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
 
       {#if !(error && heldError === error)}
       <h3>
-        Travas seguradas <span>{held.length}{held.length === 500 ? '+' : ''}</span>
-        <input class="input sm" placeholder="Filtrar por tabela, usuário…" bind:value={filter} aria-label="Filtrar travas" />
+        {tr('Travas seguradas', 'Locks held')} <span>{held.length}{held.length === 500 ? '+' : ''}</span>
+        <input class="input sm" placeholder={tr('Filtrar por tabela, usuário…', 'Filter by table, user…')} bind:value={filter} aria-label={tr('Filtrar travas', 'Filter locks')} />
       </h3>
       {#if heldError}
         <div class="notice err"><Icon name="warn" size={15} /><p>{heldError}</p></div>
       {:else if loaded && heldShown.length === 0}
-        <p class="muted pad">{held.length ? 'Nada com esse filtro.' : 'Nenhuma outra conexão segura travas em tabelas agora.'}</p>
+        <p class="muted pad">{held.length ? tr('Nada com esse filtro.', 'Nothing with this filter.') : tr('Nenhuma outra conexão segura travas em tabelas agora.', 'No other connection holds table locks right now.')}</p>
       {:else if heldShown.length}
         <div class="table">
           <div class="th">
-            <span>Sessão</span><span>Objeto</span><span>Modo</span><span class="r">Transação</span><span>Consulta</span>
+            <span>{tr('Sessão', 'Session')}</span><span>{tr('Objeto', 'Object')}</span><span>{tr('Modo', 'Mode')}</span><span class="r">{tr('Transação', 'Transaction')}</span><span>{tr('Consulta', 'Query')}</span>
           </div>
           {#each heldShown as h, i (i)}
             <div class="tr" class:pending={!h.granted}>
               <span class="mono">{h.id || '—'}<small>{h.user}</small></span>
-              <span class="mono obj">{h.object}{#if h.count > 1}<small>{h.count} travas</small>{/if}</span>
-              <span>{h.mode}{#if !h.granted}<small class="wt">esperando</small>{/if}</span>
+              <span class="mono obj">{h.object}{#if h.count > 1}<small>{h.count} {tr('travas', 'locks')}</small>{/if}</span>
+              <span>{h.mode}{#if !h.granted}<small class="wt">{tr('esperando', 'waiting')}</small>{/if}</span>
               <span class="r mono">{duration(h.xact)}</span>
               <span class="mono q1">{h.query || '—'}</span>
             </div>
@@ -432,10 +433,10 @@ FROM system.mutations WHERE NOT is_done ORDER BY create_time`,
     </div>
   {/if}
   <footer>
-    {#if lastRead}<span>Lido às {lastRead.toLocaleTimeString('pt-BR')}</span>{/if}
-    {#if auto}<span class="live"><i></i>atualizando a cada 3 s</span>{/if}
+    {#if lastRead}<span>{tr('Lido às', 'Read at')} {lastRead.toLocaleTimeString(locale)}</span>{/if}
+    {#if auto}<span class="live"><i></i>{tr('atualizando a cada 3 s', 'refreshing every 3 s')}</span>{/if}
     <span class="grow"></span>
-    {#if !canKill}<span>Conexão somente leitura: cancelar e encerrar estão desligados.</span>{/if}
+    {#if !canKill}<span>{tr('Conexão somente leitura: cancelar e encerrar estão desligados.', 'Read-only connection: canceling and ending are turned off.')}</span>{/if}
   </footer>
 </div>
 

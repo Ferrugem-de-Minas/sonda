@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { boundsOf, looksGeographic, mercator, type Geo, type Pt } from '../lib/geo';
   import Icon from './Icon.svelte';
 
@@ -177,7 +178,7 @@
     bind:this={svg}
     viewBox="{view.x} {view.y} {view.w} {view.h}"
     role="application"
-    aria-label="Mapa: arraste para mover, roda do mouse ou + e - para aproximar, 0 para ajustar"
+    aria-label={tr('Mapa: arraste para mover, roda do mouse ou + e - para aproximar, 0 para ajustar', 'Map: drag to move, mouse wheel or + and - to zoom, 0 to fit')}
     tabindex="0"
     onwheel={wheel}
     onpointerdown={down}
@@ -209,16 +210,16 @@
     {/each}
   </svg>
   <div class="tools">
-    <button class="btn sm icon" aria-label="Aproximar" title="Aproximar (+)" onclick={() => zoomAt(1 / 1.6)}><Icon name="plus" size={13} /></button>
-    <button class="btn sm icon" aria-label="Afastar" title="Afastar (-)" onclick={() => zoomAt(1.6)}><Icon name="minus" size={13} /></button>
-    <button class="btn sm icon" aria-label="Ajustar ao conteúdo" title="Ajustar (0)" onclick={fit}><Icon name="fit" size={13} /></button>
+    <button class="btn sm icon" aria-label={tr('Aproximar', 'Zoom in')} title={tr('Aproximar (+)', 'Zoom in (+)')} onclick={() => zoomAt(1 / 1.6)}><Icon name="plus" size={13} /></button>
+    <button class="btn sm icon" aria-label={tr('Afastar', 'Zoom out')} title={tr('Afastar (-)', 'Zoom out (-)')} onclick={() => zoomAt(1.6)}><Icon name="minus" size={13} /></button>
+    <button class="btn sm icon" aria-label={tr('Ajustar ao conteúdo', 'Fit to content')} title={tr('Ajustar (0)', 'Fit (0)')} onclick={fit}><Icon name="fit" size={13} /></button>
   </div>
   <div class="foot">
     {#if geographic}
-      <label class="tg"><input type="checkbox" checked={tiles} onchange={toggleTiles} />Mapa de fundo</label>
-      {#if tiles}<span class="attr">© colaboradores do OpenStreetMap</span>{/if}
+      <label class="tg"><input type="checkbox" checked={tiles} onchange={toggleTiles} />{tr('Mapa de fundo', 'Background map')}</label>
+      {#if tiles}<span class="attr">{tr('© colaboradores do OpenStreetMap', '© OpenStreetMap contributors')}</span>{/if}
     {:else}
-      <span class="muted">coordenadas planas</span>
+      <span class="muted">{tr('coordenadas planas', 'planar coordinates')}</span>
     {/if}
     <span class="grow"></span>
     {#if hover}<span class="mono co">{hover}</span>{/if}

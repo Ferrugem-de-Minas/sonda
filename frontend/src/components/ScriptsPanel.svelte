@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app } from '../lib/state.svelte';
   import { rpc, isDemo } from '../lib/api';
   import type { ScriptInfo } from '../lib/generated/ScriptInfo';
@@ -29,7 +30,7 @@
       if (!m.has(k)) m.set(k, []);
       m.get(k)!.push(s);
     }
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], locale));
   });
   const openPaths = $derived(new Set(app.tabs.filter((t) => t.kind === 'sql' && t.scriptPath).map((t) => (t as { scriptPath: string }).scriptPath)));
   const activePath = $derived.by(() => {
@@ -39,12 +40,12 @@
 
   function ago(ms: number) {
     const s = Math.max(0, (Date.now() - ms) / 1000);
-    if (s < 60) return 'agora';
+    if (s < 60) return tr('agora', 'now');
     if (s < 3600) return `${Math.floor(s / 60)} min`;
     if (s < 86400) return `${Math.floor(s / 3600)} h`;
     const d = Math.floor(s / 86400);
     if (d < 30) return `${d} d`;
-    return new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
+    return new Date(ms).toLocaleDateString(locale, { day: '2-digit', month: 'short' });
   }
 
   function connOf(s: ScriptInfo) {
@@ -76,12 +77,12 @@
   function scriptMenu(e: MouseEvent, s: ScriptInfo) {
     e.preventDefault();
     const items: (MenuItem | '-')[] = [
-      { label: 'Abrir', icon: 'sql', action: () => app.openScript(s) },
-      { label: s.favorite ? 'Tirar dos favoritos' : 'Adicionar aos favoritos', icon: 'star', action: () => app.setScriptMeta(s, { favorite: !s.favorite }) },
-      { label: 'Renomear ou mover…', icon: 'edit', action: () => startRename(s) },
-      { label: 'Copiar caminho', icon: 'copy', action: () => navigator.clipboard?.writeText(folder ? `${folder}/${s.path}` : s.path).catch(() => {}) },
+      { label: tr('Abrir', 'Open'), icon: 'sql', action: () => app.openScript(s) },
+      { label: s.favorite ? tr('Tirar dos favoritos', 'Remove from favorites') : tr('Adicionar aos favoritos', 'Add to favorites'), icon: 'star', action: () => app.setScriptMeta(s, { favorite: !s.favorite }) },
+      { label: tr('Renomear ou mover…', 'Rename or move…'), icon: 'edit', action: () => startRename(s) },
+      { label: tr('Copiar caminho', 'Copy path'), icon: 'copy', action: () => navigator.clipboard?.writeText(folder ? `${folder}/${s.path}` : s.path).catch(() => {}) },
       '-',
-      { label: 'Excluir…', icon: 'trash', danger: true, action: () => (confirming = s.path) },
+      { label: tr('Excluir…', 'Delete…'), icon: 'trash', danger: true, action: () => (confirming = s.path) },
     ];
     menu = { x: e.clientX, y: e.clientY, items };
   }
@@ -92,47 +93,47 @@
   {#if renaming === s.path}
     <form class="rename" onsubmit={(e) => { e.preventDefault(); void commitRename(s); }}>
       <!-- svelte-ignore a11y_autofocus -->
-      <input class="input sm" bind:value={renameText} autofocus onblur={() => void commitRename(s)} onkeydown={(e) => e.key === 'Escape' && (renaming = null)} aria-label="Novo nome" />
+      <input class="input sm" bind:value={renameText} autofocus onblur={() => void commitRename(s)} onkeydown={(e) => e.key === 'Escape' && (renaming = null)} aria-label={tr('Novo nome', 'New name')} />
     </form>
   {:else}
     <div class="node" class:active={activePath === s.path} role="treeitem" aria-selected={activePath === s.path}>
-      <button class="row" onclick={() => app.openScript(s)} oncontextmenu={(e) => scriptMenu(e, s)} title={[s.path, c ? `Conexão: ${c.name}` : 'Sem conexão', `${s.size} bytes`].join('\n')}>
+      <button class="row" onclick={() => app.openScript(s)} oncontextmenu={(e) => scriptMenu(e, s)} title={[s.path, c ? tr(`Conexão: ${c.name}`, `Connection: ${c.name}`) : tr('Sem conexão', 'No connection'), `${s.size} bytes`].join('\n')}>
         <span class="ico" class:open={openPaths.has(s.path)}><Icon name="script" size={15} /></span>
         <span class="name">{s.name}</span>
-        <span class="dot" style:background={c?.color ?? (c ? 'var(--muted)' : 'transparent')} style:border-color={c ? 'transparent' : 'var(--faint)'} title={c ? c.name : 'Sem conexão'}></span>
+        <span class="dot" style:background={c?.color ?? (c ? 'var(--muted)' : 'transparent')} style:border-color={c ? 'transparent' : 'var(--faint)'} title={c ? c.name : tr('Sem conexão', 'No connection')}></span>
         <span class="when">{ago(s.modified)}</span>
       </button>
-      <button class="star" class:on={s.favorite} aria-label={s.favorite ? 'Tirar dos favoritos' : 'Adicionar aos favoritos'} aria-pressed={s.favorite} onclick={() => app.setScriptMeta(s, { favorite: !s.favorite })}><Icon name="star" size={13} /></button>
+      <button class="star" class:on={s.favorite} aria-label={s.favorite ? tr('Tirar dos favoritos', 'Remove from favorites') : tr('Adicionar aos favoritos', 'Add to favorites')} aria-pressed={s.favorite} onclick={() => app.setScriptMeta(s, { favorite: !s.favorite })}><Icon name="star" size={13} /></button>
     </div>
   {/if}
   {#if confirming === s.path}
     <div class="confirm">
-      <span>Excluir “{s.name}”?</span>
-      <button class="btn sm danger" onclick={() => { confirming = null; void app.deleteScript(s); }}>Excluir</button>
-      <button class="btn sm ghost" onclick={() => (confirming = null)}>Cancelar</button>
+      <span>{tr('Excluir “', 'Delete “')}{s.name}”?</span>
+      <button class="btn sm danger" onclick={() => { confirming = null; void app.deleteScript(s); }}>{tr('Excluir', 'Delete')}</button>
+      <button class="btn sm ghost" onclick={() => (confirming = null)}>{tr('Cancelar', 'Cancel')}</button>
     </div>
   {/if}
 {/snippet}
 
 <div class="panel">
   <div class="bar">
-    <button class="btn sm" onclick={newScript} title="Novo editor SQL; vira script ao digitar"><Icon name="plus" size={13} />Novo script</button>
-    <button class="btn icon sm ghost" title="Atualizar" aria-label="Atualizar lista de scripts" onclick={() => app.loadScripts()}><Icon name="refresh" size={14} /></button>
+    <button class="btn sm" onclick={newScript} title={tr('Novo editor SQL; vira script ao digitar', 'New SQL editor; becomes a script as you type')}><Icon name="plus" size={13} />{tr('Novo script', 'New script')}</button>
+    <button class="btn icon sm ghost" title={tr('Atualizar', 'Refresh')} aria-label={tr('Atualizar lista de scripts', 'Refresh script list')} onclick={() => app.loadScripts()}><Icon name="refresh" size={14} /></button>
   </div>
 
   <div class="list scroll-thin" role="tree">
     {#if app.scripts.length === 0}
       <div class="empty">
         <Icon name="script" size={22} />
-        <p>Tudo o que você digita no editor SQL fica salvo aqui, numa pasta por conexão.</p>
-        <p class="sub">Feche e abra o Sonda à vontade: os scripts abertos voltam.</p>
+        <p>{tr('Tudo o que você digita no editor SQL fica salvo aqui, numa pasta por conexão.', 'Everything you type in the SQL editor is saved here, in one folder per connection.')}</p>
+        <p class="sub">{tr('Feche e abra o Sonda à vontade: os scripts abertos voltam.', 'Close and open Sonda as you like: open scripts come back.')}</p>
       </div>
     {:else if shown.length === 0}
-      <p class="none">Nenhum script com “{app.filter}”.</p>
+      <p class="none">{tr('Nenhum script com “', 'No scripts with “')}{app.filter}”.</p>
     {/if}
 
     {#if favorites.length}
-      <div class="head"><Icon name="star" size={12} />Favoritos<span class="n">{favorites.length}</span></div>
+      <div class="head"><Icon name="star" size={12} />{tr('Favoritos', 'Favorites')}<span class="n">{favorites.length}</span></div>
       {#each favorites as s (s.path)}{@render row(s)}{/each}
     {/if}
 
@@ -140,7 +141,7 @@
       {@const shut = !!folded[name] && !filter}
       <button class="head fold" onclick={() => (folded[name] = !folded[name])} aria-expanded={!shut}>
         <span class="chev" class:open={!shut}><Icon name="chevron" size={11} /></span>
-        <Icon name="folder" size={13} /><span class="fname">{name || 'Sem pasta'}</span><span class="n">{list.length}</span>
+        <Icon name="folder" size={13} /><span class="fname">{name || tr('Sem pasta', 'No folder')}</span><span class="n">{list.length}</span>
       </button>
       {#if !shut}{#each list as s (s.path)}{@render row(s)}{/each}{/if}
     {/each}

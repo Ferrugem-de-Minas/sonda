@@ -303,7 +303,7 @@ async fn execute_on<S: DriverSession>(
     };
     if opts.read_only && is_write(&stmt.text, dialect) {
         rs.error = Some(DbError {
-            message: "Conexão somente leitura: este comando altera dados ou estrutura e não foi executado.".into(),
+            message: crate::i18n::tr("Conexão somente leitura: este comando altera dados ou estrutura e não foi executado.", "Read-only connection: this command changes data or structure and was not run.").into(),
             ..Default::default()
         });
         return rs;

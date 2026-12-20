@@ -422,7 +422,11 @@ async fn my_objects(p: &sqlx::MySqlPool, schema: &str) -> Result<Vec<ObjectInfo>
         let when = if my_str(r, 1).as_deref() == Some("RECURRING") {
             let n = my_str(r, 2).unwrap_or_default();
             let unit = my_str(r, 3).unwrap_or_default();
-            format!("a cada {n} {}", interval_unit(&unit, n.trim() == "1"))
+            crate::trf!(
+                "a cada {n} {}",
+                "every {n} {}",
+                interval_unit(&unit, n.trim() == "1")
+            )
         } else {
             format!("em {}", my_str(r, 4).unwrap_or_default())
         };
@@ -645,16 +649,21 @@ async fn my_routine_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Re
         None if is_event => ("event", format!("SHOW CREATE EVENT {q}"), 3),
         None => ("trigger", format!("SHOW CREATE TRIGGER {q}"), 2),
     };
-    let r = sqlx::raw_sql(&show)
-        .fetch_one(p)
-        .await
-        .map_err(|_| anyhow!("Objeto {schema}.{name} não encontrado"))?;
+    let r = sqlx::raw_sql(&show).fetch_one(p).await.map_err(|_| {
+        anyhow!(
+            "{}",
+            crate::trf!(
+                "Objeto {schema}.{name} não encontrado",
+                "Object {schema}.{name} not found"
+            )
+        )
+    })?;
     Ok(TableDetails {
         schema: schema.into(),
         name: name.into(),
         kind: kind.into(),
         ddl: Some(my_str(&r, col).map(|s| format!("DELIMITER //\n{s} //\nDELIMITER ;")).unwrap_or_else(|| {
-            "-- O servidor não mostrou a definição deste objeto.\n-- No MySQL isso exige ser o dono dele ou ter o privilégio SHOW_ROUTINE.".to_string()
+            crate::i18n::tr("-- O servidor não mostrou a definição deste objeto.\n-- No MySQL isso exige ser o dono dele ou ter o privilégio SHOW_ROUTINE.", "-- The server didn't show this object's definition.\n-- In MySQL this requires owning it or having the SHOW_ROUTINE privilege.").to_string()
         })),
         ..Default::default()
     })
@@ -664,14 +673,38 @@ async fn my_routine_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Re
 /// like DAY_HOUR stay as MySQL writes them, in lower case.
 fn interval_unit(field: &str, one: bool) -> String {
     let (a, b) = match field {
-        "YEAR" => ("ano", "anos"),
-        "QUARTER" => ("trimestre", "trimestres"),
-        "MONTH" => ("mês", "meses"),
-        "WEEK" => ("semana", "semanas"),
-        "DAY" => ("dia", "dias"),
-        "HOUR" => ("hora", "horas"),
-        "MINUTE" => ("minuto", "minutos"),
-        "SECOND" => ("segundo", "segundos"),
+        "YEAR" => (
+            crate::i18n::tr("ano", "year"),
+            crate::i18n::tr("anos", "years"),
+        ),
+        "QUARTER" => (
+            crate::i18n::tr("trimestre", "quarter"),
+            crate::i18n::tr("trimestres", "quarters"),
+        ),
+        "MONTH" => (
+            crate::i18n::tr("mês", "month"),
+            crate::i18n::tr("meses", "months"),
+        ),
+        "WEEK" => (
+            crate::i18n::tr("semana", "week"),
+            crate::i18n::tr("semanas", "weeks"),
+        ),
+        "DAY" => (
+            crate::i18n::tr("dia", "day"),
+            crate::i18n::tr("dias", "days"),
+        ),
+        "HOUR" => (
+            crate::i18n::tr("hora", "hour"),
+            crate::i18n::tr("horas", "hours"),
+        ),
+        "MINUTE" => (
+            crate::i18n::tr("minuto", "minute"),
+            crate::i18n::tr("minutos", "minutes"),
+        ),
+        "SECOND" => (
+            crate::i18n::tr("segundo", "second"),
+            crate::i18n::tr("segundos", "seconds"),
+        ),
         other => return other.to_lowercase(),
     };
     (if one { a } else { b }).to_string()

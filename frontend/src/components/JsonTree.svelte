@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import JsonTree from './JsonTree.svelte';
 
   let {
@@ -38,19 +39,19 @@
   }
   function summary() {
     const n = entries.length;
-    return isArr ? `${n} ${n === 1 ? 'item' : 'itens'}` : `${n} ${n === 1 ? 'chave' : 'chaves'}`;
+    return isArr ? `${n} ${n === 1 ? tr('item', 'item') : tr('itens', 'items')}` : `${n} ${n === 1 ? tr('chave', 'key') : tr('chaves', 'keys')}`;
   }
 </script>
 
 <div class="node">
   <div class="line">
     {#if isObj && entries.length}
-      <button class="tog" aria-expanded={open} aria-label={open ? 'Recolher' : 'Expandir'} onclick={() => (open = !open)}>{open ? '▾' : '▸'}</button>
+      <button class="tog" aria-expanded={open} aria-label={open ? tr('Recolher', 'Collapse') : tr('Expandir', 'Expand')} onclick={() => (open = !open)}>{open ? '▾' : '▸'}</button>
     {:else}
       <span class="tog sp"></span>
     {/if}
     {#if name !== null}
-      <button class="key" class:idx={typeof name === 'number'} title="Copiar o caminho {path}" onclick={() => onPick?.(path)}>{typeof name === 'number' ? name : JSON.stringify(name)}</button><span class="colon">:</span>
+      <button class="key" class:idx={typeof name === 'number'} title={tr(`Copiar o caminho ${path}`, `Copy the path ${path}`)} onclick={() => onPick?.(path)}>{typeof name === 'number' ? name : JSON.stringify(name)}</button><span class="colon">:</span>
     {/if}
     {#if isObj}
       <span class="br">{isArr ? '[' : '{'}</span>
@@ -66,7 +67,7 @@
       <JsonTree value={v} name={k} path={child(k)} depth={depth + 1} {openDepth} last={i === entries.length - 1} {onPick} />
     {/each}
     {#if entries.length > shown}
-      <div class="line"><span class="tog sp"></span><button class="more" onclick={() => (shown += 500)}>mostrar mais {Math.min(500, entries.length - shown)} de {entries.length - shown} restantes</button></div>
+      <div class="line"><span class="tog sp"></span><button class="more" onclick={() => (shown += 500)}>{tr('mostrar mais', 'show')} {Math.min(500, entries.length - shown)} {tr('de', 'more of')} {entries.length - shown} {tr('restantes', 'remaining')}</button></div>
     {/if}
     <div class="line"><span class="tog sp"></span><span class="br">{isArr ? ']' : '}'}</span>{#if !last}<span class="comma">,</span>{/if}</div>
   {/if}

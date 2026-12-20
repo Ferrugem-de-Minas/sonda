@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { app, type ConfirmDialog } from '../lib/state.svelte';
 
   let { d }: { d: ConfirmDialog } = $props();
@@ -51,7 +52,7 @@
     {/if}
     {#if d.sql}<pre class="sql">{d.sql}</pre>{/if}
     <div class="actions">
-      <button type="button" class="btn ghost" onclick={() => (app.dialog = null)}>Cancelar</button>
+      <button type="button" class="btn ghost" onclick={() => (app.dialog = null)}>{tr('Cancelar', 'Cancel')}</button>
       {#each d.buttons as b, i (i)}
         {#if i === 0}
           <button type="submit" class="btn {b.tone ?? 'primary'}" bind:this={first} disabled={busy || (!!d.input && !value.trim())}>{b.label}</button>

@@ -356,7 +356,7 @@ impl<W: Write + Send> RowSink for Xlsx<W> {
     fn header(&mut self, columns: &[ColumnInfo]) -> Result<()> {
         self.cols = columns.to_vec();
         let sheet = self.book.add_worksheet_with_constant_memory()?;
-        sheet.set_name("Resultado")?;
+        sheet.set_name(crate::i18n::tr("Resultado", "Result"))?;
         for (i, c) in columns.iter().enumerate() {
             let i = i as u16;
             let width = (c.name.chars().count() + 2).clamp(10, 40) as f64;
@@ -370,8 +370,8 @@ impl<W: Write + Send> RowSink for Xlsx<W> {
     fn row(&mut self, cells: &[Value]) -> Result<()> {
         if self.row >= XLSX_MAX_ROWS {
             anyhow::bail!(
-                "O Excel aceita até 1.048.575 linhas por planilha. Exporte em CSV para resultados maiores."
-            );
+                "{}", crate::trf!("O Excel aceita até 1.048.575 linhas por planilha. Exporte em CSV para resultados maiores.", "Excel accepts up to 1,048,575 rows per sheet. Export to CSV for larger results."
+            ));
         }
         let sheet = self.book.worksheet_from_index(0)?;
         for (i, (v, c)) in cells.iter().zip(&self.cols).enumerate() {
@@ -412,7 +412,9 @@ impl<W: Write + Send> RowSink for Xlsx<W> {
 impl<W: Write + Send> FinishSink for Xlsx<W> {
     fn finish(&mut self) -> Result<()> {
         if self.cols.is_empty() {
-            self.book.add_worksheet().set_name("Resultado")?;
+            self.book
+                .add_worksheet()
+                .set_name(crate::i18n::tr("Resultado", "Result"))?;
         }
         let bytes = self.book.save_to_buffer()?;
         self.w.write_all(&bytes)?;

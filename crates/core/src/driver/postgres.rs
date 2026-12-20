@@ -946,7 +946,13 @@ async fn pg_trigger_or_extension(
     .fetch_optional(p)
     .await?;
     let Some(r) = ext else {
-        return Err(anyhow!("Objeto {schema}.{name} não encontrado"));
+        return Err(anyhow!(
+            "{}",
+            crate::trf!(
+                "Objeto {schema}.{name} não encontrado",
+                "Object {schema}.{name} not found"
+            )
+        ));
     };
     let version: String = r.get(0);
     let comment: Option<String> = r.get(1);
@@ -955,8 +961,8 @@ async fn pg_trigger_or_extension(
     if let Some(c) = &comment {
         ddl.push_str(&format!("-- {c}\n"));
     }
-    ddl.push_str(&format!(
-        "-- Versão {version}; a extensão traz {owned} objeto(s).\nCREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {} VERSION {};",
+    ddl.push_str(&crate::trf!(
+        "-- Versão {version}; a extensão traz {owned} objeto(s).\nCREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {} VERSION {};", "-- Version {version}; the extension brings {owned} object(s).\nCREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {} VERSION {};",
         quote_ident(name, Dialect::Postgres),
         quote_ident(schema, Dialect::Postgres),
         string_literal_pg(&version)
@@ -1020,8 +1026,11 @@ async fn pg_sequence_ddl(p: &sqlx::PgPool, schema: &str, name: &str) -> Option<S
         s.push_str(&format!("\n\nALTER SEQUENCE {q} OWNED BY {o};"));
     }
     s.push_str(&match last {
-        Some(v) => format!("\n\n-- Último valor usado: {v}"),
-        None => "\n\n-- Ainda não foi usada".to_string(),
+        Some(v) => crate::trf!(
+            "\n\n-- Último valor usado: {v}",
+            "\n\n-- Last value used: {v}"
+        ),
+        None => crate::i18n::tr("\n\n-- Ainda não foi usada", "\n\n-- Not used yet").to_string(),
     });
     Some(s)
 }

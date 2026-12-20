@@ -336,7 +336,10 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
     let mut sum = DumpSummary::default();
     for t in &o.tables {
         if !objects.iter().any(|x| &x.name == t) {
-            sum.notes.push(format!("{t} não existe mais em {schema}."));
+            sum.notes.push(crate::trf!(
+                "{t} não existe mais em {schema}.",
+                "{t} no longer exists in {schema}."
+            ));
         }
     }
     let table_names: Vec<String> = objects
@@ -371,8 +374,9 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
         .map(|x| x.name.as_str())
         .collect();
     if !skipped.is_empty() {
-        sum.notes.push(format!(
+        sum.notes.push(crate::trf!(
             "Ficaram de fora porque dependem de outro servidor: {}.",
+            "Left out because they depend on another server: {}.",
             skipped.join(", ")
         ));
     }
@@ -382,8 +386,9 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
         .map(|x| x.name.as_str())
         .collect();
     if o.code && !events.is_empty() {
-        sum.notes.push(format!(
+        sum.notes.push(crate::trf!(
             "Os eventos agendados não entram no backup: {}.",
+            "Scheduled events are not included in the backup: {}.",
             events.join(", ")
         ));
     }
@@ -397,7 +402,10 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
     for (n, r) in table_names.iter().zip(read) {
         match r {
             Ok(t) => tables.push(t),
-            Err(e) => sum.notes.push(format!("Não consegui ler {n}: {e:#}")),
+            Err(e) => sum.notes.push(crate::trf!(
+                "Não consegui ler {n}: {e:#}",
+                "Couldn't read {n}: {e:#}"
+            )),
         }
     }
     let order = by_dependency(&tables);
@@ -446,24 +454,40 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
     };
     writeln!(
         w,
-        "-- Cópia de {schema} ({server}), feita pelo Sonda em {now}."
+        "{}",
+        crate::trf!(
+            "-- Cópia de {schema} ({server}), feita pelo Sonda em {now}.",
+            "-- Copy of {schema} ({server}), made by Sonda on {now}."
+        )
     )?;
     writeln!(
         w,
-        "-- {} tabela(s){}{}.",
-        tables.len(),
-        if o.structure { ", com a estrutura" } else { "" },
-        if o.data {
-            " e os dados"
-        } else {
-            ", sem os dados"
-        }
+        "{}",
+        crate::trf!(
+            "-- {} tabela(s){}{}.",
+            "-- {} table(s){}{}.",
+            tables.len(),
+            if o.structure {
+                crate::i18n::tr(", com a estrutura", ", with the structure")
+            } else {
+                ""
+            },
+            if o.data {
+                crate::i18n::tr(" e os dados", " and the data")
+            } else {
+                crate::i18n::tr(", sem os dados", ", without the data")
+            }
+        )
     )?;
-    writeln!(w, "-- Para carregar: Administração > Backup > Carregar um backup, ou rode o arquivo no editor SQL.")?;
+    writeln!(w, "{}", crate::trf!("-- Para carregar: Administração > Backup > Carregar um backup, ou rode o arquivo no editor SQL.", "-- To load it: Administration > Backup > Load a backup, or run the file in the SQL editor."))?;
     if matches!(d, Dialect::Mysql | Dialect::Sqlite) {
         writeln!(
             w,
-            "-- As tabelas vão para o banco que estiver aberto na hora de carregar."
+            "{}",
+            crate::trf!(
+                "-- As tabelas vão para o banco que estiver aberto na hora de carregar.",
+                "-- The tables go to whichever database is open when you load it."
+            )
         )?;
     }
     writeln!(w)?;
@@ -499,7 +523,14 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
         )
         .await;
         if !ext.is_empty() {
-            writeln!(w, "-- Extensões que o banco de origem usa.")?;
+            writeln!(
+                w,
+                "{}",
+                crate::trf!(
+                    "-- Extensões que o banco de origem usa.",
+                    "-- Extensions used by the source database."
+                )
+            )?;
             for r in ext {
                 writeln!(
                     w,
@@ -530,7 +561,11 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
         )
         .await;
         if !types.is_empty() {
-            writeln!(w, "-- Tipos do esquema.")?;
+            writeln!(
+                w,
+                "{}",
+                crate::trf!("-- Tipos do esquema.", "-- Schema types.")
+            )?;
             for r in &types {
                 let name = format!("{}.{}", q(schema, d), q(&text(r.first()), d));
                 if o.drop {
@@ -604,7 +639,7 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
                     continue;
                 }
                 if sequences.is_empty() {
-                    writeln!(w, "-- Sequências.")?;
+                    writeln!(w, "{}", crate::trf!("-- Sequências.", "-- Sequences."))?;
                 }
                 writeln!(w, "{}", text(r.first()))?;
                 let last = text(r.get(1)).parse::<i64>().ok();
@@ -623,8 +658,9 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
             Ok(t) => {
                 let Some(ddl) = t.ddl else { continue };
                 if ddl.trim_start().starts_with("--") {
-                    sum.notes.push(format!(
-                        "O servidor não mostrou o código de {name}; ele ficou de fora."
+                    sum.notes.push(crate::trf!(
+                        "O servidor não mostrou o código de {name}; ele ficou de fora.",
+                        "The server didn't show the code of {name}; it was left out."
                     ));
                     continue;
                 }
@@ -642,7 +678,10 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
                 }
                 code_ddl.push((name.clone(), kind.clone(), ddl));
             }
-            Err(e) => sum.notes.push(format!("Não consegui ler {name}: {e:#}")),
+            Err(e) => sum.notes.push(crate::trf!(
+                "Não consegui ler {name}: {e:#}",
+                "Couldn't read {name}: {e:#}"
+            )),
         }
     }
     let routines: Vec<&(String, String, String)> = code_ddl
@@ -650,7 +689,14 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
         .filter(|(_, k, _)| k == "function" || k == "procedure")
         .collect();
     if !routines.is_empty() {
-        writeln!(w, "-- Funções e procedimentos.")?;
+        writeln!(
+            w,
+            "{}",
+            crate::trf!(
+                "-- Funções e procedimentos.",
+                "-- Functions and procedures."
+            )
+        )?;
         for (name, kind, ddl) in &routines {
             if o.drop && d == Dialect::Mysql {
                 let kw = if kind == "function" {
@@ -668,7 +714,14 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
 
     // ---- drop, in reverse order
     if o.drop && o.structure {
-        writeln!(w, "-- Apaga o que já existir com esses nomes.")?;
+        writeln!(
+            w,
+            "{}",
+            crate::trf!(
+                "-- Apaga o que já existir com esses nomes.",
+                "-- Drops whatever already exists with these names."
+            )
+        )?;
         for (name, kind, _) in code_ddl.iter().rev() {
             let kw = match kind.as_str() {
                 "view" => "VIEW",
@@ -784,7 +837,11 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
                     format!(" ORDER BY {}", pk.join(", "))
                 }
             );
-            writeln!(w, "-- Dados de {}", t.name)?;
+            writeln!(
+                w,
+                "{}",
+                crate::trf!("-- Dados de {}", "-- Data of {}", t.name)
+            )?;
             let mut sink = Inserts {
                 w: &mut w,
                 dialect: d,
@@ -795,9 +852,16 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
                 buf: vec![],
                 rows: 0,
             };
-            conn.export(&sql, &mut sink)
-                .await
-                .map_err(|e| anyhow!("Não consegui ler os dados de {}: {e:#}", t.name))?;
+            conn.export(&sql, &mut sink).await.map_err(|e| {
+                anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "Não consegui ler os dados de {}: {e:#}",
+                        "Couldn't read the data of {}: {e:#}",
+                        t.name
+                    )
+                )
+            })?;
             sink.flush()?;
             sum.rows += sink.rows;
             writeln!(w)?;
@@ -813,7 +877,14 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
             for c in t.constraints.iter().filter(|c| c.kind == "foreign") {
                 if let Some(def) = &c.definition {
                     if !wrote {
-                        writeln!(w, "-- Chaves estrangeiras, depois dos dados.")?;
+                        writeln!(
+                            w,
+                            "{}",
+                            crate::trf!(
+                                "-- Chaves estrangeiras, depois dos dados.",
+                                "-- Foreign keys, after the data."
+                            )
+                        )?;
                         wrote = true;
                     }
                     writeln!(
@@ -867,7 +938,14 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
             }
         }
         if !lines.is_empty() {
-            writeln!(w, "-- Os contadores voltam ao ponto em que estavam.")?;
+            writeln!(
+                w,
+                "{}",
+                crate::trf!(
+                    "-- Os contadores voltam ao ponto em que estavam.",
+                    "-- The counters go back to where they were."
+                )
+            )?;
             for l in lines {
                 writeln!(w, "{l}")?;
             }
@@ -882,9 +960,9 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
                 w,
                 "-- {} {name}",
                 if kind == "view" {
-                    "Visão"
+                    crate::i18n::tr("Visão", "View")
                 } else {
-                    "Visão materializada"
+                    crate::i18n::tr("Visão materializada", "Materialized view")
                 }
             )?;
             let body = clean_code(ddl, d);
@@ -932,7 +1010,11 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
     if !triggers.is_empty() {
         writeln!(
             w,
-            "-- Gatilhos, por último, para não disparar enquanto os dados entram."
+            "{}",
+            crate::trf!(
+                "-- Gatilhos, por último, para não disparar enquanto os dados entram.",
+                "-- Triggers come last, so they don't fire while the data is loaded."
+            )
         )?;
         for t in &triggers {
             writeln!(w, "{t}")?;
@@ -949,7 +1031,7 @@ pub async fn dump<W: Write + Send>(pool: &Pool, o: &DumpOptions, mut w: W) -> Re
     if !sum.notes.is_empty() {
         writeln!(w)?;
         for n in &sum.notes {
-            writeln!(w, "-- Atenção: {n}")?;
+            writeln!(w, "{}", crate::trf!("-- Atenção: {n}", "-- Warning: {n}"))?;
         }
     }
     w.flush()?;
@@ -1152,36 +1234,42 @@ pub async fn server_stats(pool: &Pool) -> Result<ServerStats> {
                         (SELECT count(*) FROM pg_locks WHERE NOT granted)::float8",
             )
             .await;
-            let r = r
-                .first()
-                .ok_or_else(|| anyhow!("O servidor não respondeu à leitura do painel."))?;
+            let r = r.first().ok_or_else(|| {
+                anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "O servidor não respondeu à leitura do painel.",
+                        "The server didn't respond to the dashboard reading."
+                    )
+                )
+            })?;
             st.version = format!("PostgreSQL {}", text(r.first()));
             st.uptime_secs = num(r.get(1));
             st.max_connections = num(r.get(2));
             st.metrics.push(metric(
                 "connections",
-                "Conexões",
+                crate::i18n::tr("Conexões", "Connections"),
                 num(r.get(3)).unwrap_or(0.0),
                 "count",
                 false,
             ));
             st.metrics.push(metric(
                 "active",
-                "Executando agora",
+                crate::i18n::tr("Executando agora", "Running now"),
                 num(r.get(4)).unwrap_or(0.0),
                 "count",
                 false,
             ));
             st.metrics.push(metric(
                 "idle_tx",
-                "Paradas em transação",
+                crate::i18n::tr("Paradas em transação", "Idle in transaction"),
                 num(r.get(5)).unwrap_or(0.0),
                 "count",
                 false,
             ));
             st.metrics.push(metric(
                 "waiting_locks",
-                "Esperando trava",
+                crate::i18n::tr("Esperando trava", "Waiting for a lock"),
                 num(r.get(6)).unwrap_or(0.0),
                 "count",
                 false,
@@ -1196,16 +1284,37 @@ pub async fn server_stats(pool: &Pool) -> Result<ServerStats> {
             .await;
             if let Some(r) = s.first() {
                 let names = [
-                    ("commits", "Confirmações"),
-                    ("rollbacks", "Desfeitas"),
-                    ("cache_hit", "Leituras do cache"),
-                    ("cache_miss", "Leituras do disco"),
-                    ("rows_read", "Linhas lidas"),
-                    ("rows_inserted", "Linhas inseridas"),
-                    ("rows_updated", "Linhas alteradas"),
-                    ("rows_deleted", "Linhas apagadas"),
-                    ("deadlocks", "Impasses de trava"),
-                    ("temp_bytes", "Arquivos temporários"),
+                    ("commits", crate::i18n::tr("Confirmações", "Commits")),
+                    ("rollbacks", crate::i18n::tr("Desfeitas", "Rollbacks")),
+                    (
+                        "cache_hit",
+                        crate::i18n::tr("Leituras do cache", "Cache reads"),
+                    ),
+                    (
+                        "cache_miss",
+                        crate::i18n::tr("Leituras do disco", "Disk reads"),
+                    ),
+                    ("rows_read", crate::i18n::tr("Linhas lidas", "Rows read")),
+                    (
+                        "rows_inserted",
+                        crate::i18n::tr("Linhas inseridas", "Rows inserted"),
+                    ),
+                    (
+                        "rows_updated",
+                        crate::i18n::tr("Linhas alteradas", "Rows updated"),
+                    ),
+                    (
+                        "rows_deleted",
+                        crate::i18n::tr("Linhas apagadas", "Rows deleted"),
+                    ),
+                    (
+                        "deadlocks",
+                        crate::i18n::tr("Impasses de trava", "Deadlocks"),
+                    ),
+                    (
+                        "temp_bytes",
+                        crate::i18n::tr("Arquivos temporários", "Temporary files"),
+                    ),
                 ];
                 for (i, (k, l)) in names.iter().enumerate() {
                     let unit = if *k == "temp_bytes" { "bytes" } else { "count" };
@@ -1249,12 +1358,20 @@ pub async fn server_stats(pool: &Pool) -> Result<ServerStats> {
             };
             st.uptime_secs = get("Uptime");
             let gauges = [
-                ("connections", "Threads_connected", "Conexões"),
-                ("active", "Threads_running", "Executando agora"),
+                (
+                    "connections",
+                    "Threads_connected",
+                    crate::i18n::tr("Conexões", "Connections"),
+                ),
+                (
+                    "active",
+                    "Threads_running",
+                    crate::i18n::tr("Executando agora", "Running now"),
+                ),
                 (
                     "waiting_locks",
                     "Innodb_row_lock_current_waits",
-                    "Esperando trava",
+                    crate::i18n::tr("Esperando trava", "Waiting for a lock"),
                 ),
             ];
             for (k, v, l) in gauges {
@@ -1263,47 +1380,82 @@ pub async fn server_stats(pool: &Pool) -> Result<ServerStats> {
                 }
             }
             let counters = [
-                ("queries", "Questions", "Consultas", "count"),
-                ("commits", "Com_commit", "Confirmações", "count"),
-                ("rollbacks", "Com_rollback", "Desfeitas", "count"),
-                ("rows_read", "Innodb_rows_read", "Linhas lidas", "count"),
+                (
+                    "queries",
+                    "Questions",
+                    crate::i18n::tr("Consultas", "Queries"),
+                    "count",
+                ),
+                (
+                    "commits",
+                    "Com_commit",
+                    crate::i18n::tr("Confirmações", "Commits"),
+                    "count",
+                ),
+                (
+                    "rollbacks",
+                    "Com_rollback",
+                    crate::i18n::tr("Desfeitas", "Rollbacks"),
+                    "count",
+                ),
+                (
+                    "rows_read",
+                    "Innodb_rows_read",
+                    crate::i18n::tr("Linhas lidas", "Rows read"),
+                    "count",
+                ),
                 (
                     "rows_inserted",
                     "Innodb_rows_inserted",
-                    "Linhas inseridas",
+                    crate::i18n::tr("Linhas inseridas", "Rows inserted"),
                     "count",
                 ),
                 (
                     "rows_updated",
                     "Innodb_rows_updated",
-                    "Linhas alteradas",
+                    crate::i18n::tr("Linhas alteradas", "Rows updated"),
                     "count",
                 ),
                 (
                     "rows_deleted",
                     "Innodb_rows_deleted",
-                    "Linhas apagadas",
+                    crate::i18n::tr("Linhas apagadas", "Rows deleted"),
                     "count",
                 ),
                 (
                     "cache_hit",
                     "Innodb_buffer_pool_read_requests",
-                    "Leituras do cache",
+                    crate::i18n::tr("Leituras do cache", "Cache reads"),
                     "count",
                 ),
                 (
                     "cache_miss",
                     "Innodb_buffer_pool_reads",
-                    "Leituras do disco",
+                    crate::i18n::tr("Leituras do disco", "Disk reads"),
                     "count",
                 ),
-                ("net_in", "Bytes_received", "Rede recebida", "bytes"),
-                ("net_out", "Bytes_sent", "Rede enviada", "bytes"),
-                ("slow", "Slow_queries", "Consultas lentas", "count"),
+                (
+                    "net_in",
+                    "Bytes_received",
+                    crate::i18n::tr("Rede recebida", "Network received"),
+                    "bytes",
+                ),
+                (
+                    "net_out",
+                    "Bytes_sent",
+                    crate::i18n::tr("Rede enviada", "Network sent"),
+                    "bytes",
+                ),
+                (
+                    "slow",
+                    "Slow_queries",
+                    crate::i18n::tr("Consultas lentas", "Slow queries"),
+                    "count",
+                ),
                 (
                     "deadlocks",
                     "Innodb_deadlocks",
-                    "Impasses de trava",
+                    crate::i18n::tr("Impasses de trava", "Deadlocks"),
                     "count",
                 ),
             ];
@@ -1313,8 +1465,13 @@ pub async fn server_stats(pool: &Pool) -> Result<ServerStats> {
                 }
             }
             if status.is_empty() {
-                st.notes
-                    .push("Esta conta não pode ler os contadores do servidor.".into());
+                st.notes.push(
+                    crate::i18n::tr(
+                        "Esta conta não pode ler os contadores do servidor.",
+                        "This account can't read the server counters.",
+                    )
+                    .into(),
+                );
             }
             for r in rows(
                 &mut conn,
@@ -1367,29 +1524,39 @@ pub async fn server_stats(pool: &Pool) -> Result<ServerStats> {
                     .and_then(|r| num(r.get(1)))
             };
             let conns = g("TCPConnection").unwrap_or(0.0) + g("HTTPConnection").unwrap_or(0.0);
-            st.metrics
-                .push(metric("connections", "Conexões", conns, "count", false));
+            st.metrics.push(metric(
+                "connections",
+                crate::i18n::tr("Conexões", "Connections"),
+                conns,
+                "count",
+                false,
+            ));
             st.metrics.push(metric(
                 "active",
-                "Consultas rodando",
+                crate::i18n::tr("Consultas rodando", "Queries running"),
                 g("Query").unwrap_or(0.0),
                 "count",
                 false,
             ));
             if let Some(m) = g("MemoryTracking") {
-                st.metrics
-                    .push(metric("memory", "Memória em uso", m, "bytes", false));
+                st.metrics.push(metric(
+                    "memory",
+                    crate::i18n::tr("Memória em uso", "Memory in use"),
+                    m,
+                    "bytes",
+                    false,
+                ));
             }
             st.metrics.push(metric(
                 "merges",
-                "Fusões de partes",
+                crate::i18n::tr("Fusões de partes", "Part merges"),
                 g("Merge").unwrap_or(0.0),
                 "count",
                 false,
             ));
             st.metrics.push(metric(
                 "mutations",
-                "Alterações em andamento",
+                crate::i18n::tr("Alterações em andamento", "Mutations in progress"),
                 g("PartMutation").unwrap_or(0.0),
                 "count",
                 false,
@@ -1409,22 +1576,72 @@ pub async fn server_stats(pool: &Pool) -> Result<ServerStats> {
                     .and_then(|r| num(r.get(1)))
             };
             let counters = [
-                ("queries", "Query", "Consultas", "count"),
-                ("selects", "SelectQuery", "Leituras", "count"),
-                ("inserts", "InsertQuery", "Inserções", "count"),
-                ("failed", "FailedQuery", "Consultas com erro", "count"),
-                ("rows_read", "SelectedRows", "Linhas lidas", "count"),
-                ("rows_inserted", "InsertedRows", "Linhas inseridas", "count"),
-                ("cache_hit", "MarkCacheHits", "Leituras do cache", "count"),
+                (
+                    "queries",
+                    "Query",
+                    crate::i18n::tr("Consultas", "Queries"),
+                    "count",
+                ),
+                (
+                    "selects",
+                    "SelectQuery",
+                    crate::i18n::tr("Leituras", "Selects"),
+                    "count",
+                ),
+                (
+                    "inserts",
+                    "InsertQuery",
+                    crate::i18n::tr("Inserções", "Inserts"),
+                    "count",
+                ),
+                (
+                    "failed",
+                    "FailedQuery",
+                    crate::i18n::tr("Consultas com erro", "Failed queries"),
+                    "count",
+                ),
+                (
+                    "rows_read",
+                    "SelectedRows",
+                    crate::i18n::tr("Linhas lidas", "Rows read"),
+                    "count",
+                ),
+                (
+                    "rows_inserted",
+                    "InsertedRows",
+                    crate::i18n::tr("Linhas inseridas", "Rows inserted"),
+                    "count",
+                ),
+                (
+                    "cache_hit",
+                    "MarkCacheHits",
+                    crate::i18n::tr("Leituras do cache", "Cache reads"),
+                    "count",
+                ),
                 (
                     "cache_miss",
                     "MarkCacheMisses",
-                    "Leituras do disco",
+                    crate::i18n::tr("Leituras do disco", "Disk reads"),
                     "count",
                 ),
-                ("disk_read", "ReadCompressedBytes", "Lido do disco", "bytes"),
-                ("net_in", "NetworkReceiveBytes", "Rede recebida", "bytes"),
-                ("net_out", "NetworkSendBytes", "Rede enviada", "bytes"),
+                (
+                    "disk_read",
+                    "ReadCompressedBytes",
+                    crate::i18n::tr("Lido do disco", "Read from disk"),
+                    "bytes",
+                ),
+                (
+                    "net_in",
+                    "NetworkReceiveBytes",
+                    crate::i18n::tr("Rede recebida", "Network received"),
+                    "bytes",
+                ),
+                (
+                    "net_out",
+                    "NetworkSendBytes",
+                    crate::i18n::tr("Rede enviada", "Network sent"),
+                    "bytes",
+                ),
             ];
             for (k, v, l, u) in counters {
                 // ClickHouse leaves out events that never happened.
@@ -1469,14 +1686,14 @@ pub async fn server_stats(pool: &Pool) -> Result<ServerStats> {
                 let free = num(r.get(3)).unwrap_or(0.0);
                 st.metrics.push(metric(
                     "file_size",
-                    "Tamanho do arquivo",
+                    crate::i18n::tr("Tamanho do arquivo", "File size"),
                     pages * size,
                     "bytes",
                     false,
                 ));
                 st.metrics.push(metric(
                     "free_space",
-                    "Espaço livre no arquivo",
+                    crate::i18n::tr("Espaço livre no arquivo", "Free space in the file"),
                     free * size,
                     "bytes",
                     false,
@@ -1489,9 +1706,9 @@ pub async fn server_stats(pool: &Pool) -> Result<ServerStats> {
                 st.settings.push((
                     "foreign_keys".into(),
                     if text(r.get(5)) == "1" {
-                        "ligado".into()
+                        crate::i18n::tr("ligado", "on").into()
                     } else {
-                        "desligado".into()
+                        crate::i18n::tr("desligado", "off").into()
                     },
                 ));
                 st.settings.push((
@@ -1499,7 +1716,7 @@ pub async fn server_stats(pool: &Pool) -> Result<ServerStats> {
                     match text(r.get(6)).as_str() {
                         "1" => "full".into(),
                         "2" => "incremental".into(),
-                        _ => "desligado".into(),
+                        _ => crate::i18n::tr("desligado", "off").into(),
                     },
                 ));
                 st.settings.push(("encoding".into(), text(r.get(7))));
@@ -1610,20 +1827,20 @@ pub async fn users(pool: &Pool) -> Result<UserList> {
                 let yes = |i: usize| matches!(r.get(i), Some(Value::Bool(true)));
                 let mut flags = vec![];
                 if yes(3) {
-                    flags.push("cria bancos".to_string());
+                    flags.push(crate::i18n::tr("cria bancos", "creates databases").to_string());
                 }
                 if yes(4) {
-                    flags.push("cria usuários".to_string());
+                    flags.push(crate::i18n::tr("cria usuários", "creates users").to_string());
                 }
                 if yes(5) {
-                    flags.push("replicação".to_string());
+                    flags.push(crate::i18n::tr("replicação", "replication").to_string());
                 }
                 let until = text(r.get(6));
                 if !until.is_empty() && until != "infinity" {
-                    flags.push(format!("senha vale até {}", until.chars().take(10).collect::<String>()));
+                    flags.push(crate::trf!("senha vale até {}", "password valid until {}", until.chars().take(10).collect::<String>()));
                 }
                 if let Some(n) = num(r.get(7)).filter(|n| *n >= 0.0) {
-                    flags.push(format!("até {n} conexões"));
+                    flags.push(crate::trf!("até {n} conexões", "up to {n} connections"));
                 }
                 let name = text(r.first());
                 out.users.push(DbUser {
@@ -1670,13 +1887,14 @@ pub async fn users(pool: &Pool) -> Result<UserList> {
                         let mut flags = vec![];
                         let role = text(r.get(7)) == "1";
                         if text(r.get(2)) == "Y" && !role {
-                            flags.push("bloqueado".into());
+                            flags.push(crate::i18n::tr("bloqueado", "locked").into());
                         }
                         if text(r.get(3)) == "Y" {
-                            flags.push("senha expirada".into());
+                            flags
+                                .push(crate::i18n::tr("senha expirada", "password expired").into());
                         }
                         if text(r.get(5)) == "Y" {
-                            flags.push("cria usuários".into());
+                            flags.push(crate::i18n::tr("cria usuários", "creates users").into());
                         }
                         out.users.push(DbUser {
                             current: format!("{name}@{host}") == me,
@@ -1699,7 +1917,7 @@ pub async fn users(pool: &Pool) -> Result<UserList> {
                     let (name, host) = me.split_once('@').unwrap_or((&me, "%"));
                     out.limited = true;
                     out.note = Some(
-                        "Esta conta não pode ler a lista de usuários (tabela mysql.user). Aparece só ela mesma.".into(),
+                        crate::i18n::tr("Esta conta não pode ler a lista de usuários (tabela mysql.user). Aparece só ela mesma.", "This account can't read the user list (mysql.user table). Only the account itself is shown.").into(),
                     );
                     out.users.push(DbUser {
                         name: name.into(),
@@ -1733,8 +1951,9 @@ pub async fn users(pool: &Pool) -> Result<UserList> {
                         let ips = text(r.get(3));
                         let hosts = text(r.get(4));
                         if login && ips != "::/0" && !(ips.is_empty() && hosts.is_empty()) {
-                            flags.push(format!(
+                            flags.push(crate::trf!(
                                 "entra só de {}",
+                                "logs in only from {}",
                                 [ips, hosts]
                                     .iter()
                                     .filter(|s| !s.is_empty())
@@ -1748,7 +1967,7 @@ pub async fn users(pool: &Pool) -> Result<UserList> {
                             && auth != "sha256_password"
                             && auth != "double_sha1_password"
                         {
-                            flags.push(format!("senha: {auth}"));
+                            flags.push(crate::trf!("senha: {auth}", "password: {auth}"));
                         }
                         out.users.push(DbUser {
                             current: name == me,
@@ -1772,9 +1991,13 @@ pub async fn users(pool: &Pool) -> Result<UserList> {
                         if e.message.contains("ACCESS_DENIED")
                             || e.message.contains("Not enough privileges")
                         {
-                            "Esta conta não pode listar usuários (precisa do privilégio SHOW USERS).".into()
+                            crate::i18n::tr("Esta conta não pode listar usuários (precisa do privilégio SHOW USERS).", "This account can't list users (it needs the SHOW USERS privilege).").into()
                         } else {
-                            format!("Não deu para ler a lista de usuários: {}", e.message)
+                            crate::trf!(
+                                "Não deu para ler a lista de usuários: {}",
+                                "Couldn't read the user list: {}",
+                                e.message
+                            )
                         },
                     );
                     out.users.push(DbUser {
@@ -1787,8 +2010,13 @@ pub async fn users(pool: &Pool) -> Result<UserList> {
             }
         }
         Dialect::Sqlite => {
-            out.note =
-                Some("O SQLite não tem usuários: quem pode abrir o arquivo pode tudo.".into());
+            out.note = Some(
+                crate::i18n::tr(
+                    "O SQLite não tem usuários: quem pode abrir o arquivo pode tudo.",
+                    "SQLite has no users: whoever can open the file can do everything.",
+                )
+                .into(),
+            );
         }
     }
     Ok(out)
@@ -1860,7 +2088,7 @@ pub async fn privileges(pool: &Pool, name: &str, host: Option<&str>) -> Result<V
                 out.push(Privilege {
                     scope: "owner".into(),
                     object: owned.join(", "),
-                    privileges: vec!["dono".into()],
+                    privileges: vec![crate::i18n::tr("dono", "owner").into()],
                     grantable: true,
                 });
             }
@@ -1924,7 +2152,7 @@ pub async fn privileges(pool: &Pool, name: &str, host: Option<&str>) -> Result<V
                 add(
                     "role",
                     text(r.first()),
-                    "papel".into(),
+                    crate::i18n::tr("papel", "role").into(),
                     text(r.get(1)) == "1",
                 );
             }
@@ -1948,7 +2176,7 @@ fn parse_mysql_grant(line: &str) -> Vec<Privilege> {
             .map(|r| Privilege {
                 scope: "role".into(),
                 object: r.trim().replace('`', ""),
-                privileges: vec!["papel".into()],
+                privileges: vec![crate::i18n::tr("papel", "role").into()],
                 grantable,
             })
             .collect();
@@ -2052,7 +2280,10 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
     const HIDDEN: &str = "'••••••'";
     let need_name = |n: &str| {
         if n.trim().is_empty() {
-            Err(anyhow!("Escreva o nome do usuário."))
+            Err(anyhow!(
+                "{}",
+                crate::trf!("Escreva o nome do usuário.", "Enter the user name.")
+            ))
         } else {
             Ok(())
         }
@@ -2077,7 +2308,15 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
                         match o.as_str() {
                             "CREATEDB" | "CREATEROLE" | "REPLICATION" | "SUPERUSER" | "INHERIT"
                             | "NOINHERIT" | "BYPASSRLS" => opts.push(o.clone()),
-                            other => return Err(anyhow!("Opção desconhecida: {other}")),
+                            other => {
+                                return Err(anyhow!(
+                                    "{}",
+                                    crate::trf!(
+                                        "Opção desconhecida: {other}",
+                                        "Unknown option: {other}"
+                                    )
+                                ))
+                            }
                         }
                     }
                     let base = format!("CREATE ROLE {w} WITH {}", opts.join(" "));
@@ -2127,7 +2366,12 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
                         }
                     }
                 }
-                Dialect::Sqlite => return Err(anyhow!("O SQLite não tem usuários.")),
+                Dialect::Sqlite => {
+                    return Err(anyhow!(
+                        "{}",
+                        crate::trf!("O SQLite não tem usuários.", "SQLite has no users.")
+                    ))
+                }
             }
         }
         UserChange::Password {
@@ -2137,7 +2381,10 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
         } => {
             need_name(name)?;
             if password.is_empty() {
-                return Err(anyhow!("Escreva a nova senha."));
+                return Err(anyhow!(
+                    "{}",
+                    crate::trf!("Escreva a nova senha.", "Enter the new password.")
+                ));
             }
             let w = who(name, host);
             let (r, s) = match d {
@@ -2156,7 +2403,12 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
                     ),
                     format!("ALTER USER {w} IDENTIFIED WITH sha256_password BY {HIDDEN}"),
                 ),
-                Dialect::Sqlite => return Err(anyhow!("O SQLite não tem usuários.")),
+                Dialect::Sqlite => {
+                    return Err(anyhow!(
+                        "{}",
+                        crate::trf!("O SQLite não tem usuários.", "SQLite has no users.")
+                    ))
+                }
             };
             real.push(r);
             shown.push(s);
@@ -2167,7 +2419,12 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
             let s = match d {
                 Dialect::Postgres => format!("DROP ROLE {w}"),
                 Dialect::Mysql | Dialect::Clickhouse => format!("DROP USER {w}"),
-                Dialect::Sqlite => return Err(anyhow!("O SQLite não tem usuários.")),
+                Dialect::Sqlite => {
+                    return Err(anyhow!(
+                        "{}",
+                        crate::trf!("O SQLite não tem usuários.", "SQLite has no users.")
+                    ))
+                }
             };
             real.push(s.clone());
             shown.push(s);
@@ -2183,7 +2440,13 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
         } => {
             need_name(name)?;
             if privileges.is_empty() {
-                return Err(anyhow!("Marque pelo menos um privilégio."));
+                return Err(anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "Marque pelo menos um privilégio.",
+                        "Select at least one privilege."
+                    )
+                ));
             }
             for p in privileges {
                 // Keywords only: they go into the statement as they are.
@@ -2191,7 +2454,10 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
                     .chars()
                     .all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '_')
                 {
-                    return Err(anyhow!("Privilégio inválido: {p}"));
+                    return Err(anyhow!(
+                        "{}",
+                        crate::trf!("Privilégio inválido: {p}", "Invalid privilege: {p}")
+                    ));
                 }
             }
             let w = who(name, host);
@@ -2211,11 +2477,21 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
                     format!("ALL SEQUENCES IN SCHEMA {}", ident(object))
                 }
                 (Dialect::Postgres, "table") => format!("TABLE {}", qualified(object)),
-                (Dialect::Postgres, other) => return Err(anyhow!("Alcance desconhecido: {other}")),
+                (Dialect::Postgres, other) => {
+                    return Err(anyhow!(
+                        "{}",
+                        crate::trf!("Alcance desconhecido: {other}", "Unknown scope: {other}")
+                    ))
+                }
                 (_, "server") => "*.*".to_string(),
                 (_, "database" | "schema" | "schema_tables") => format!("{}.*", ident(object)),
                 (_, "table") => qualified(object),
-                (_, other) => return Err(anyhow!("Alcance desconhecido: {other}")),
+                (_, other) => {
+                    return Err(anyhow!(
+                        "{}",
+                        crate::trf!("Alcance desconhecido: {other}", "Unknown scope: {other}")
+                    ))
+                }
             };
             let s = if *revoke {
                 match d {

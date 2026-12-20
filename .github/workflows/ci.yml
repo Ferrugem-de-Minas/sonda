@@ -47,6 +47,8 @@ jobs:
           cargo test --locked -p sonda-core --test databases -- --test-threads=1
         env:
           SONDA_TEST_DATABASES: "1"
+          # Os testes comparam as mensagens em português.
+          LC_ALL: pt_BR.UTF-8
 
   build:
     if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch

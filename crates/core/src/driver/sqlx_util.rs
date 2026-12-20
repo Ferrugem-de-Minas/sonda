@@ -8,9 +8,18 @@ use crate::model::DbError;
 pub fn friendly(e: sqlx::Error) -> anyhow::Error {
     match &e {
         sqlx::Error::PoolTimedOut => {
-            anyhow!("Tempo esgotado ao conectar. Confira host, porta e firewall.")
+            anyhow!(
+                "{}",
+                crate::trf!(
+                    "Tempo esgotado ao conectar. Confira host, porta e firewall.",
+                    "Timed out connecting. Check the host, port and firewall."
+                )
+            )
         }
-        sqlx::Error::Io(io) => anyhow!("Falha de rede: {io}"),
+        sqlx::Error::Io(io) => anyhow!(
+            "{}",
+            crate::trf!("Falha de rede: {io}", "Network failure: {io}")
+        ),
         sqlx::Error::Database(d) => anyhow!("{}", d.message()),
         _ => anyhow!("{e}"),
     }

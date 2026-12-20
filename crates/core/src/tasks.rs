@@ -111,7 +111,7 @@ impl Tasks {
         self.list()
             .into_iter()
             .find(|t| t.id == id)
-            .ok_or_else(|| anyhow!("Tarefa não encontrada"))
+            .ok_or_else(|| anyhow!("{}", crate::trf!("Tarefa não encontrada", "Task not found")))
     }
 
     /// Adds or replaces a task; the run history stays with the saved one.
@@ -165,7 +165,10 @@ impl Tasks {
 
 fn check(t: &Task) -> Result<()> {
     if t.name.trim().is_empty() {
-        bail!("Dê um nome à tarefa");
+        bail!(
+            "{}",
+            crate::trf!("Dê um nome à tarefa", "Give the task a name")
+        );
     }
     let n = [
         t.job.export.is_some(),
@@ -176,18 +179,39 @@ fn check(t: &Task) -> Result<()> {
     .filter(|x| **x)
     .count();
     if n != 1 {
-        bail!("A tarefa precisa fazer uma coisa: exportar, fazer backup ou copiar");
+        bail!(
+            "{}",
+            crate::trf!(
+                "A tarefa precisa fazer uma coisa: exportar, fazer backup ou copiar",
+                "The task needs to do something: export, back up or copy"
+            )
+        );
     }
     if t.job.copy.is_none() {
         if t.folder.trim().is_empty() {
-            bail!("Escolha a pasta onde o arquivo vai ficar");
+            bail!(
+                "{}",
+                crate::trf!(
+                    "Escolha a pasta onde o arquivo vai ficar",
+                    "Choose the folder where the file will go"
+                )
+            );
         }
         if t.file_name.trim().is_empty() {
-            bail!("Dê um nome ao arquivo");
+            bail!(
+                "{}",
+                crate::trf!("Dê um nome ao arquivo", "Give the file a name")
+            );
         }
     }
     if t.every_minutes == Some(0) {
-        bail!("O intervalo precisa ser de pelo menos 1 minuto");
+        bail!(
+            "{}",
+            crate::trf!(
+                "O intervalo precisa ser de pelo menos 1 minuto",
+                "The interval must be at least 1 minute"
+            )
+        );
     }
     Ok(())
 }

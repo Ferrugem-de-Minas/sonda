@@ -444,7 +444,12 @@ fn plain_error(e: anyhow::Error) -> anyhow::Error {
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T> {
-    serde_json::from_value(v).map_err(|e| anyhow!("parâmetros inválidos: {e}"))
+    serde_json::from_value(v).map_err(|e| {
+        anyhow!(
+            "{}",
+            crate::trf!("parâmetros inválidos: {e}", "invalid parameters: {e}")
+        )
+    })
 }
 
 #[derive(Deserialize, TS)]
@@ -503,7 +508,7 @@ impl Service {
     async fn ai_ask(&self, a: AiAskArg) -> Result<AiStarted> {
         let config = self.ai.config();
         let claude = crate::ai::find_claude(&config).ok_or_else(|| {
-            anyhow!("Não achei o Claude Code neste computador. Instale-o, entre com a sua conta rodando `claude` num terminal e tente de novo.")
+            anyhow!("{}", crate::trf!("Não achei o Claude Code neste computador. Instale-o, entre com a sua conta rodando `claude` num terminal e tente de novo.", "Couldn't find Claude Code on this computer. Install it, log in to your account by running `claude` in a terminal and try again."))
         })?;
         let conn = self.find(&a.id)?;
         let driver = serde_json::to_value(conn.driver)?
@@ -532,7 +537,7 @@ impl Service {
         }
         message.push_str(a.prompt.trim());
         if a.sql_only {
-            message.push_str("\n\nResponda só com um bloco ```sql com o comando pedido, sem explicação. Se precisar avisar algo, use um comentário SQL dentro do bloco.");
+            message.push_str(crate::i18n::tr("\n\nResponda só com um bloco ```sql com o comando pedido, sem explicação. Se precisar avisar algo, use um comentário SQL dentro do bloco.", "\n\nAnswer only with one ```sql block containing the requested command, without an explanation. If you need to point something out, use an SQL comment inside the block."));
         }
         let dir = self.store.parent().unwrap_or(std::path::Path::new("."));
         let safe: String =
@@ -599,7 +604,15 @@ impl Service {
             .unwrap()
             .get(id)
             .cloned()
-            .ok_or_else(|| anyhow!("Essa resposta não existe mais."))
+            .ok_or_else(|| {
+                anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "Essa resposta não existe mais.",
+                        "This answer no longer exists."
+                    )
+                )
+            })
     }
 }
 
@@ -723,10 +736,12 @@ impl Service {
     }
 
     fn find(&self, id: &str) -> Result<ConnectionConfig> {
-        self.load()
-            .into_iter()
-            .find(|c| c.id == id)
-            .ok_or_else(|| anyhow!("Conexão não encontrada"))
+        self.load().into_iter().find(|c| c.id == id).ok_or_else(|| {
+            anyhow!(
+                "{}",
+                crate::trf!("Conexão não encontrada", "Connection not found")
+            )
+        })
     }
 
     fn public(c: &ConnectionConfig) -> SavedConnection {
@@ -808,7 +823,10 @@ impl Service {
         if let Some(o) = self.open.lock().await.get(id) {
             return Ok(o.clone());
         }
-        Err(anyhow!("A conexão não está aberta"))
+        Err(anyhow!(
+            "{}",
+            crate::trf!("A conexão não está aberta", "The connection is not open")
+        ))
     }
 
     async fn open(&self, id: &str, password: Option<String>) -> Result<ServerInfo> {
@@ -942,7 +960,10 @@ impl Service {
                 if let Err(e) = conn.run_simple(edit::begin(dialect)).await {
                     out.push(ResultSet::failed(
                         &s,
-                        format!("Não consegui abrir a transação: {e:#}"),
+                        crate::trf!(
+                            "Não consegui abrir a transação: {e:#}",
+                            "Couldn't open the transaction: {e:#}"
+                        ),
                     ));
                     break;
                 }
@@ -1015,13 +1036,17 @@ impl Service {
         let dialect = open.pool.dialect();
         if open.config.read_only {
             return Err(anyhow!(
-                "Conexão somente leitura: as alterações não foram salvas."
+                "{}",
+                crate::trf!(
+                    "Conexão somente leitura: as alterações não foram salvas.",
+                    "Read-only connection: the changes were not saved."
+                )
             ));
         }
         if dialect == Dialect::Clickhouse {
             return Err(anyhow!(
-                "O ClickHouse não altera linhas uma a uma; use INSERT ou ALTER TABLE … UPDATE no editor SQL."
-            ));
+                "{}", crate::trf!("O ClickHouse não altera linhas uma a uma; use INSERT ou ALTER TABLE … UPDATE no editor SQL.", "ClickHouse doesn't change rows one by one; use INSERT or ALTER TABLE … UPDATE in the SQL editor."
+            )));
         }
         let table = format!(
             "{}.{}",
@@ -1045,8 +1070,8 @@ impl Service {
                 Err(e) => Some(e),
                 Ok(n) if edit::needs_one_row(change) && n != Some(1) => Some(DbError {
                     message: match n.unwrap_or(0) {
-                        0 => format!("A linha da alteração {} não foi encontrada; ela pode ter sido mudada por outra pessoa. Nada foi salvo.", i + 1),
-                        n => format!("A alteração {} mudaria {n} linhas em vez de uma, porque a tabela não tem chave que identifique a linha. Nada foi salvo.", i + 1),
+                        0 => crate::trf!("A linha da alteração {} não foi encontrada; ela pode ter sido mudada por outra pessoa. Nada foi salvo.", "The row for change {} was not found; someone else may have changed it. Nothing was saved.", i + 1),
+                        n => crate::trf!("A alteração {} mudaria {n} linhas em vez de uma, porque a tabela não tem chave que identifique a linha. Nada foi salvo.", "Change {} would affect {n} rows instead of one, because the table has no key that identifies the row. Nothing was saved.", i + 1),
                     },
                     ..Default::default()
                 }),
@@ -1079,7 +1104,11 @@ impl Service {
         let d = open.pool.dialect();
         if open.config.read_only {
             return Err(anyhow!(
-                "Conexão somente leitura: a tabela não foi alterada."
+                "{}",
+                crate::trf!(
+                    "Conexão somente leitura: a tabela não foi alterada.",
+                    "Read-only connection: the table was not changed."
+                )
             ));
         }
         let plan = match a.design.original.as_deref().filter(|o| !o.is_empty()) {
@@ -1107,7 +1136,7 @@ impl Service {
         result.statements = plan.all();
         result.note = plan.note.clone().or_else(|| {
             (!transactional && plan.statements.len() > 1).then(|| {
-                "Este banco aplica cada comando na hora: se um falhar no meio, os anteriores já valeram.".to_string()
+                crate::i18n::tr("Este banco aplica cada comando na hora: se um falhar no meio, os anteriores já valeram.", "This database applies each command immediately: if one fails midway, the earlier ones have already taken effect.").to_string()
             })
         });
         if a.dry_run || plan.statements.is_empty() {
@@ -1134,7 +1163,7 @@ impl Service {
             let r = if sql.contains("foreign_key_check") {
                 match conn.fetch(sql, 5).await {
                     Ok(rows) if !rows.is_empty() => Err(DbError {
-                        message: "Algumas linhas apontam para registros que não existem nas tabelas de destino das chaves estrangeiras. Nada foi alterado.".into(),
+                        message: crate::i18n::tr("Algumas linhas apontam para registros que não existem nas tabelas de destino das chaves estrangeiras. Nada foi alterado.", "Some rows point to records that don't exist in the foreign keys' target tables. Nothing was changed.").into(),
                         ..Default::default()
                     }),
                     Ok(_) => Ok(None),
@@ -1182,7 +1211,10 @@ impl Service {
         let open = self.pool(&req.id).await?;
         let dialect = open.pool.dialect();
         if open.config.read_only && driver::is_write(&req.sql, dialect) {
-            return Err(anyhow!("Conexão somente leitura"));
+            return Err(anyhow!(
+                "{}",
+                crate::trf!("Conexão somente leitura", "Read-only connection")
+            ));
         }
         let mut conn = open.pool.acquire().await?;
         if let Some(schema) = req.schema.as_deref().filter(|s| !s.is_empty()) {
@@ -1219,7 +1251,15 @@ impl Service {
             .unwrap()
             .get(id)
             .cloned()
-            .ok_or_else(|| anyhow!("Essa depuração já terminou."))
+            .ok_or_else(|| {
+                anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "Essa depuração já terminou.",
+                        "This debugging session has already ended."
+                    )
+                )
+            })
     }
 
     pub async fn copy_tables(
@@ -1230,7 +1270,11 @@ impl Service {
         let dst = self.pool(&a.target_id).await?;
         if dst.config.read_only && !a.dry_run {
             return Err(anyhow!(
-                "A conexão de destino é somente leitura: nada foi copiado."
+                "{}",
+                crate::trf!(
+                    "A conexão de destino é somente leitura: nada foi copiado.",
+                    "The target connection is read-only: nothing was copied."
+                )
             ));
         }
         let mut out = vec![];
@@ -1261,18 +1305,36 @@ impl Service {
             .unwrap_or(0);
         let target = || -> Result<PathBuf> {
             let dir = PathBuf::from(task.folder.trim());
-            std::fs::create_dir_all(&dir)
-                .with_context(|| format!("Não deu para usar a pasta {}", dir.display()))?;
+            std::fs::create_dir_all(&dir).with_context(|| {
+                crate::trf!(
+                    "Não deu para usar a pasta {}",
+                    "Couldn't use the folder {}",
+                    dir.display()
+                )
+            })?;
             Ok(dir.join(crate::tasks::file_name(&task.file_name, stamp)))
         };
         let outcome: Result<(String, Option<String>)> = async {
             if let Some(e) = &task.job.export {
                 let path = target()?;
-                let f = std::fs::File::create(&path)
-                    .with_context(|| format!("Não deu para criar {}", path.display()))?;
+                let f = std::fs::File::create(&path).with_context(|| {
+                    crate::trf!(
+                        "Não deu para criar {}",
+                        "Couldn't create {}",
+                        path.display()
+                    )
+                })?;
                 match self.export(e, BufWriter::new(f)).await {
                     Ok(rows) => Ok((
-                        format!("{} exportadas", plural(rows, "linha", "linhas")),
+                        crate::trf!(
+                            "{} exportadas",
+                            "{} exported",
+                            plural(
+                                rows,
+                                crate::i18n::tr("linha", "row"),
+                                crate::i18n::tr("linhas", "rows")
+                            )
+                        ),
                         Some(path.display().to_string()),
                     )),
                     Err(err) => {
@@ -1282,19 +1344,36 @@ impl Service {
                 }
             } else if let Some(b) = &task.job.backup {
                 let path = target()?;
-                let f = std::fs::File::create(&path)
-                    .with_context(|| format!("Não deu para criar {}", path.display()))?;
+                let f = std::fs::File::create(&path).with_context(|| {
+                    crate::trf!(
+                        "Não deu para criar {}",
+                        "Couldn't create {}",
+                        path.display()
+                    )
+                })?;
                 match self.dump(b, BufWriter::new(f)).await {
                     Ok(sum) => {
                         let mut m = format!(
                             "{} e {}",
-                            plural(sum.tables as u64, "tabela", "tabelas"),
-                            plural(sum.rows, "linha", "linhas")
+                            plural(
+                                sum.tables as u64,
+                                crate::i18n::tr("tabela", "table"),
+                                crate::i18n::tr("tabelas", "tables")
+                            ),
+                            plural(
+                                sum.rows,
+                                crate::i18n::tr("linha", "row"),
+                                crate::i18n::tr("linhas", "rows")
+                            )
                         );
                         if !sum.notes.is_empty() {
                             m.push_str(&format!(
                                 " ({})",
-                                plural(sum.notes.len() as u64, "aviso", "avisos")
+                                plural(
+                                    sum.notes.len() as u64,
+                                    crate::i18n::tr("aviso", "warning"),
+                                    crate::i18n::tr("avisos", "warnings")
+                                )
                             ));
                         }
                         Ok((m, Some(path.display().to_string())))
@@ -1315,29 +1394,49 @@ impl Service {
                 let rows: u64 = results.iter().map(|r| r.result.rows).sum();
                 if let Some(first) = failed.first() {
                     Err(anyhow!(
-                        "{} de {} não copiaram; {}: {}",
-                        failed.len(),
-                        plural(results.len() as u64, "tabela", "tabelas"),
-                        first.table,
-                        first
-                            .result
-                            .error
-                            .as_ref()
-                            .map(|e| e.message.as_str())
-                            .unwrap_or("")
+                        "{}",
+                        crate::trf!(
+                            "{} de {} não copiaram; {}: {}",
+                            "{} of {} were not copied; {}: {}",
+                            failed.len(),
+                            plural(
+                                results.len() as u64,
+                                crate::i18n::tr("tabela", "table"),
+                                crate::i18n::tr("tabelas", "tables")
+                            ),
+                            first.table,
+                            first
+                                .result
+                                .error
+                                .as_ref()
+                                .map(|e| e.message.as_str())
+                                .unwrap_or("")
+                        )
                     ))
                 } else {
                     Ok((
-                        format!(
+                        crate::trf!(
                             "{} e {} copiadas",
-                            plural(results.len() as u64, "tabela", "tabelas"),
-                            plural(rows, "linha", "linhas")
+                            "{} and {} copied",
+                            plural(
+                                results.len() as u64,
+                                crate::i18n::tr("tabela", "table"),
+                                crate::i18n::tr("tabelas", "tables")
+                            ),
+                            plural(
+                                rows,
+                                crate::i18n::tr("linha", "row"),
+                                crate::i18n::tr("linhas", "rows")
+                            )
                         ),
                         None,
                     ))
                 }
             } else {
-                Err(anyhow!("Tarefa sem ação"))
+                Err(anyhow!(
+                    "{}",
+                    crate::trf!("Tarefa sem ação", "Task without an action")
+                ))
             }
         }
         .await;
@@ -1452,7 +1551,7 @@ macro_rules! rpc_methods {
                         let out: $R = $body;
                         Ok(serde_json::to_value(out)?)
                     } )*
-                    other => Err(anyhow!("método desconhecido: {other}")),
+                    other => Err(anyhow!("{}", crate::trf!("método desconhecido: {other}", "unknown method: {other}"))),
                 }
             }
         }
@@ -1615,7 +1714,7 @@ rpc_methods! {
     "changeUser" => |s, a: ChangeUserArg| -> crate::admin::UserChangeResult {
         let open = s.pool(&a.id).await?;
         if open.config.read_only && !a.dry_run {
-            return Err(anyhow!("Conexão somente leitura: nada foi mudado."));
+            return Err(anyhow!("{}", crate::trf!("Conexão somente leitura: nada foi mudado.", "Read-only connection: nothing was changed.")));
         }
         crate::admin::change_user(&open.pool, &a.change, a.dry_run).await.map_err(plain_error)?
     }
@@ -1631,7 +1730,7 @@ rpc_methods! {
                 use base64::Engine;
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(a.base64.as_deref().unwrap_or(""))
-                    .map_err(|e| anyhow!("Arquivo inválido: {e}"))?;
+                    .map_err(|e| anyhow!("{}", crate::trf!("Arquivo inválido: {e}", "Invalid file: {e}")))?;
                 from_excel(&bytes, a.sheet.as_deref())
             }
         }
@@ -1640,7 +1739,7 @@ rpc_methods! {
     "importCsv" => |s, a: transfer::ImportArg| -> transfer::TransferResult {
         let open = s.pool(&a.id).await?;
         if open.config.read_only && !a.dry_run {
-            return Err(anyhow!("Conexão somente leitura: nada foi importado."));
+            return Err(anyhow!("{}", crate::trf!("Conexão somente leitura: nada foi importado.", "Read-only connection: nothing was imported.")));
         }
         transfer::import_csv(&open.pool, &a).await?
     }
@@ -1666,7 +1765,7 @@ rpc_methods! {
     "debugStart" => |s, a: DebugStartArg| -> crate::debug::DebugState {
         let open = s.pool(&a.id).await?;
         if open.config.read_only {
-            return Err(anyhow!("Conexão somente leitura: o depurador roda a função de verdade."));
+            return Err(anyhow!("{}", crate::trf!("Conexão somente leitura: o depurador roda a função de verdade.", "Read-only connection: the debugger really runs the function.")));
         }
         let support = crate::debug::support(&open.pool).await?;
         if !support.ok {
@@ -1676,7 +1775,7 @@ rpc_methods! {
             .await?
             .into_iter()
             .find(|t| t.oid == a.oid)
-            .ok_or_else(|| anyhow!("Função não encontrada"))?;
+            .ok_or_else(|| anyhow!("{}", crate::trf!("Função não encontrada", "Function not found")))?;
         let call = crate::debug::call_sql(&a.schema, &t, &a.values)?;
         let mut d = crate::debug::Debugger::start(&open.pool, call, t.oid, a.keep).await.map_err(plain_error)?;
         let id = uuid::Uuid::new_v4().to_string();
@@ -1728,7 +1827,7 @@ rpc_methods! {
     "cancel" => |s, a: SessionArg| -> () {
         let key = format!("{}\u{1}{}", a.id, a.session);
         let backend = s.backends.lock().unwrap().get(&key).copied();
-        let backend = backend.ok_or_else(|| anyhow!("Nada para cancelar"))?;
+        let backend = backend.ok_or_else(|| anyhow!("{}", crate::trf!("Nada para cancelar", "Nothing to cancel")))?;
         s.pool(&a.id).await?.pool.cancel(backend).await?;
     }
     "closeSession" => |s, a: SessionArg| -> () {

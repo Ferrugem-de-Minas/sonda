@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app, type CompareTab } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
   import type { SchemaDiff } from '../lib/generated/SchemaDiff';
@@ -58,7 +59,7 @@
     busy = true;
     error = null;
     try {
-      for (const id of [tab.connId, tab.targetId]) if (!(await app.ensureConnected(id))) throw new Error('Conecte as duas conexões primeiro.');
+      for (const id of [tab.connId, tab.targetId]) if (!(await app.ensureConnected(id))) throw new Error(tr('Conecte as duas conexões primeiro.', 'Connect both connections first.'));
       const arg = { sourceId: tab.connId, sourceSchema: tab.sourceSchema, targetId: tab.targetId, targetSchema: tab.targetSchema, table: tab.table || null, filter: tab.filter.trim() || null };
       if (tab.mode === 'schema') {
         schema = await rpc('compareSchemas', arg);
@@ -73,7 +74,7 @@
     }
   }
 
-  const LABEL: Record<DiffStatus, string> = { changed: 'Diferente', onlySource: 'Só na origem', onlyTarget: 'Só no destino', same: 'Igual' };
+  const LABEL: Record<DiffStatus, string> = { changed: tr('Diferente', 'Different'), onlySource: tr('Só na origem', 'Only at the source'), onlyTarget: tr('Só no destino', 'Only at the target'), same: tr('Igual', 'Equal') };
   const counts = $derived.by(() => {
     const c: Record<DiffStatus, number> = { changed: 0, onlySource: 0, onlyTarget: 0, same: 0 };
     for (const t of schema?.tables ?? []) c[t.status]++;
@@ -83,7 +84,7 @@
 
   /** The schema script, with table drops left as comments to uncomment on purpose. */
   function schemaScript() {
-    const out: string[] = [`-- Deixa ${tab.targetSchema} em ${dst?.name ?? ''} igual a ${tab.sourceSchema} em ${src?.name ?? ''}.`, '-- Leia antes de rodar. Tabelas que só existem no destino ficam comentadas.', ''];
+    const out: string[] = [tr(`-- Deixa ${tab.targetSchema} em ${dst?.name ?? ''} igual a ${tab.sourceSchema} em ${src?.name ?? ''}.`, `-- Makes ${tab.targetSchema} in ${dst?.name ?? ''} equal to ${tab.sourceSchema} in ${src?.name ?? ''}.`), tr('-- Leia antes de rodar. Tabelas que só existem no destino ficam comentadas.', '-- Read it before running. Tables that exist only at the target are commented out.'), ''];
     for (const t of schema?.tables ?? []) {
       if (!t.statements.length) continue;
       out.push(`-- ${t.name}: ${LABEL[t.status].toLowerCase()}`);
@@ -102,7 +103,7 @@
     return typeof v === 'object' ? JSON.stringify(v) : String(v);
   }
   function fmt(n: number) {
-    return n.toLocaleString('pt-BR');
+    return n.toLocaleString(locale);
   }
 </script>
 
@@ -111,36 +112,36 @@
     <div class="title">
       <span class="ic"><Icon name="compare" size={18} /></span>
       <div>
-        <h2>Comparar</h2>
-        <p>{tab.mode === 'schema' ? 'Tabelas, colunas, chaves e índices de dois esquemas' : 'As linhas de uma tabela em dois lugares, pela chave primária'}</p>
+        <h2>{tr('Comparar', 'Compare')}</h2>
+        <p>{tab.mode === 'schema' ? tr('Tabelas, colunas, chaves e índices de dois esquemas', 'Tables, columns, keys and indexes of two schemas') : tr('As linhas de uma tabela em dois lugares, pela chave primária', 'The rows of a table in two places, by primary key')}</p>
       </div>
     </div>
-    <div class="seg" role="radiogroup" aria-label="O que comparar">
-      <button role="radio" aria-checked={tab.mode === 'schema'} class:on={tab.mode === 'schema'} onclick={() => (tab.mode = 'schema')}>Estrutura</button>
-      <button role="radio" aria-checked={tab.mode === 'data'} class:on={tab.mode === 'data'} onclick={() => (tab.mode = 'data')}>Dados</button>
+    <div class="seg" role="radiogroup" aria-label={tr('O que comparar', 'What to compare')}>
+      <button role="radio" aria-checked={tab.mode === 'schema'} class:on={tab.mode === 'schema'} onclick={() => (tab.mode = 'schema')}>{tr('Estrutura', 'Structure')}</button>
+      <button role="radio" aria-checked={tab.mode === 'data'} class:on={tab.mode === 'data'} onclick={() => (tab.mode = 'data')}>{tr('Dados', 'Data')}</button>
     </div>
   </header>
 
   <div class="pick">
     <div class="side">
-      <span class="lab">Origem <small>como deve ficar</small></span>
+      <span class="lab">{tr('Origem', 'Source')} <small>{tr('como deve ficar', 'how it should be')}</small></span>
       <div class="row">
-        <select class="input" bind:value={tab.connId} onchange={() => { tab.sourceSchema = ''; schema = null; data = null; }} aria-label="Conexão de origem">
+        <select class="input" bind:value={tab.connId} onchange={() => { tab.sourceSchema = ''; schema = null; data = null; }} aria-label={tr('Conexão de origem', 'Source connection')}>
           {#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
         </select>
-        <select class="input" bind:value={tab.sourceSchema} aria-label="Esquema de origem">
+        <select class="input" bind:value={tab.sourceSchema} aria-label={tr('Esquema de origem', 'Source schema')}>
           {#each userSchemas(tab.connId) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
         </select>
       </div>
     </div>
-    <button class="btn icon swap" title="Trocar origem e destino" aria-label="Trocar origem e destino" onclick={swap}><Icon name="swap" size={16} /></button>
+    <button class="btn icon swap" title={tr('Trocar origem e destino', 'Swap source and target')} aria-label={tr('Trocar origem e destino', 'Swap source and target')} onclick={swap}><Icon name="swap" size={16} /></button>
     <div class="side">
-      <span class="lab">Destino <small>o que vai mudar</small></span>
+      <span class="lab">{tr('Destino', 'Target')} <small>{tr('o que vai mudar', 'what will change')}</small></span>
       <div class="row">
-        <select class="input" bind:value={tab.targetId} onchange={() => { tab.targetSchema = ''; schema = null; data = null; }} aria-label="Conexão de destino">
+        <select class="input" bind:value={tab.targetId} onchange={() => { tab.targetSchema = ''; schema = null; data = null; }} aria-label={tr('Conexão de destino', 'Target connection')}>
           {#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
         </select>
-        <select class="input" bind:value={tab.targetSchema} aria-label="Esquema de destino">
+        <select class="input" bind:value={tab.targetSchema} aria-label={tr('Esquema de destino', 'Target schema')}>
           {#each userSchemas(tab.targetId) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
         </select>
       </div>
@@ -149,20 +150,20 @@
 
   <div class="go">
     {#if tab.mode === 'data'}
-      <label class="tbl"><span>Tabela</span>
+      <label class="tbl"><span>{tr('Tabela', 'Table')}</span>
         <select class="input" bind:value={tab.table}>
-          <option value="" disabled>Escolha…</option>
+          <option value="" disabled>{tr('Escolha…', 'Choose…')}</option>
           {#each tables as t (t)}<option value={t}>{t}</option>{/each}
         </select>
       </label>
-      <label class="flt"><span>Filtro <span class="mono">WHERE</span></span>
-        <input class="input mono" bind:value={tab.filter} placeholder="opcional, ex.: criado_em >= '2026-01-01'" spellcheck="false" onkeydown={(e) => e.key === 'Enter' && ready && run()} />
+      <label class="flt"><span>{tr('Filtro', 'Filter')} <span class="mono">WHERE</span></span>
+        <input class="input mono" bind:value={tab.filter} placeholder={tr("opcional, ex.: criado_em >= '2026-01-01'", "optional, e.g. created_at >= '2026-01-01'")} spellcheck="false" onkeydown={(e) => e.key === 'Enter' && ready && run()} />
       </label>
     {/if}
     <button class="btn primary" disabled={!ready || busy} onclick={run}>
-      {#if busy}<span class="spin"></span>Comparando…{:else}<Icon name="compare" size={14} />Comparar{/if}
+      {#if busy}<span class="spin"></span>{tr('Comparando…', 'Comparing…')}{:else}<Icon name="compare" size={14} />{tr('Comparar', 'Compare')}{/if}
     </button>
-    {#if sameSide}<span class="warn"><Icon name="warn" size={12} />Origem e destino são o mesmo lugar.</span>{/if}
+    {#if sameSide}<span class="warn"><Icon name="warn" size={12} />{tr('Origem e destino são o mesmo lugar.', 'The source and the target are the same place.')}</span>{/if}
   </div>
 
   <div class="out scroll-thin">
@@ -172,16 +173,16 @@
 
     {#if tab.mode === 'schema' && schema}
       <div class="sum">
-        <span class="chip changed"><b>{counts.changed}</b> diferentes</span>
-        <span class="chip onlySource"><b>{counts.onlySource}</b> só na origem</span>
-        <span class="chip onlyTarget"><b>{counts.onlyTarget}</b> só no destino</span>
-        <button class="chip same" class:on={showSame} onclick={() => (showSame = !showSame)} aria-pressed={showSame}><b>{counts.same}</b> iguais</button>
+        <span class="chip changed"><b>{counts.changed}</b> {tr('diferentes', 'different')}</span>
+        <span class="chip onlySource"><b>{counts.onlySource}</b> {tr('só na origem', 'only at the source')}</span>
+        <span class="chip onlyTarget"><b>{counts.onlyTarget}</b> {tr('só no destino', 'only at the target')}</span>
+        <button class="chip same" class:on={showSame} onclick={() => (showSame = !showSame)} aria-pressed={showSame}><b>{counts.same}</b> {tr('iguais', 'equal')}</button>
         <span class="grow"></span>
-        {#if hasSql}<button class="btn sm" onclick={() => openScript(schemaScript())}><Icon name="sql" size={13} />Abrir SQL no editor</button>{/if}
+        {#if hasSql}<button class="btn sm" onclick={() => openScript(schemaScript())}><Icon name="sql" size={13} />{tr('Abrir SQL no editor', 'Open SQL in editor')}</button>{/if}
       </div>
       {#each schema.notes as n (n)}<p class="note"><Icon name="info" size={12} />{n}</p>{/each}
       {#if listed.length === 0}
-        <div class="same-all"><Icon name="check" size={20} /><p>As tabelas dos dois esquemas são iguais.</p></div>
+        <div class="same-all"><Icon name="check" size={20} /><p>{tr('As tabelas dos dois esquemas são iguais.', 'The tables of the two schemas are equal.')}</p></div>
       {/if}
       <ul class="tables">
         {#each listed as t (t.name)}
@@ -191,7 +192,7 @@
               <span class="dot"></span>
               <span class="tname mono">{t.name}</span>
               <span class="badge">{LABEL[t.status]}</span>
-              {#if t.status === 'changed'}<span class="n">{t.changes.length} {t.changes.length === 1 ? 'diferença' : 'diferenças'}</span>{/if}
+              {#if t.status === 'changed'}<span class="n">{t.changes.length} {t.changes.length === 1 ? tr('diferença', 'difference') : tr('diferenças', 'differences')}</span>{/if}
             </button>
             {#if open[t.name]}
               <div class="detail">
@@ -210,20 +211,20 @@
       </ul>
     {:else if tab.mode === 'data' && data}
       <div class="nums">
-        <div class="num onlySource"><b>{fmt(data.onlySource)}</b><span>só na origem</span></div>
-        <div class="num onlyTarget"><b>{fmt(data.onlyTarget)}</b><span>só no destino</span></div>
-        <div class="num changed"><b>{fmt(data.changed)}</b><span>diferentes</span></div>
-        <div class="num same"><b>{fmt(data.same)}</b><span>iguais</span></div>
+        <div class="num onlySource"><b>{fmt(data.onlySource)}</b><span>{tr('só na origem', 'only at the source')}</span></div>
+        <div class="num onlyTarget"><b>{fmt(data.onlyTarget)}</b><span>{tr('só no destino', 'only at the target')}</span></div>
+        <div class="num changed"><b>{fmt(data.changed)}</b><span>{tr('diferentes', 'different')}</span></div>
+        <div class="num same"><b>{fmt(data.same)}</b><span>{tr('iguais', 'equal')}</span></div>
       </div>
       <p class="note"><Icon name="info" size={12} />
-        {fmt(data.sourceRows)} linhas na origem e {fmt(data.targetRows)} no destino, ligadas por {data.key.join(', ')}.
-        {#if data.skippedColumns.length}Fora da comparação: {data.skippedColumns.join(', ')}.{/if}
+        {fmt(data.sourceRows)} {tr('linhas na origem e', 'rows at the source and')} {fmt(data.targetRows)} {tr('no destino, ligadas por', 'at the target, matched by')} {data.key.join(', ')}.
+        {#if data.skippedColumns.length}{tr('Fora da comparação:', 'Left out of the comparison:')} {data.skippedColumns.join(', ')}.{/if}
       </p>
       {#if data.script}
         <div class="sum">
           <span class="grow"></span>
-          {#if data.scriptTruncated}<span class="warn"><Icon name="warn" size={12} />O SQL traz só os primeiros 20 mil comandos.</span>{/if}
-          <button class="btn sm" onclick={() => openScript(`-- Deixa ${data!.table} em ${dst?.name ?? ''} igual à origem. Leia antes de rodar.\n${data!.script}`)}><Icon name="sql" size={13} />Abrir SQL de sincronização no editor</button>
+          {#if data.scriptTruncated}<span class="warn"><Icon name="warn" size={12} />{tr('O SQL traz só os primeiros 20 mil comandos.', 'The SQL contains only the first 20 thousand commands.')}</span>{/if}
+          <button class="btn sm" onclick={() => openScript(tr(`-- Deixa ${data!.table} em ${dst?.name ?? ''} igual à origem. Leia antes de rodar.\n${data!.script}`, `-- Makes ${data!.table} in ${dst?.name ?? ''} equal to the source. Read it before running.\n${data!.script}`))}><Icon name="sql" size={13} />{tr('Abrir SQL de sincronização no editor', 'Open synchronization SQL in editor')}</button>
         </div>
       {/if}
       {#if data.samples.length}
@@ -239,7 +240,7 @@
               {#each data.samples as r, i (i)}
                 {@const row = r.source ?? r.target ?? []}
                 <tr class="st-{r.status}">
-                  <td class="kind"><span class="dot"></span>{r.status === 'changed' ? 'diferente' : r.status === 'onlySource' ? 'só na origem' : 'só no destino'}</td>
+                  <td class="kind"><span class="dot"></span>{r.status === 'changed' ? tr('diferente', 'different') : r.status === 'onlySource' ? tr('só na origem', 'only at the source') : tr('só no destino', 'only at the target')}</td>
                   {#each data.columns as c, j (c)}
                     {@const changed = r.columns.includes(c)}
                     <td class:diff={changed} class:null={row[j] === null}>
@@ -255,14 +256,14 @@
             </tbody>
           </table>
         </div>
-        {#if data.samples.length < data.onlySource + data.onlyTarget + data.changed}<p class="muted more">Mostrando as primeiras {data.samples.length} diferenças.</p>{/if}
+        {#if data.samples.length < data.onlySource + data.onlyTarget + data.changed}<p class="muted more">{tr('Mostrando as primeiras', 'Showing the first')} {data.samples.length} {tr('diferenças.', 'differences.')}</p>{/if}
       {:else}
-        <div class="same-all"><Icon name="check" size={20} /><p>As linhas são iguais nos dois lugares.</p></div>
+        <div class="same-all"><Icon name="check" size={20} /><p>{tr('As linhas são iguais nos dois lugares.', 'The rows are equal in both places.')}</p></div>
       {/if}
     {:else if !busy}
       <div class="hint">
         <Icon name="compare" size={22} />
-        <p>{tab.mode === 'schema' ? 'Escolha os dois esquemas e compare. O SQL que deixa o destino igual à origem abre no editor para você ler antes de rodar.' : 'Escolha a tabela. As linhas são casadas pela chave primária; o SQL de sincronização abre no editor, sem rodar sozinho.'}</p>
+        <p>{tab.mode === 'schema' ? tr('Escolha os dois esquemas e compare. O SQL que deixa o destino igual à origem abre no editor para você ler antes de rodar.', 'Choose the two schemas and compare. The SQL that makes the target equal to the source opens in the editor for you to read before running it.') : tr('Escolha a tabela. As linhas são casadas pela chave primária; o SQL de sincronização abre no editor, sem rodar sozinho.', "Choose the table. Rows are matched by primary key; the synchronization SQL opens in the editor and doesn't run by itself.")}</p>
       </div>
     {/if}
   </div>

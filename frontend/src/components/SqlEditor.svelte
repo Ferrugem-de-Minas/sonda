@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { onMount, onDestroy } from 'svelte';
   import { EditorState, Compartment, StateEffect, StateField, Prec, RangeSetBuilder } from '@codemirror/state';
   import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, drawSelection, Decoration, ViewPlugin, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view';
@@ -34,16 +35,16 @@
 
   // Code templates, offered with the table and column names.
   const SNIPPETS = [
-    ['sel', 'SELECT com filtro', 'SELECT ${*}\nFROM ${tabela}\nWHERE ${condição};'],
-    ['cnt', 'contar linhas', 'SELECT count(*) FROM ${tabela};'],
-    ['grp', 'agrupar e contar', 'SELECT ${coluna}, count(*) AS n\nFROM ${tabela}\nGROUP BY ${coluna}\nORDER BY n DESC;'],
-    ['dup', 'achar duplicados', 'SELECT ${coluna}, count(*) AS n\nFROM ${tabela}\nGROUP BY ${coluna}\nHAVING count(*) > 1;'],
-    ['join', 'juntar duas tabelas', 'SELECT *\nFROM ${tabela_a} a\nJOIN ${tabela_b} b ON b.${id} = a.${chave};'],
-    ['ins', 'inserir uma linha', 'INSERT INTO ${tabela} (${colunas})\nVALUES (${valores});'],
-    ['upd', 'atualizar com filtro', 'UPDATE ${tabela}\nSET ${coluna} = ${valor}\nWHERE ${condição};'],
-    ['del', 'excluir com filtro', 'DELETE FROM ${tabela}\nWHERE ${condição};'],
-    ['cte', 'consulta com WITH', 'WITH ${nome} AS (\n  ${consulta}\n)\nSELECT * FROM ${nome};'],
-    ['ctab', 'criar tabela', 'CREATE TABLE ${nome} (\n  id ${bigint} PRIMARY KEY,\n  ${coluna} ${text} NOT NULL\n);'],
+    ['sel', 'SELECT com filtro', tr('SELECT ${*}\nFROM ${tabela}\nWHERE ${condição};', "SELECT ${*}\nFROM ${table}\nWHERE ${condition};")],
+    ['cnt', tr('contar linhas', 'count rows'), 'SELECT count(*) FROM ${tabela};'],
+    ['grp', tr('agrupar e contar', 'group and count'), 'SELECT ${coluna}, count(*) AS n\nFROM ${tabela}\nGROUP BY ${coluna}\nORDER BY n DESC;'],
+    ['dup', tr('achar duplicados', 'find duplicates'), 'SELECT ${coluna}, count(*) AS n\nFROM ${tabela}\nGROUP BY ${coluna}\nHAVING count(*) > 1;'],
+    ['join', tr('juntar duas tabelas', 'join two tables'), 'SELECT *\nFROM ${tabela_a} a\nJOIN ${tabela_b} b ON b.${id} = a.${chave};'],
+    ['ins', tr('inserir uma linha', 'insert a row'), 'INSERT INTO ${tabela} (${colunas})\nVALUES (${valores});'],
+    ['upd', tr('atualizar com filtro', 'update with a filter'), tr('UPDATE ${tabela}\nSET ${coluna} = ${valor}\nWHERE ${condição};', "UPDATE ${table}\nSET ${column} = ${value}\nWHERE ${condition};")],
+    ['del', tr('excluir com filtro', 'delete with a filter'), tr('DELETE FROM ${tabela}\nWHERE ${condição};', "DELETE FROM ${table}\nWHERE ${condition};")],
+    ['cte', tr('consulta com WITH', 'query with WITH'), 'WITH ${nome} AS (\n  ${consulta}\n)\nSELECT * FROM ${nome};'],
+    ['ctab', tr('criar tabela', 'create table'), 'CREATE TABLE ${nome} (\n  id ${bigint} PRIMARY KEY,\n  ${coluna} ${text} NOT NULL\n);'],
   ].map(([label, detail, body]) => snippetCompletion(body, { label, detail, type: 'text', boost: -1 }));
 
   function snippetSource(ctx: CompletionContext) {
@@ -274,7 +275,7 @@
           statementsField,
           band,
           errorField,
-          placeholder('Escreva SQL aqui. Ctrl+Enter executa o comando sob o cursor.'),
+          placeholder(tr('Escreva SQL aqui. Ctrl+Enter executa o comando sob o cursor.', 'Write SQL here. Ctrl+Enter runs the command under the cursor.')),
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) {

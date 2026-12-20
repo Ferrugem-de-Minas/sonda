@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app, formatMs, type SqlTab } from '../lib/state.svelte';
   import { FORMATS } from '../lib/api';
   import type { SelectionStats } from '../lib/format';
@@ -54,7 +55,7 @@
 
   async function aiWrite(r: { line: string; request: string }) {
     if (!r.request) {
-      app.notify('Escreva depois de @ai o que a consulta deve fazer.', 'info');
+      app.notify(tr('Escreva depois de @ai o que a consulta deve fazer.', 'After @ai, write what the query should do.'), 'info');
       return;
     }
     if (tab.aiWorking) return;
@@ -62,7 +63,7 @@
     try {
       const { sql, message } = await app.aiSql(tab.connId, r.request, schemaName ?? null);
       if (!sql) {
-        app.notify(message ?? 'A IA não devolveu SQL.', 'error');
+        app.notify(message ?? tr('A IA não devolveu SQL.', "The AI didn't return SQL."), 'error');
         return;
       }
       // The line may have moved while the answer came; find it again.
@@ -115,7 +116,7 @@
 
   function resultLabel(r: ResultSet, i: number) {
     const kw = r.statement.replace(/^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*/, '').split(/\s+/)[0]?.toUpperCase() ?? '';
-    if (r.error) return `${i + 1} · erro`;
+    if (r.error) return tr(`${i + 1} · erro`, `${i + 1} · error`);
     if (r.isQuery) return `${i + 1} · ${kw} ${r.rows.length}${r.truncated ? '+' : ''}`;
     return `${i + 1} · ${kw}`;
   }
@@ -136,9 +137,9 @@
       x: b.left,
       y: b.top - 16 - (FORMATS.length + 1) * 32,
       items: [
-        ...FORMATS.map((f) => ({ label: f.label, hint: f.note, action: () => app.exportResult(tab.connId, r, f.id, 'resultado', schemaName) })),
+        ...FORMATS.map((f) => ({ label: f.label, hint: f.note, action: () => app.exportResult(tab.connId, r, f.id, tr('resultado', 'result'), schemaName) })),
         '-',
-        { label: 'Salvar como tarefa…', icon: 'event', hint: 'Para exportar de novo depois', action: () => app.openTasks(app.exportTask(tab.connId, r.statement, schemaName ?? null, tab.title)) },
+        { label: tr('Salvar como tarefa…', 'Save as task…'), icon: 'event', hint: tr('Para exportar de novo depois', 'To export again later'), action: () => app.openTasks(app.exportTask(tab.connId, r.statement, schemaName ?? null, tab.title)) },
       ],
     };
   }
@@ -162,23 +163,23 @@
       if (sel) editor?.replace(sel.from, sel.to, out);
       else editor?.replace(0, tab.sql.length, out + (tab.sql.endsWith('\n') ? '\n' : ''));
     } catch (e) {
-      app.notify(`Não consegui formatar: ${String((e as Error).message ?? e).split('\n')[0]}`, 'error');
+      app.notify(tr(`Não consegui formatar: ${String((e as Error).message ?? e).split('\n')[0]}`, `Couldn't format: ${String((e as Error).message ?? e).split('\n')[0]}`), 'error');
     }
   }
 
   function explain(analyze = false) {
     const cur = editor?.current();
     if (!cur || !cur.text.trim()) {
-      app.notify('Coloque o cursor num comando para ver o plano.', 'info');
+      app.notify(tr('Coloque o cursor num comando para ver o plano.', 'Place the cursor on a command to see its plan.'), 'info');
       return;
     }
     const isRead = /^\s*(\(|select|with|values|table|show)\b/i.test(cur.text.replace(/^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*/, ''));
     if (analyze && dialect === 'postgres' && !isRead) {
       app.confirm({
-        title: 'O plano com execução roda o comando',
-        body: 'EXPLAIN ANALYZE executa o comando de verdade para medir o tempo. Num comando que altera dados, as alterações acontecem.',
+        title: tr('O plano com execução roda o comando', 'The plan with execution runs the command'),
+        body: tr('EXPLAIN ANALYZE executa o comando de verdade para medir o tempo. Num comando que altera dados, as alterações acontecem.', 'EXPLAIN ANALYZE really runs the command to measure the time. For a command that changes data, the changes happen.'),
         sql: cur.text.trim(),
-        buttons: [{ label: 'Executar e medir', tone: 'danger', action: () => app.explain(tab, cur.text, true) }],
+        buttons: [{ label: tr('Executar e medir', 'Run and measure'), tone: 'danger', action: () => app.explain(tab, cur.text, true) }],
       });
       return;
     }
@@ -194,77 +195,77 @@
 
   function moreMenu(e: MouseEvent) {
     const items: (MenuItem | '-')[] = [
-      { label: 'Abrir arquivo .sql', icon: 'folder', hint: 'Ctrl+O', action: () => app.openFile(tab) },
-      { label: tab.filePath ? 'Salvar' : 'Salvar como arquivo', icon: 'save', hint: 'Ctrl+S', action: () => app.saveFile(tab) },
+      { label: tr('Abrir arquivo .sql', 'Open .sql file'), icon: 'folder', hint: 'Ctrl+O', action: () => app.openFile(tab) },
+      { label: tab.filePath ? tr('Salvar', 'Save') : tr('Salvar como arquivo', 'Save as file'), icon: 'save', hint: 'Ctrl+S', action: () => app.saveFile(tab) },
     ];
-    if (tab.filePath) items.push({ label: 'Salvar como…', action: () => app.saveFile(tab, true) });
-    items.push('-', { label: 'Formatar SQL', icon: 'wand', hint: 'Ctrl+Shift+F', action: format });
-    items.push({ label: 'Plano de execução', icon: 'plan', hint: 'Ctrl+E', action: () => explain() });
-    if (dialect !== 'sqlite') items.push({ label: dialect === 'clickhouse' ? 'Plano do pipeline' : 'Plano com execução real', icon: 'activity', action: () => explain(true) });
+    if (tab.filePath) items.push({ label: tr('Salvar como…', 'Save as…'), action: () => app.saveFile(tab, true) });
+    items.push('-', { label: tr('Formatar SQL', 'Format SQL'), icon: 'wand', hint: 'Ctrl+Shift+F', action: format });
+    items.push({ label: tr('Plano de execução', 'Execution plan'), icon: 'plan', hint: 'Ctrl+E', action: () => explain() });
+    if (dialect !== 'sqlite') items.push({ label: dialect === 'clickhouse' ? tr('Plano do pipeline', 'Pipeline plan') : tr('Plano com execução real', 'Plan with actual execution'), icon: 'activity', action: () => explain(true) });
     menu = { ...below(e), items };
   }
 
   const history = $derived(app.history.filter((h) => h.connId === tab.connId).slice(0, 60));
   function ago(t: number) {
     const s = Math.round((Date.now() - t) / 1000);
-    if (s < 60) return 'agora';
+    if (s < 60) return tr('agora', 'now');
     if (s < 3600) return `${Math.floor(s / 60)} min`;
     if (s < 86400) return `${Math.floor(s / 3600)} h`;
-    return new Date(t).toLocaleDateString('pt-BR');
+    return new Date(t).toLocaleDateString(locale);
   }
 </script>
 
 <section class="sqltab">
   <div class="toolbar">
     <div class="left">
-      <button class="btn primary run" disabled={tab.running} onclick={() => editor?.runCurrent()} title="Executar o comando sob o cursor (Ctrl+Enter)">
-        <Icon name="play" size={14} />Executar
+      <button class="btn primary run" disabled={tab.running} onclick={() => editor?.runCurrent()} title={tr('Executar o comando sob o cursor (Ctrl+Enter)', 'Run the command under the cursor (Ctrl+Enter)')}>
+        <Icon name="play" size={14} />{tr('Executar', 'Run')}
         <kbd>Ctrl ↵</kbd>
       </button>
-      <button class="btn" disabled={tab.running} onclick={() => editor?.runAll()} title="Executar o script inteiro (Ctrl+Shift+Enter)">
+      <button class="btn" disabled={tab.running} onclick={() => editor?.runAll()} title={tr('Executar o script inteiro (Ctrl+Shift+Enter)', 'Run the whole script (Ctrl+Shift+Enter)')}>
         <Icon name="playall" size={14} />Script
       </button>
-      <button class="btn" disabled={tab.running} onclick={() => explain()} title="Plano de execução do comando sob o cursor (Ctrl+E)">
-        <Icon name="plan" size={14} />Plano
+      <button class="btn" disabled={tab.running} onclick={() => explain()} title={tr('Plano de execução do comando sob o cursor (Ctrl+E)', 'Execution plan of the command under the cursor (Ctrl+E)')}>
+        <Icon name="plan" size={14} />{tr('Plano', 'Plan')}
       </button>
-      <button class="btn icon ghost" onclick={format} title="Formatar SQL (Ctrl+Shift+F)" aria-label="Formatar SQL"><Icon name="wand" size={15} /></button>
-      <button class="btn ghost ai" onclick={askAbout} title="Perguntar ao assistente sobre o comando sob o cursor" disabled={tab.aiWorking}>
-        {#if tab.aiWorking}<span class="spin"></span>Escrevendo…{:else}<Icon name="sparkle" size={14} />IA{/if}
+      <button class="btn icon ghost" onclick={format} title={tr('Formatar SQL (Ctrl+Shift+F)', 'Format SQL (Ctrl+Shift+F)')} aria-label={tr('Formatar SQL', 'Format SQL')}><Icon name="wand" size={15} /></button>
+      <button class="btn ghost ai" onclick={askAbout} title={tr('Perguntar ao assistente sobre o comando sob o cursor', 'Ask the assistant about the command under the cursor')} disabled={tab.aiWorking}>
+        {#if tab.aiWorking}<span class="spin"></span>{tr('Escrevendo…', 'Writing…')}{:else}<Icon name="sparkle" size={14} />{tr('IA', 'AI')}{/if}
       </button>
-      <button class="btn icon ghost" onclick={moreMenu} title="Arquivo e mais opções" aria-label="Mais opções"><Icon name="dots" size={15} /></button>
+      <button class="btn icon ghost" onclick={moreMenu} title={tr('Arquivo e mais opções', 'File and more options')} aria-label={tr('Mais opções', 'More options')}><Icon name="dots" size={15} /></button>
       {#if tab.running}
-        <button class="btn danger" onclick={() => app.cancel(tab)} disabled={dialect === 'sqlite'} title={dialect === 'sqlite' ? 'O SQLite não permite cancelar' : 'Cancelar o comando em andamento'}>
-          <Icon name="stop" size={13} />Cancelar
+        <button class="btn danger" onclick={() => app.cancel(tab)} disabled={dialect === 'sqlite'} title={dialect === 'sqlite' ? tr('O SQLite não permite cancelar', "SQLite can't cancel") : tr('Cancelar o comando em andamento', 'Cancel the running command')}>
+          <Icon name="stop" size={13} />{tr('Cancelar', 'Cancel')}
         </button>
       {/if}
     </div>
     <div class="right">
       {#if canTransact}
-        <div class="commit" class:manual={tab.manualCommit} role="group" aria-label="Modo de confirmação">
-          <button class:on={!tab.manualCommit} onclick={() => app.setManualCommit(tab, false)} title="Cada comando é salvo na hora">Auto</button>
-          <button class:on={tab.manualCommit} onclick={() => app.setManualCommit(tab, true)} title="As alterações esperam você confirmar ou desfazer">Manual</button>
+        <div class="commit" class:manual={tab.manualCommit} role="group" aria-label={tr('Modo de confirmação', 'Commit mode')}>
+          <button class:on={!tab.manualCommit} onclick={() => app.setManualCommit(tab, false)} title={tr('Cada comando é salvo na hora', 'Each command is saved immediately')}>Auto</button>
+          <button class:on={tab.manualCommit} onclick={() => app.setManualCommit(tab, true)} title={tr('As alterações esperam você confirmar ou desfazer', 'Changes wait for you to commit or roll back')}>Manual</button>
         </div>
         {#if tab.inTransaction}
-          <span class="txn" title="Há alterações que só valem depois de confirmar"><span class="pip"></span>Transação aberta</span>
-          <button class="btn sm primary" onclick={() => app.endTransaction(tab, true)} disabled={tab.running}><Icon name="check" size={13} />Confirmar</button>
-          <button class="btn sm" onclick={() => app.endTransaction(tab, false)} disabled={tab.running}><Icon name="undo" size={13} />Desfazer</button>
+          <span class="txn" title={tr('Há alterações que só valem depois de confirmar', 'There are changes that only take effect after you commit')}><span class="pip"></span>{tr('Transação aberta', 'Open transaction')}</span>
+          <button class="btn sm primary" onclick={() => app.endTransaction(tab, true)} disabled={tab.running}><Icon name="check" size={13} />{tr('Confirmar', 'Commit')}</button>
+          <button class="btn sm" onclick={() => app.endTransaction(tab, false)} disabled={tab.running}><Icon name="undo" size={13} />{tr('Desfazer', 'Roll back')}</button>
         {/if}
       {/if}
-      <label class="target" title="Conexão deste editor">
+      <label class="target" title={tr('Conexão deste editor', "This editor's connection")}>
         <span class="dot" style:background={conn?.color ?? 'var(--faint)'}></span>
-        <select bind:value={tab.connId} aria-label="Conexão" disabled={tab.inTransaction} onchange={() => { const info = app.scripts.find((x) => x.path === tab.scriptPath); if (info) void app.setScriptMeta(info, { connId: tab.connId }); }}>
+        <select bind:value={tab.connId} aria-label={tr('Conexão', 'Connection')} disabled={tab.inTransaction} onchange={() => { const info = app.scripts.find((x) => x.path === tab.scriptPath); if (info) void app.setScriptMeta(info, { connId: tab.connId }); }}>
           {#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
         </select>
       </label>
       {#if (app.schemas[tab.connId] ?? []).length > 1}
-        <label class="target" title="Esquema usado no autocompletar">
+        <label class="target" title={tr('Esquema usado no autocompletar', 'Schema used for autocompletion')}>
           <Icon name="schema" size={13} />
-          <select value={schemaName} onchange={(e) => (tab.schema = (e.target as HTMLSelectElement).value)} aria-label="Esquema">
+          <select value={schemaName} onchange={(e) => (tab.schema = (e.target as HTMLSelectElement).value)} aria-label={tr('Esquema', 'Schema')}>
             {#each (app.schemas[tab.connId] ?? []).filter((s) => !s.system || s.name === schemaName) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
           </select>
         </label>
       {/if}
-      <button class="btn icon ghost" class:on={showHistory} title="Histórico" aria-label="Histórico" onclick={() => (showHistory = !showHistory)}><Icon name="history" /></button>
+      <button class="btn icon ghost" class:on={showHistory} title={tr('Histórico', 'History')} aria-label={tr('Histórico', 'History')} onclick={() => (showHistory = !showHistory)}><Icon name="history" /></button>
     </div>
   </div>
 
@@ -293,10 +294,10 @@
       </div>
       {#if showHistory}
         <aside class="history scroll-thin">
-          <header>Histórico <span>{history.length}</span></header>
-          {#if history.length === 0}<p class="none">As consultas executadas aparecem aqui.</p>{/if}
+          <header>{tr('Histórico', 'History')} <span>{history.length}</span></header>
+          {#if history.length === 0}<p class="none">{tr('As consultas executadas aparecem aqui.', 'The queries you run appear here.')}</p>{/if}
           {#each history as h, i (i)}
-            <button class="hitem" class:bad={!h.ok} onclick={() => editor?.insert(h.sql + (h.sql.trim().endsWith(';') ? '\n' : ';\n'))} title="Inserir no editor">
+            <button class="hitem" class:bad={!h.ok} onclick={() => editor?.insert(h.sql + (h.sql.trim().endsWith(';') ? '\n' : ';\n'))} title={tr('Inserir no editor', 'Insert in editor')}>
               <code>{h.sql}</code>
               <span>{ago(h.at)} · {formatMs(h.ms)}</span>
             </button>
@@ -320,30 +321,30 @@
         {#if tab.plan}
           <PlanView plan={tab.plan} onClose={() => (tab.plan = null)} />
         {:else if tab.running && !rs}
-          <div class="state"><span class="pulse"></span>Executando… {formatMs(now - tab.startedAt)}</div>
+          <div class="state"><span class="pulse"></span>{tr('Executando…', 'Running…')} {formatMs(now - tab.startedAt)}</div>
         {:else if !rs}
           <div class="state idle">
             <div class="keys">
-              <span><kbd>Ctrl</kbd> <kbd>Enter</kbd> executa o comando sob o cursor</span>
-              <span><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Enter</kbd> executa o script</span>
-              <span><kbd>Ctrl</kbd> <kbd>Espaço</kbd> sugere tabelas e colunas</span>
+              <span><kbd>Ctrl</kbd> <kbd>Enter</kbd> {tr('executa o comando sob o cursor', 'runs the command under the cursor')}</span>
+              <span><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Enter</kbd> {tr('executa o script', 'runs the script')}</span>
+              <span><kbd>Ctrl</kbd> <kbd>{tr('Espaço', 'Space')}</kbd> {tr('sugere tabelas e colunas', 'suggests tables and columns')}</span>
             </div>
           </div>
         {:else if rs.error}
           <div class="error">
             <div class="etitle"><Icon name="warn" size={16} />{rs.error.message}</div>
-            {#if rs.error.detail}<p><b>Detalhe</b> {rs.error.detail}</p>{/if}
-            {#if rs.error.hint}<p><b>Dica</b> {rs.error.hint}</p>{/if}
-            <p class="emeta">{#if rs.error.code}Código {rs.error.code} · {/if}{formatMs(rs.durationMs)}</p>
-            <button class="btn sm explain" onclick={() => app.explainError(tab.connId, rs.statement, errorText(rs))}><Icon name="sparkle" size={13} />Explicar com a IA</button>
+            {#if rs.error.detail}<p><b>{tr('Detalhe', 'Detail')}</b> {rs.error.detail}</p>{/if}
+            {#if rs.error.hint}<p><b>{tr('Dica', 'Hint')}</b> {rs.error.hint}</p>{/if}
+            <p class="emeta">{#if rs.error.code}{tr('Código', 'Code')} {rs.error.code} · {/if}{formatMs(rs.durationMs)}</p>
+            <button class="btn sm explain" onclick={() => app.explainError(tab.connId, rs.statement, errorText(rs))}><Icon name="sparkle" size={13} />{tr('Explicar com a IA', 'Explain with AI')}</button>
             <pre>{rs.statement}</pre>
           </div>
         {:else if rs.isQuery}
-          <Grid columns={rs.columns} rows={rs.rows} truncated={rs.truncated} loading={tab.running} onLoadMore={() => app.loadMore(tab)} emptyText="A consulta não retornou linhas" {dialect} bind:stats bind:recordView />
+          <Grid columns={rs.columns} rows={rs.rows} truncated={rs.truncated} loading={tab.running} onLoadMore={() => app.loadMore(tab)} emptyText={tr('A consulta não retornou linhas', 'The query returned no rows')} {dialect} bind:stats bind:recordView />
         {:else}
           <div class="state done">
             <Icon name="info" size={16} />
-            {rs.rowsAffected === null ? 'Comando executado' : `${rs.rowsAffected.toLocaleString('pt-BR')} ${rs.rowsAffected === 1 ? 'linha afetada' : 'linhas afetadas'}`}
+            {rs.rowsAffected === null ? tr('Comando executado', 'Command executed') : `${rs.rowsAffected.toLocaleString(locale)} ${rs.rowsAffected === 1 ? tr('linha afetada', 'row affected') : tr('linhas afetadas', 'rows affected')}`}
             <span class="muted">· {formatMs(rs.durationMs)}</span>
           </div>
         {/if}
@@ -352,13 +353,13 @@
 
       {#if rs && rs.isQuery && !rs.error && !tab.plan}
         <footer class="rfoot">
-          <span><b>{rs.rows.length.toLocaleString('pt-BR')}</b> {rs.rows.length === 1 ? 'linha' : 'linhas'}{rs.truncated ? ', há mais' : ''}</span>
+          <span><b>{rs.rows.length.toLocaleString(locale)}</b> {rs.rows.length === 1 ? tr('linha', 'row') : tr('linhas', 'rows')}{rs.truncated ? tr(', há mais', ', there are more') : ''}</span>
           <span class="muted">{formatMs(rs.durationMs)}</span>
-          {#if rs.truncated}<button class="btn sm ghost" disabled={tab.running} onclick={() => app.loadMore(tab)}>Carregar mais {app.rowLimit.toLocaleString('pt-BR')}</button>{/if}
+          {#if rs.truncated}<button class="btn sm ghost" disabled={tab.running} onclick={() => app.loadMore(tab)}>{tr('Carregar mais', 'Load more')} {app.rowLimit.toLocaleString(locale)}</button>{/if}
           <span class="grow"></span>
-          {#if stats}<StatsBar {stats} />{:else}<span class="muted tip">Clique duplo abre o valor · botão direito copia como JSON, INSERT e mais</span>{/if}
-          <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title="Ver uma linha por vez"><Icon name="record" size={13} />Registro</button>
-          <button class="btn sm" onclick={(e) => exportMenu(e, rs)} title="Exporta o resultado completo, não só as linhas carregadas"><Icon name="download" size={14} />Exportar</button>
+          {#if stats}<StatsBar {stats} />{:else}<span class="muted tip">{tr('Clique duplo abre o valor · botão direito copia como JSON, INSERT e mais', 'Double-click opens the value · right-click copies as JSON, INSERT and more')}</span>{/if}
+          <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title={tr('Ver uma linha por vez', 'View one row at a time')}><Icon name="record" size={13} />{tr('Registro', 'Record')}</button>
+          <button class="btn sm" onclick={(e) => exportMenu(e, rs)} title={tr('Exporta o resultado completo, não só as linhas carregadas', 'Exports the complete result, not just the loaded rows')}><Icon name="download" size={14} />{tr('Exportar', 'Export')}</button>
         </footer>
       {/if}
     </div>

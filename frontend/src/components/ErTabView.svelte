@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { onMount, untrack } from 'svelte';
   import { app, type ErTab } from '../lib/state.svelte';
   import { saveMadeFile } from '../lib/api';
@@ -74,7 +75,7 @@
 
   function compact(n: number) {
     if (n < 1000) return String(n);
-    if (n < 1e6) return `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0).replace('.0', '')} mil`;
+    if (n < 1e6) return tr(`${(n / 1e3).toFixed(n < 1e4 ? 1 : 0).replace('.0', '')} mil`, `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0).replace('.0', '')}K`);
     if (n < 1e9) return `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0).replace('.0', '')} mi`;
     return `${(n / 1e9).toFixed(1).replace('.0', '')} bi`;
   }
@@ -486,7 +487,7 @@
     try {
       const design = await rpc('tableDesign', { id: tab.connId, schema: tab.schema, name: l.from });
       const fk = design.foreignKeys.find((f) => f.original === l.name || f.name === l.name);
-      if (!fk) throw new Error(`Não achei a chave ${l.name} em ${l.from}.`);
+      if (!fk) throw new Error(tr(`Não achei a chave ${l.name} em ${l.from}.`, `Couldn't find the key ${l.name} in ${l.from}.`));
       design.foreignKeys = design.foreignKeys.filter((f) => f !== fk);
       fkDraft = { mode: 'drop', table: l.from, fk, design, statements: null, note: null, error: null, busy: false };
       await planFk();
@@ -513,10 +514,10 @@
     try {
       const r = await rpc('designTable', { id: tab.connId, design: $state.snapshot(d.design) as TableDesign, dryRun: false });
       if (r.error || !r.saved) {
-        d.error = r.error?.message ?? 'Nada foi salvo.';
+        d.error = r.error?.message ?? tr('Nada foi salvo.', 'Nothing was saved.');
         return;
       }
-      app.notify(d.mode === 'add' ? `Chave ${d.fk.name} criada` : `Chave ${d.fk.name} excluída`, 'ok');
+      app.notify(d.mode === 'add' ? tr(`Chave ${d.fk.name} criada`, `Key ${d.fk.name} created`) : tr(`Chave ${d.fk.name} excluída`, `Key ${d.fk.name} deleted`), 'ok');
       fkDraft = null;
       void app.loadDiagram(tab);
     } catch (e) {
@@ -770,9 +771,9 @@
         canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
         where = await saveMadeFile({ dataUrl: canvas.toDataURL('image/png') }, `${base}.png`, 'PNG');
       }
-      if (where) app.notify(`Diagrama salvo em ${where}`, 'ok');
+      if (where) app.notify(tr(`Diagrama salvo em ${where}`, `Diagram saved to ${where}`), 'ok');
     } catch (e) {
-      app.notify(`Não consegui salvar o diagrama: ${(e as Error).message ?? e}`, 'error');
+      app.notify(tr(`Não consegui salvar o diagrama: ${(e as Error).message ?? e}`, `Couldn't save the diagram: ${(e as Error).message ?? e}`), 'error');
     } finally {
       exporting = false;
     }
@@ -783,10 +784,10 @@
     const m = model;
     if (!m) return [];
     const n: string[] = [];
-    if (conn?.driver === 'clickhouse') n.push('O ClickHouse não tem chaves estrangeiras: o diagrama mostra só as tabelas.');
-    if (m.skipped) n.push(`${m.skipped} tabelas ficaram de fora (o limite é ${m.tables.length + m.failed.length}).`);
-    if (m.outside) n.push(`${m.outside} ${m.outside === 1 ? 'chave aponta' : 'chaves apontam'} para outro esquema.`);
-    if (m.failed.length) n.push(`Não consegui ler ${m.failed.map((f) => f[0]).join(', ')}.`);
+    if (conn?.driver === 'clickhouse') n.push(tr('O ClickHouse não tem chaves estrangeiras: o diagrama mostra só as tabelas.', 'ClickHouse has no foreign keys: the diagram shows only the tables.'));
+    if (m.skipped) n.push(tr(`${m.skipped} tabelas ficaram de fora (o limite é ${m.tables.length + m.failed.length}).`, `${m.skipped} tables were left out (the limit is ${m.tables.length + m.failed.length}).`));
+    if (m.outside) n.push(tr(`${m.outside} ${m.outside === 1 ? 'chave aponta' : 'chaves apontam'} para outro esquema.`, `${m.outside} ${m.outside === 1 ? 'key points' : 'keys point'} to another schema.`));
+    if (m.failed.length) n.push(tr(`Não consegui ler ${m.failed.map((f) => f[0]).join(', ')}.`, `Couldn't read ${m.failed.map((f) => f[0]).join(', ')}.`));
     return n;
   });
 </script>
@@ -796,9 +797,9 @@
     <div class="title">
       <span class="kindicon"><Icon name="diagram" size={18} /></span>
       <div>
-        <h2><span class="schema">Diagrama de</span> {tab.schema}</h2>
+        <h2><span class="schema">{tr('Diagrama de', 'Diagram of')}</span> {tab.schema}</h2>
         <p>
-          {#if model}{model.tables.length} {model.tables.length === 1 ? 'tabela' : 'tabelas'} · {model.links.length} {model.links.length === 1 ? 'ligação' : 'ligações'}{/if}
+          {#if model}{model.tables.length} {model.tables.length === 1 ? tr('tabela', 'table') : tr('tabelas', 'tables')} · {model.links.length} {model.links.length === 1 ? tr('ligação', 'link') : tr('ligações', 'links')}{/if}
           {#if conn}· <span class="connname" style:--c={conn.color ?? 'var(--faint)'}>{conn.name}</span>{/if}
         </p>
       </div>
@@ -809,15 +810,15 @@
         <input
           class="input"
           bind:value={query}
-          placeholder="Achar tabela"
+          placeholder={tr('Achar tabela', 'Find table')}
           spellcheck="false"
-          aria-label="Achar tabela no diagrama"
+          aria-label={tr('Achar tabela no diagrama', 'Find table in the diagram')}
           onkeydown={(e) => e.key === 'Enter' && findNext()}
         />
         {#if query}<span class="hits">{matches.length}</span>{/if}
       </div>
-      <div class="seg" role="radiogroup" aria-label="Colunas mostradas">
-        {#each [['all', 'Todas'], ['keys', 'Chaves'], ['none', 'Nenhuma']] as [id, label] (id)}
+      <div class="seg" role="radiogroup" aria-label={tr('Colunas mostradas', 'Columns shown')}>
+        {#each [['all', tr('Todas', 'All')], ['keys', tr('Chaves', 'Keys')], ['none', tr('Nenhuma', 'None')]] as [id, label] (id)}
           <button role="radio" aria-checked={colMode === id} class:on={colMode === id} onclick={() => (colMode = id as ColMode)}>{label}</button>
         {/each}
       </div>
@@ -831,8 +832,8 @@
           }}
         /> Views
       </label>
-      <button class="btn sm ghost" title="Organizar de novo" onclick={relayout} disabled={!model}><Icon name="wand" size={14} />Organizar</button>
-      <button class="btn sm ghost icon" title="Recarregar" aria-label="Recarregar" onclick={() => app.loadDiagram(tab)}><Icon name="refresh" size={14} /></button>
+      <button class="btn sm ghost" title={tr('Organizar de novo', 'Arrange again')} onclick={relayout} disabled={!model}><Icon name="wand" size={14} />{tr('Organizar', 'Arrange')}</button>
+      <button class="btn sm ghost icon" title={tr('Recarregar', 'Reload')} aria-label={tr('Recarregar', 'Reload')} onclick={() => app.loadDiagram(tab)}><Icon name="refresh" size={14} /></button>
       <div class="split">
         <button class="btn sm" onclick={() => exportAs('png')} disabled={!model?.tables.length || exporting}><Icon name="download" size={14} />PNG</button>
         <button class="btn sm" onclick={() => exportAs('svg')} disabled={!model?.tables.length || exporting}>SVG</button>
@@ -858,7 +859,7 @@
     bind:this={host}
     tabindex="0"
     role="application"
-    aria-label="Diagrama de tabelas. Arraste para mover, Ctrl e roda para zoom, setas para andar."
+    aria-label={tr('Diagrama de tabelas. Arraste para mover, Ctrl e roda para zoom, setas para andar.', 'Table diagram. Drag to move, Ctrl and wheel to zoom, arrow keys to pan.')}
     onpointerdown={(e) => down(e, null)}
     onpointermove={move}
     onpointerup={up}
@@ -867,11 +868,11 @@
     onkeydown={key}
   >
     {#if tab.loading && !model}
-      <div class="state"><span class="spin"></span>Lendo as tabelas…</div>
+      <div class="state"><span class="spin"></span>{tr('Lendo as tabelas…', 'Reading the tables…')}</div>
     {:else if tab.error}
       <div class="state err"><Icon name="warn" size={16} />{tab.error}</div>
     {:else if model && !model.tables.length}
-      <div class="state">Este esquema não tem tabelas.</div>
+      <div class="state">{tr('Este esquema não tem tabelas.', 'This schema has no tables.')}</div>
     {/if}
 
     <svg bind:this={svgEl} class="svg" width={size.w} height={size.h}>
@@ -915,7 +916,7 @@
               transform="translate({p.x} {p.y})"
               role="button"
               tabindex="-1"
-              aria-label="Tabela {s.t.name}"
+              aria-label={tr(`Tabela ${s.t.name}`, `Table ${s.t.name}`)}
               onpointerdown={(e) => down(e, s.t.name)}
               onpointerenter={() => !gesture && !moving && (hover = s.t.name)}
               onpointerleave={() => (hover = null)}
@@ -950,7 +951,7 @@
                 {#if editable && !linkDrag && hover === s.t.name && ['table', 'partitioned'].includes(s.t.kind)}
                   <!-- svelte-ignore a11y_no_static_element_interactions -->
                   <g class="handle" transform="translate({s.w} {y})" onpointerdown={(e) => startLink(e, s.t.name, c.name)} data-noexport>
-                    <title>Arraste até a coluna que {c.name} referencia para criar uma chave estrangeira</title>
+                    <title>{tr('Arraste até a coluna que', 'Drag to the column that')} {c.name} {tr('referencia para criar uma chave estrangeira', 'references to create a foreign key')}</title>
                     <circle r="9" class="hitring" />
                     <circle r="4.5" class="knob" />
                   </g>
@@ -968,18 +969,18 @@
     {#if edgeHover}
       <div class="tip" style:left="{edgeHover.x + 14}px" style:top="{edgeHover.y + 12}px">
         <strong class="mono">{edgeLabel(edgeHover.e.l)}</strong>
-        <span>{edgeHover.e.l.name} · {edgeHover.e.l.oneToOne ? 'um para um' : 'muitos para um'}{edgeHover.e.l.optional ? ', pode ficar vazia' : ''}</span>
-        {#if editable}<span class="hint2">Botão direito para excluir a chave</span>{/if}
+        <span>{edgeHover.e.l.name} · {edgeHover.e.l.oneToOne ? tr('um para um', 'one to one') : tr('muitos para um', 'many to one')}{edgeHover.e.l.optional ? tr(', pode ficar vazia', ', can be empty') : ''}</span>
+        {#if editable}<span class="hint2">{tr('Botão direito para excluir a chave', 'Right-click to delete the key')}</span>{/if}
       </div>
     {/if}
 
     {#if model?.tables.length}
       <div class="zoom" onpointerdown={(e) => e.stopPropagation()} role="toolbar" aria-label="Zoom" tabindex="-1">
-        <button class="btn icon sm ghost" aria-label="Diminuir" onclick={() => zoomAt(1 / 1.2)}>−</button>
-        <button class="pct" title="Ajustar à tela (0)" onclick={() => fit()}>{Math.round(view.k * 100)}%</button>
-        <button class="btn icon sm ghost" aria-label="Aumentar" onclick={() => zoomAt(1.2)}>+</button>
+        <button class="btn icon sm ghost" aria-label={tr('Diminuir', 'Zoom out')} onclick={() => zoomAt(1 / 1.2)}>−</button>
+        <button class="pct" title={tr('Ajustar à tela (0)', 'Fit to screen (0)')} onclick={() => fit()}>{Math.round(view.k * 100)}%</button>
+        <button class="btn icon sm ghost" aria-label={tr('Aumentar', 'Zoom in')} onclick={() => zoomAt(1.2)}>+</button>
         <span class="vsep"></span>
-        <button class="btn icon sm ghost" title="Ajustar à tela" aria-label="Ajustar à tela" onclick={() => fit()}><Icon name="fit" size={14} /></button>
+        <button class="btn icon sm ghost" title={tr('Ajustar à tela', 'Fit to screen')} aria-label={tr('Ajustar à tela', 'Fit to screen')} onclick={() => fit()}><Icon name="fit" size={14} /></button>
       </div>
       {#if mini && shapes.size > 1}
         <svg
@@ -1002,23 +1003,23 @@
       {/if}
       {#if fkDraft}
         {@const d = fkDraft}
-        <div class="fkpanel" onpointerdown={(e) => e.stopPropagation()} role="dialog" aria-label={d.mode === 'add' ? 'Nova chave estrangeira' : 'Excluir chave estrangeira'} tabindex="-1">
+        <div class="fkpanel" onpointerdown={(e) => e.stopPropagation()} role="dialog" aria-label={d.mode === 'add' ? tr('Nova chave estrangeira', 'New foreign key') : tr('Excluir chave estrangeira', 'Delete foreign key')} tabindex="-1">
           <header>
             <span class="fkic" class:drop={d.mode === 'drop'}><Icon name={d.mode === 'add' ? 'link' : 'trash'} size={15} /></span>
             <div>
-              <strong>{d.mode === 'add' ? 'Nova chave estrangeira' : 'Excluir chave estrangeira'}</strong>
+              <strong>{d.mode === 'add' ? tr('Nova chave estrangeira', 'New foreign key') : tr('Excluir chave estrangeira', 'Delete foreign key')}</strong>
               <span class="mono path">{d.table}.{d.fk.columns.join(', ')} → {d.fk.refTable}.{d.fk.refColumns.join(', ')}</span>
             </div>
           </header>
           {#if d.mode === 'add'}
             <div class="fkrow">
-              <label>Nome<input class="input sm mono" value={d.fk.name} onchange={(e) => setFk({ name: (e.target as HTMLInputElement).value })} /></label>
-              <label>Ao excluir a linha referenciada
+              <label>{tr('Nome', 'Name')}<input class="input sm mono" value={d.fk.name} onchange={(e) => setFk({ name: (e.target as HTMLInputElement).value })} /></label>
+              <label>{tr('Ao excluir a linha referenciada', 'When the referenced row is deleted')}
                 <select class="input sm" value={d.fk.onDelete ?? ''} onchange={(e) => setFk({ onDelete: (e.target as HTMLSelectElement).value || null })}>
-                  <option value="">Impedir (padrão)</option>
-                  <option value="CASCADE">Excluir junto (CASCADE)</option>
-                  <option value="SET NULL">Deixar vazio (SET NULL)</option>
-                  <option value="RESTRICT">Recusar (RESTRICT)</option>
+                  <option value="">{tr('Impedir (padrão)', 'Prevent it (default)')}</option>
+                  <option value="CASCADE">{tr('Excluir junto (CASCADE)', 'Delete together (CASCADE)')}</option>
+                  <option value="SET NULL">{tr('Deixar vazio (SET NULL)', 'Set to empty (SET NULL)')}</option>
+                  <option value="RESTRICT">{tr('Recusar (RESTRICT)', 'Refuse (RESTRICT)')}</option>
                 </select>
               </label>
             </div>
@@ -1026,23 +1027,23 @@
           {#if d.statements}
             <pre class="fksql scroll-thin">{d.statements.join(';\n\n')};</pre>
           {:else if d.busy}
-            <p class="fkwait"><span class="spin"></span>Montando o SQL…</p>
+            <p class="fkwait"><span class="spin"></span>{tr('Montando o SQL…', 'Building the SQL…')}</p>
           {/if}
           {#if d.note}<p class="fknote"><Icon name="info" size={12} />{d.note}</p>{/if}
           {#if d.error}<p class="fkerr"><Icon name="warn" size={13} />{d.error}</p>{/if}
           <footer>
-            <button class="btn sm ghost" onclick={() => (fkDraft = null)} disabled={d.busy}>Cancelar</button>
+            <button class="btn sm ghost" onclick={() => (fkDraft = null)} disabled={d.busy}>{tr('Cancelar', 'Cancel')}</button>
             <button class="btn sm {d.mode === 'add' ? 'primary' : 'danger'}" onclick={applyFk} disabled={d.busy || !d.statements?.length}>
-              {#if d.busy}<span class="spin"></span>{/if}{d.mode === 'add' ? 'Criar chave' : 'Excluir chave'}
+              {#if d.busy}<span class="spin"></span>{/if}{d.mode === 'add' ? tr('Criar chave', 'Create key') : tr('Excluir chave', 'Delete key')}
             </button>
           </footer>
         </div>
       {:else if selected && shapes.get(selected)}
-        <div class="selbar" onpointerdown={(e) => e.stopPropagation()} role="toolbar" aria-label="Tabela escolhida" tabindex="-1">
+        <div class="selbar" onpointerdown={(e) => e.stopPropagation()} role="toolbar" aria-label={tr('Tabela escolhida', 'Chosen table')} tabindex="-1">
           <span class="mono">{selected}</span>
-          <button class="btn sm ghost" onclick={() => selected && openData(selected)}><Icon name="table" size={13} />Abrir dados</button>
+          <button class="btn sm ghost" onclick={() => selected && openData(selected)}><Icon name="table" size={13} />{tr('Abrir dados', 'Open data')}</button>
           {#if ['table', 'partitioned'].includes(shapes.get(selected)?.t.kind ?? '')}
-            <button class="btn sm ghost" onclick={() => selected && app.openDesign(tab.connId, tab.schema, selected)}><Icon name="edit" size={13} />Estrutura</button>
+            <button class="btn sm ghost" onclick={() => selected && app.openDesign(tab.connId, tab.schema, selected)}><Icon name="edit" size={13} />{tr('Estrutura', 'Structure')}</button>
           {/if}
         </div>
       {/if}

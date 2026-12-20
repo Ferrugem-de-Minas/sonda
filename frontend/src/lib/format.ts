@@ -1,6 +1,7 @@
 // Turning grid cells into text: "copy as" formats and SQL literals. The
 // same rules as the backend's export (crates/core/src/export.rs), so a row
 // copied from the grid and one exported to a file read the same.
+import { tr } from './i18n';
 import type { Cell, ColumnInfo } from './types';
 
 export type CopyFormat = 'tsv' | 'csv' | 'json' | 'sql' | 'markdown';
@@ -48,7 +49,7 @@ function mdCell(v: Cell) {
   return String(v).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>');
 }
 
-export function formatRows(format: CopyFormat, columns: ColumnInfo[], rows: Cell[][], dialect: string, table = 'tabela'): string {
+export function formatRows(format: CopyFormat, columns: ColumnInfo[], rows: Cell[][], dialect: string, table = tr('tabela', 'table')): string {
   switch (format) {
     case 'tsv':
     case 'csv': {
@@ -90,7 +91,7 @@ export function parseTyped(text: string, col: ColumnInfo): Cell {
   if (col.kind === 'bool') {
     const t = text.trim().toLowerCase();
     if (['true', 't', '1', 'sim', 's', 'yes', 'y'].includes(t)) return true;
-    if (['false', 'f', '0', 'não', 'nao', 'n', 'no'].includes(t)) return false;
+    if (['false', 'f', '0', tr('não', 'no'), 'nao', 'n', 'no'].includes(t)) return false;
   }
   return text;
 }

@@ -29,7 +29,13 @@ impl Driver for Pool {
             .filter(|f| !f.is_empty())
             .unwrap_or_else(|| cfg.database.clone());
         if file.is_empty() {
-            return Err(anyhow!("Informe o arquivo do banco SQLite"));
+            return Err(anyhow!(
+                "{}",
+                crate::trf!(
+                    "Informe o arquivo do banco SQLite",
+                    "Enter the SQLite database file"
+                )
+            ));
         }
         let o = if file == ":memory:" {
             SqliteConnectOptions::from_str("sqlite::memory:")?
@@ -49,7 +55,7 @@ impl Driver for Pool {
             .connect_with(o)
             .await
             .map_err(friendly)
-            .with_context(|| format!("Não consegui abrir {file}"))?;
+            .with_context(|| crate::trf!("Não consegui abrir {file}", "Couldn't open {file}"))?;
         Ok(Pool(pool))
     }
 
@@ -75,7 +81,11 @@ impl Driver for Pool {
 
     async fn cancel(&self, _backend: i64) -> Result<()> {
         Err(anyhow!(
-            "O SQLite não permite cancelar um comando em andamento"
+            "{}",
+            crate::trf!(
+                "O SQLite não permite cancelar um comando em andamento",
+                "SQLite can't cancel a running command"
+            )
         ))
     }
 
@@ -293,7 +303,12 @@ async fn lite_details(p: &sqlx::SqlitePool, schema: &str, name: &str) -> Result<
         .bind(name)
         .fetch_optional(p)
         .await?
-        .ok_or_else(|| anyhow!("Objeto {name} não encontrado"))?;
+        .ok_or_else(|| {
+            anyhow!(
+                "{}",
+                crate::trf!("Objeto {name} não encontrado", "Object {name} not found")
+            )
+        })?;
     let ty: String = row.get(0);
     let mut t = TableDetails {
         schema: schema.into(),

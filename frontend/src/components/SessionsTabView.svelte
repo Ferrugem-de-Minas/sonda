@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app, type SessionsTab } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
   import type { ResultSet } from '../lib/types';
@@ -125,14 +126,14 @@ ORDER BY elapsed DESC`,
           : `KILL QUERY WHERE query_id = '${s.id.replace(/'/g, "''")}' ASYNC`;
     const who = [s.user, s.app || s.client].filter(Boolean).join(' · ');
     app.confirm({
-      title: whole ? 'Encerrar a sessão?' : 'Cancelar a consulta?',
+      title: whole ? tr('Encerrar a sessão?', 'End the session?') : tr('Cancelar a consulta?', 'Cancel the query?'),
       body: whole
-        ? `A conexão ${s.id}${who ? ` (${who})` : ''} cai, e o que estiver numa transação aberta é desfeito. O programa do outro lado vai receber um erro.`
-        : `A consulta em andamento na sessão ${s.id}${who ? ` (${who})` : ''} para com erro. A conexão continua aberta.`,
+        ? tr(`A conexão ${s.id}${who ? ` (${who})` : ''} cai, e o que estiver numa transação aberta é desfeito. O programa do outro lado vai receber um erro.`, `Connection ${s.id}${who ? ` (${who})` : ''} is dropped, and anything in an open transaction is undone. The program on the other side will get an error.`)
+        : tr(`A consulta em andamento na sessão ${s.id}${who ? ` (${who})` : ''} para com erro. A conexão continua aberta.`, `The query running in session ${s.id}${who ? ` (${who})` : ''} stops with an error. The connection stays open.`),
       sql,
       buttons: [
         {
-          label: whole ? 'Encerrar sessão' : 'Cancelar consulta',
+          label: whole ? tr('Encerrar sessão', 'End session') : tr('Cancelar consulta', 'Cancel query'),
           tone: 'danger',
           action: async () => {
             try {
@@ -140,8 +141,8 @@ ORDER BY elapsed DESC`,
               const rs = r.results[0];
               if (rs?.error) throw new Error(rs.error.message);
               const v = rs?.rows[0]?.[0];
-              if (v === false || v === 'f' || v === 0) app.notify(`A sessão ${s.id} já tinha terminado.`, 'info');
-              else app.notify(whole ? `Sessão ${s.id} encerrada.` : `Consulta da sessão ${s.id} cancelada.`, 'ok');
+              if (v === false || v === 'f' || v === 0) app.notify(tr(`A sessão ${s.id} já tinha terminado.`, `Session ${s.id} had already ended.`), 'info');
+              else app.notify(whole ? tr(`Sessão ${s.id} encerrada.`, `Session ${s.id} ended.`) : tr(`Consulta da sessão ${s.id} cancelada.`, `Query in session ${s.id} canceled.`), 'ok');
               await load();
             } catch (e) {
               app.notify(String((e as Error).message ?? e), 'error');
@@ -159,15 +160,15 @@ ORDER BY elapsed DESC`,
     const m = Math.floor(secs / 60);
     if (m < 60) return `${m} min ${Math.floor(secs % 60)} s`;
     const h = Math.floor(m / 60);
-    return h < 48 ? `${h} h ${m % 60} min` : `${Math.floor(h / 24)} dias`;
+    return h < 48 ? `${h} h ${m % 60} min` : tr(`${Math.floor(h / 24)} dias`, `${Math.floor(h / 24)} days`);
   }
 
   const STATE: Record<string, [string, string]> = {
-    active: ['Executando', 'run'],
-    idle: ['Parada', 'idle'],
-    'idle in transaction': ['Parada em transação', 'stuck'],
-    'idle in transaction (aborted)': ['Transação com erro', 'stuck'],
-    fastpath: ['Executando', 'run'],
+    active: [tr('Executando', 'Running'), 'run'],
+    idle: [tr('Parada', 'Idle'), 'idle'],
+    'idle in transaction': [tr('Parada em transação', 'Idle in transaction'), 'stuck'],
+    'idle in transaction (aborted)': [tr('Transação com erro', 'Transaction with an error'), 'stuck'],
+    fastpath: [tr('Executando', 'Running'), 'run'],
   };
   const stateOf = (s: string) => STATE[s] ?? [s, 'idle'];
 </script>
@@ -177,43 +178,43 @@ ORDER BY elapsed DESC`,
     <div class="title">
       {#if !embedded}
         <Icon name="activity" size={16} />
-        <h2>Sessões do servidor</h2>
+        <h2>{tr('Sessões do servidor', 'Server sessions')}</h2>
       {/if}
       {#if tab.data}
         <span class="sum">
-          {#if dialect === 'clickhouse'}{all.length} {all.length === 1 ? 'consulta rodando' : 'consultas rodando'}{:else}{all.length} {all.length === 1 ? 'conexão' : 'conexões'} · {counts.active} executando{/if}{#if counts.stuck}<span class="warn"> · {counts.stuck} parada{counts.stuck === 1 ? '' : 's'} em transação</span>{/if}
+          {#if dialect === 'clickhouse'}{all.length} {all.length === 1 ? tr('consulta rodando', 'query running') : tr('consultas rodando', 'queries running')}{:else}{all.length} {all.length === 1 ? tr('conexão', 'connection') : tr('conexões', 'connections')} · {counts.active} {tr('executando', 'running')}{/if}{#if counts.stuck}<span class="warn"> · {counts.stuck} {tr('parada', 'idle')}{counts.stuck === 1 ? '' : 's'} {tr('em transação', 'in transaction')}</span>{/if}
         </span>
       {/if}
     </div>
     <span class="grow"></span>
     {#if dialect !== 'sqlite'}
-      <input class="input search" placeholder="Filtrar por usuário, banco, consulta…" bind:value={filter} aria-label="Filtrar sessões" />
+      <input class="input search" placeholder={tr('Filtrar por usuário, banco, consulta…', 'Filter by user, database, query…')} bind:value={filter} aria-label={tr('Filtrar sessões', 'Filter sessions')} />
       {#if dialect !== 'clickhouse'}
-        <label class="toggle"><input type="checkbox" bind:checked={tab.onlyActive} /><span>Só executando</span></label>
+        <label class="toggle"><input type="checkbox" bind:checked={tab.onlyActive} /><span>{tr('Só executando', 'Only running')}</span></label>
       {/if}
-      <label class="toggle"><input type="checkbox" bind:checked={auto} /><span>Atualizar sozinho</span></label>
-      <button class="btn" onclick={load} disabled={tab.loading}><Icon name="refresh" size={14} />Atualizar</button>
+      <label class="toggle"><input type="checkbox" bind:checked={auto} /><span>{tr('Atualizar sozinho', 'Refresh automatically')}</span></label>
+      <button class="btn" onclick={load} disabled={tab.loading}><Icon name="refresh" size={14} />{tr('Atualizar', 'Refresh')}</button>
     {/if}
   </div>
 
   {#if dialect === 'sqlite'}
-    <div class="empty"><p>O SQLite é um arquivo no seu computador e não tem sessões de servidor para listar.</p></div>
+    <div class="empty"><p>{tr('O SQLite é um arquivo no seu computador e não tem sessões de servidor para listar.', 'SQLite is a file on your computer and has no server sessions to list.')}</p></div>
   {:else if error}
     <div class="empty err"><Icon name="warn" size={16} /><p>{error}</p></div>
   {:else if !tab.data}
     <div class="empty"><span class="spin"></span></div>
   {:else if shown.length === 0}
     <div class="empty">
-      <p>{all.length === 0 ? (dialect === 'clickhouse' ? 'Nenhuma consulta rodando agora no servidor.' : 'Nenhuma outra conexão aberta agora.') : 'Nenhuma sessão com esse filtro.'}</p>
+      <p>{all.length === 0 ? (dialect === 'clickhouse' ? tr('Nenhuma consulta rodando agora no servidor.', 'No queries running on the server right now.') : tr('Nenhuma outra conexão aberta agora.', 'No other open connections right now.')) : tr('Nenhuma sessão com esse filtro.', 'No sessions with this filter.')}</p>
     </div>
   {:else}
     <div class="list" class:dim={tab.loading}>
       <div class="head">
-        <span>Sessão</span>
-        <span>Usuário e origem</span>
-        <span>Estado</span>
-        <span class="r">Há</span>
-        <span>Consulta</span>
+        <span>{tr('Sessão', 'Session')}</span>
+        <span>{tr('Usuário e origem', 'User and origin')}</span>
+        <span>{tr('Estado', 'State')}</span>
+        <span class="r">{tr('Há', 'For')}</span>
+        <span>{tr('Consulta', 'Query')}</span>
         <span></span>
       </div>
       {#each shown as s (s.id)}
@@ -226,28 +227,28 @@ ORDER BY elapsed DESC`,
               <small>{[s.app, s.client].filter(Boolean).join(' · ')}</small>
             </span>
             <span class="state {tone}"><i></i>{label}{#if s.wait && tone !== 'idle'}<small>{s.wait}</small>{/if}</span>
-            <span class="r mono dur">{duration(s.secs)}{#if s.xact != null && tone === 'stuck'}<small>transação há {duration(s.xact)}</small>{/if}</span>
+            <span class="r mono dur">{duration(s.secs)}{#if s.xact != null && tone === 'stuck'}<small>{tr('transação há', 'transaction for')} {duration(s.xact)}</small>{/if}</span>
             <span class="q mono">{s.query || '—'}</span>
           </button>
           <span class="acts">
             {#if canKill}
               {#if dialect !== 'clickhouse' || s.state !== 'idle'}
-                <button class="btn icon ghost" title="Cancelar a consulta" aria-label="Cancelar a consulta da sessão {s.id}" disabled={tone === 'idle' && dialect !== 'clickhouse'} onclick={() => kill(s, false)}><Icon name="stop" size={14} /></button>
+                <button class="btn icon ghost" title={tr('Cancelar a consulta', 'Cancel the query')} aria-label={tr(`Cancelar a consulta da sessão ${s.id}`, `Cancel the query in session ${s.id}`)} disabled={tone === 'idle' && dialect !== 'clickhouse'} onclick={() => kill(s, false)}><Icon name="stop" size={14} /></button>
               {/if}
               {#if dialect !== 'clickhouse'}
-                <button class="btn icon ghost danger" title="Encerrar a sessão" aria-label="Encerrar a sessão {s.id}" onclick={() => kill(s, true)}><Icon name="close" size={14} /></button>
+                <button class="btn icon ghost danger" title={tr('Encerrar a sessão', 'End the session')} aria-label={tr(`Encerrar a sessão ${s.id}`, `End session ${s.id}`)} onclick={() => kill(s, true)}><Icon name="close" size={14} /></button>
               {/if}
             {/if}
           </span>
           {#if open === s.id}
             <div class="detail">
-              <pre class="sql">{s.query || 'Sem consulta registrada.'}</pre>
+              <pre class="sql">{s.query || tr('Sem consulta registrada.', 'No query recorded.')}</pre>
               <div class="dacts">
                 {#if s.query}
-                  <button class="btn" onclick={() => app.newSqlTab(tab.connId, s.query)}><Icon name="sql" size={14} />Abrir no editor</button>
-                  <button class="btn ghost" onclick={() => (navigator.clipboard?.writeText(s.query), app.notify('Consulta copiada.', 'ok'))}>Copiar</button>
+                  <button class="btn" onclick={() => app.newSqlTab(tab.connId, s.query)}><Icon name="sql" size={14} />{tr('Abrir no editor', 'Open in editor')}</button>
+                  <button class="btn ghost" onclick={() => (navigator.clipboard?.writeText(s.query), app.notify(tr('Consulta copiada.', 'Query copied.'), 'ok'))}>{tr('Copiar', 'Copy')}</button>
                 {/if}
-                {#if !canKill}<span class="ro">Conexão somente leitura: cancelar e encerrar estão desligados.</span>{/if}
+                {#if !canKill}<span class="ro">{tr('Conexão somente leitura: cancelar e encerrar estão desligados.', 'Read-only connection: canceling and ending are turned off.')}</span>{/if}
               </div>
             </div>
           {/if}
@@ -257,11 +258,11 @@ ORDER BY elapsed DESC`,
   {/if}
 
   <footer>
-    {#if lastRead}<span>Lido às {lastRead.toLocaleTimeString('pt-BR')}</span>{/if}
-    {#if auto}<span class="live"><i></i>atualizando a cada 3 s</span>{/if}
+    {#if lastRead}<span>{tr('Lido às', 'Read at')} {lastRead.toLocaleTimeString(locale)}</span>{/if}
+    {#if auto}<span class="live"><i></i>{tr('atualizando a cada 3 s', 'refreshing every 3 s')}</span>{/if}
     <span class="grow"></span>
-    {#if dialect === 'postgres'}<span>Cancelar para só a consulta. Encerrar derruba a conexão e desfaz a transação dela.</span>{/if}
-    {#if dialect === 'clickhouse'}<span>No ClickHouse cada linha é uma consulta em execução.</span>{/if}
+    {#if dialect === 'postgres'}<span>{tr('Cancelar para só a consulta. Encerrar derruba a conexão e desfaz a transação dela.', 'Cancel stops only the query. End drops the connection and undoes its transaction.')}</span>{/if}
+    {#if dialect === 'clickhouse'}<span>{tr('No ClickHouse cada linha é uma consulta em execução.', 'In ClickHouse each row is a running query.')}</span>{/if}
   </footer>
 </div>
 

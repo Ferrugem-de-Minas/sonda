@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app, type TasksTab } from '../lib/state.svelte';
   import { FORMATS, isTauri, pickFolder } from '../lib/api';
   import type { Task } from '../lib/generated/Task';
@@ -10,9 +11,9 @@
 
   type Kind = 'export' | 'backup' | 'copy';
   const KINDS: { id: Kind; label: string; icon: string; note: string }[] = [
-    { id: 'export', label: 'Exportar consulta', icon: 'download', note: 'Roda um SELECT e grava o resultado num arquivo' },
-    { id: 'backup', label: 'Backup', icon: 'save', note: 'Copia a estrutura e os dados de um esquema em .sql' },
-    { id: 'copy', label: 'Copiar tabelas', icon: 'copy', note: 'Leva tabelas de uma conexão para outra' },
+    { id: 'export', label: tr('Exportar consulta', 'Export query'), icon: 'download', note: tr('Roda um SELECT e grava o resultado num arquivo', 'Runs a SELECT and writes the result to a file') },
+    { id: 'backup', label: 'Backup', icon: 'save', note: tr('Copia a estrutura e os dados de um esquema em .sql', 'Copies the structure and data of a schema to .sql') },
+    { id: 'copy', label: tr('Copiar tabelas', 'Copy tables'), icon: 'copy', note: tr('Leva tabelas de uma conexão para outra', 'Takes tables from one connection to another') },
   ];
 
   function kindOf(t: Task): Kind {
@@ -125,9 +126,9 @@
 
   // Interval as a number and a unit.
   const UNITS = [
-    { id: 1, label: 'minutos' },
-    { id: 60, label: 'horas' },
-    { id: 1440, label: 'dias' },
+    { id: 1, label: tr('minutos', 'minutes') },
+    { id: 60, label: tr('horas', 'hours') },
+    { id: 1440, label: tr('dias', 'days') },
   ];
   let every = $state(1);
   let unit = $state(60);
@@ -162,30 +163,30 @@
   const selected = $derived(app.tasks.find((t) => t.id === tab.selected) ?? null);
 
   function connName(id: string | undefined) {
-    return (id && app.conn(id)?.name) || 'conexão removida';
+    return (id && app.conn(id)?.name) || tr('conexão removida', 'removed connection');
   }
 
   function summary(t: Task) {
     const j = t.job;
     if (j.export) return `${FORMATS.find((f) => f.id === j.export!.format)?.label ?? j.export.format} de ${connName(j.export.id)}`;
-    if (j.backup) return `${j.backup.schema} em ${connName(j.backup.id)}${j.backup.tables.length ? `, ${j.backup.tables.length} ${j.backup.tables.length === 1 ? 'tabela' : 'tabelas'}` : ''}`;
-    if (j.copy) return `${j.copy.tables.length} ${j.copy.tables.length === 1 ? 'tabela' : 'tabelas'} de ${connName(j.copy.sourceId)} para ${connName(j.copy.targetId)}`;
+    if (j.backup) return `${j.backup.schema} em ${connName(j.backup.id)}${j.backup.tables.length ? `, ${j.backup.tables.length} ${j.backup.tables.length === 1 ? tr('tabela', 'table') : tr('tabelas', 'tables')}` : ''}`;
+    if (j.copy) return tr(`${j.copy.tables.length} ${j.copy.tables.length === 1 ? 'tabela' : 'tabelas'} de ${connName(j.copy.sourceId)} para ${connName(j.copy.targetId)}`, `${j.copy.tables.length} ${j.copy.tables.length === 1 ? 'table' : 'tables'} from ${connName(j.copy.sourceId)} to ${connName(j.copy.targetId)}`);
     return '';
   }
 
   function interval(m: number | null | undefined) {
     if (!m) return null;
-    if (m % 1440 === 0) return m === 1440 ? 'todo dia' : `a cada ${m / 1440} dias`;
-    if (m % 60 === 0) return m === 60 ? 'a cada hora' : `a cada ${m / 60} h`;
-    return `a cada ${m} min`;
+    if (m % 1440 === 0) return m === 1440 ? tr('todo dia', 'every day') : tr(`a cada ${m / 1440} dias`, `every ${m / 1440} days`);
+    if (m % 60 === 0) return m === 60 ? tr('a cada hora', 'every hour') : tr(`a cada ${m / 60} h`, `every ${m / 60} h`);
+    return tr(`a cada ${m} min`, `every ${m} min`);
   }
 
   function ago(ms: number) {
     const s = Math.max(0, (Date.now() - ms) / 1000);
-    if (s < 60) return 'agora há pouco';
-    if (s < 3600) return `há ${Math.floor(s / 60)} min`;
+    if (s < 60) return tr('agora há pouco', 'just now');
+    if (s < 3600) return tr(`há ${Math.floor(s / 60)} min`, `${Math.floor(s / 60)} min ago`);
     if (s < 86400) return `há ${Math.floor(s / 3600)} h`;
-    return new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return new Date(ms).toLocaleString(locale, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   }
 
   function duration(ms: number) {
@@ -193,9 +194,9 @@
   }
 
   const modes: { id: CopyMode; label: string }[] = [
-    { id: 'create', label: 'Criar a tabela no destino' },
-    { id: 'append', label: 'Somar às linhas que já existem' },
-    { id: 'replace', label: 'Esvaziar e copiar de novo' },
+    { id: 'create', label: tr('Criar a tabela no destino', 'Create the table at the target') },
+    { id: 'append', label: tr('Somar às linhas que já existem', 'Add to the existing rows') },
+    { id: 'replace', label: tr('Esvaziar e copiar de novo', 'Empty and copy again') },
   ];
 </script>
 
@@ -203,17 +204,17 @@
   <section class="list">
     <header>
       <div>
-        <h2>Tarefas</h2>
-        <p>Exportações, backups e cópias guardados para rodar de novo com um clique.</p>
+        <h2>{tr('Tarefas', 'Tasks')}</h2>
+        <p>{tr('Exportações, backups e cópias guardados para rodar de novo com um clique.', 'Exports, backups and copies saved to run again with one click.')}</p>
       </div>
-      <button class="btn sm primary" onclick={() => { editing = blank('export'); error = null; }}><Icon name="plus" size={14} />Nova tarefa</button>
+      <button class="btn sm primary" onclick={() => { editing = blank('export'); error = null; }}><Icon name="plus" size={14} />{tr('Nova tarefa', 'New task')}</button>
     </header>
 
     {#if app.tasks.length === 0 && !editing}
       <div class="empty">
         <span class="big"><Icon name="event" size={22} /></span>
-        <p>Nenhuma tarefa ainda.</p>
-        <p class="sub">Crie uma aqui, ou use “Salvar como tarefa” ao exportar um resultado, fazer backup ou copiar tabelas.</p>
+        <p>{tr('Nenhuma tarefa ainda.', 'No tasks yet.')}</p>
+        <p class="sub">{tr('Crie uma aqui, ou use “Salvar como tarefa” ao exportar um resultado, fazer backup ou copiar tabelas.', 'Create one here, or use “Save as task” when exporting a result, backing up or copying tables.')}</p>
       </div>
     {/if}
 
@@ -230,29 +231,29 @@
               <span class="sum">{summary(t)}</span>
               <span class="meta">
                 {#if interval(t.everyMinutes)}<span class="every"><Icon name="event" size={11} />{interval(t.everyMinutes)}</span>{/if}
-                {#if running}<span class="state run"><span class="spin"></span>Rodando</span>
-                {:else if last}<span class="state" class:ok={last.ok} class:bad={!last.ok}>{last.ok ? 'Deu certo' : 'Falhou'} {ago(Number(last.at))}</span>
-                {:else}<span class="state">Ainda não rodou</span>{/if}
+                {#if running}<span class="state run"><span class="spin"></span>{tr('Rodando', 'Running')}</span>
+                {:else if last}<span class="state" class:ok={last.ok} class:bad={!last.ok}>{last.ok ? tr('Deu certo', 'Succeeded') : tr('Falhou', 'Failed')} {ago(Number(last.at))}</span>
+                {:else}<span class="state">{tr('Ainda não rodou', 'Not run yet')}</span>{/if}
               </span>
             </span>
           </button>
           <div class="acts">
-            <button class="btn sm" disabled={running} onclick={() => app.runTask(t.id)}><Icon name="play" size={12} />Rodar</button>
-            <button class="btn icon sm ghost" aria-label="Editar {t.name}" title="Editar" onclick={() => { editing = $state.snapshot(t) as Task; error = null; }}><Icon name="edit" size={14} /></button>
-            <button class="btn icon sm ghost" aria-label="Excluir {t.name}" title="Excluir" onclick={() => (confirmDelete = t.id)}><Icon name="trash" size={14} /></button>
+            <button class="btn sm" disabled={running} onclick={() => app.runTask(t.id)}><Icon name="play" size={12} />{tr('Rodar', 'Run')}</button>
+            <button class="btn icon sm ghost" aria-label={tr(`Editar ${t.name}`, `Edit ${t.name}`)} title={tr('Editar', 'Edit')} onclick={() => { editing = $state.snapshot(t) as Task; error = null; }}><Icon name="edit" size={14} /></button>
+            <button class="btn icon sm ghost" aria-label={tr(`Excluir ${t.name}`, `Delete ${t.name}`)} title={tr('Excluir', 'Delete')} onclick={() => (confirmDelete = t.id)}><Icon name="trash" size={14} /></button>
           </div>
           {#if confirmDelete === t.id}
             <div class="confirm">
-              <span>Excluir “{t.name}” e o histórico? Os arquivos já gravados ficam.</span>
-              <button class="btn sm danger" onclick={() => { confirmDelete = null; if (tab.selected === t.id) tab.selected = null; void app.deleteTask(t.id); }}>Excluir</button>
-              <button class="btn sm ghost" onclick={() => (confirmDelete = null)}>Cancelar</button>
+              <span>{tr('Excluir “', 'Delete “')}{t.name}{tr('” e o histórico? Os arquivos já gravados ficam.', '” and its history? Files already written stay.')}</span>
+              <button class="btn sm danger" onclick={() => { confirmDelete = null; if (tab.selected === t.id) tab.selected = null; void app.deleteTask(t.id); }}>{tr('Excluir', 'Delete')}</button>
+              <button class="btn sm ghost" onclick={() => (confirmDelete = null)}>{tr('Cancelar', 'Cancel')}</button>
             </div>
           {/if}
         </li>
       {/each}
     </ul>
     {#if app.tasks.some((t) => t.everyMinutes)}
-      <p class="foot"><Icon name="info" size={12} />As tarefas com intervalo rodam sozinhas enquanto o Sonda estiver aberto.</p>
+      <p class="foot"><Icon name="info" size={12} />{tr('As tarefas com intervalo rodam sozinhas enquanto o Sonda estiver aberto.', 'Tasks with an interval run by themselves while Sonda is open.')}</p>
     {/if}
   </section>
 
@@ -260,13 +261,13 @@
     {#if editing}
       {@const k = kindOf(editing)}
       <form class="edit" onsubmit={(e) => { e.preventDefault(); void save(); }}>
-        <h3>{editing.id ? 'Editar tarefa' : 'Nova tarefa'}</h3>
-        <label class="f">Nome
+        <h3>{editing.id ? tr('Editar tarefa', 'Edit task') : tr('Nova tarefa', 'New task')}</h3>
+        <label class="f">{tr('Nome', 'Name')}
           <!-- svelte-ignore a11y_autofocus -->
-          <input class="input" bind:value={editing.name} placeholder="Ex.: vendas do dia" autofocus />
+          <input class="input" bind:value={editing.name} placeholder={tr('Ex.: vendas do dia', "E.g. today's sales")} autofocus />
         </label>
 
-        <div class="kinds" role="radiogroup" aria-label="O que a tarefa faz">
+        <div class="kinds" role="radiogroup" aria-label={tr('O que a tarefa faz', 'What the task does')}>
           {#each KINDS as x (x.id)}
             <button type="button" role="radio" aria-checked={k === x.id} class:on={k === x.id} onclick={() => setKind(x.id)} title={x.note}>
               <Icon name={x.icon} size={14} />{x.label}
@@ -277,20 +278,20 @@
         {#if editing.job.export}
           {@const ex = editing.job.export}
           <div class="row2">
-            <label class="f">Conexão
+            <label class="f">{tr('Conexão', 'Connection')}
               <select class="input" bind:value={ex.id}>{#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select>
             </label>
-            <label class="f">Esquema
+            <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" value={ex.schema ?? ''} onchange={(e) => (ex.schema = (e.target as HTMLSelectElement).value || null)}>
-                <option value="">Padrão da conexão</option>
+                <option value="">{tr('Padrão da conexão', 'Connection default')}</option>
                 {#each schemasOf(ex.id) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
               </select>
             </label>
           </div>
-          <label class="f">Consulta
-            <textarea class="input sql" rows="6" bind:value={ex.sql} spellcheck="false" placeholder="select * from pedidos where criado_em >= current_date"></textarea>
+          <label class="f">{tr('Consulta', 'Query')}
+            <textarea class="input sql" rows="6" bind:value={ex.sql} spellcheck="false" placeholder={tr('select * from pedidos where criado_em >= current_date', 'select * from orders where created_at >= current_date')}></textarea>
           </label>
-          <label class="f">Formato
+          <label class="f">{tr('Formato', 'Format')}
             <select class="input" value={ex.format} onchange={(e) => setFormat((e.target as HTMLSelectElement).value as ExportFormat)}>
               {#each FORMATS as f (f.id)}<option value={f.id}>{f.label} · {f.note}</option>{/each}
             </select>
@@ -299,89 +300,89 @@
           {@const b = editing.job.backup}
           {@const ts = tablesOf(b.id, b.schema)}
           <div class="row2">
-            <label class="f">Conexão
+            <label class="f">{tr('Conexão', 'Connection')}
               <select class="input" bind:value={b.id} onchange={() => { b.schema = ''; b.tables = []; }}>{#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select>
             </label>
-            <label class="f">Esquema
+            <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" bind:value={b.schema} onchange={() => (b.tables = [])}>{#each schemasOf(b.id) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}</select>
             </label>
           </div>
           <div class="f">
-            <span class="lab">Tabelas <small>{b.tables.length ? `${b.tables.length} de ${ts.length}` : 'todas'}</small></span>
+            <span class="lab">{tr('Tabelas', 'Tables')} <small>{b.tables.length ? `${b.tables.length} de ${ts.length}` : tr('todas', 'all')}</small></span>
             <div class="picks scroll-thin">
               {#each ts as t (t.name)}
                 <label class="pick"><input type="checkbox" checked={b.tables.includes(t.name)} onchange={() => toggleTable(b.tables, t.name)} />{t.name}</label>
               {:else}
-                <span class="muted">{b.schema ? 'Carregando tabelas…' : 'Escolha o esquema'}</span>
+                <span class="muted">{b.schema ? tr('Carregando tabelas…', 'Loading tables…') : tr('Escolha o esquema', 'Choose the schema')}</span>
               {/each}
             </div>
           </div>
           <div class="checks">
-            <label><input type="checkbox" bind:checked={b.structure} />Estrutura</label>
-            <label><input type="checkbox" bind:checked={b.data} />Dados</label>
-            <label><input type="checkbox" bind:checked={b.code} />Views e funções</label>
-            <label><input type="checkbox" bind:checked={b.drop} />Começar com DROP</label>
+            <label><input type="checkbox" bind:checked={b.structure} />{tr('Estrutura', 'Structure')}</label>
+            <label><input type="checkbox" bind:checked={b.data} />{tr('Dados', 'Data')}</label>
+            <label><input type="checkbox" bind:checked={b.code} />{tr('Views e funções', 'Views and functions')}</label>
+            <label><input type="checkbox" bind:checked={b.drop} />{tr('Começar com DROP', 'Start with DROP')}</label>
           </div>
         {:else if editing.job.copy}
           {@const c = editing.job.copy}
           {@const ts = tablesOf(c.sourceId, c.sourceSchema)}
           <div class="row2">
-            <label class="f">De
+            <label class="f">{tr('De', 'From')}
               <select class="input" bind:value={c.sourceId} onchange={() => { c.sourceSchema = ''; c.tables = []; }}>{#each app.connections as x (x.id)}<option value={x.id}>{x.name}</option>{/each}</select>
             </label>
-            <label class="f">Esquema
+            <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" bind:value={c.sourceSchema} onchange={() => (c.tables = [])}>{#each schemasOf(c.sourceId) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}</select>
             </label>
           </div>
           <div class="f">
-            <span class="lab">Tabelas <small>{c.tables.length} de {ts.length}</small></span>
+            <span class="lab">{tr('Tabelas', 'Tables')} <small>{c.tables.length} {tr('de', 'of')} {ts.length}</small></span>
             <div class="picks scroll-thin">
               {#each ts as t (t.name)}
                 <label class="pick"><input type="checkbox" checked={c.tables.includes(t.name)} onchange={() => toggleTable(c.tables, t.name)} />{t.name}</label>
               {:else}
-                <span class="muted">{c.sourceSchema ? 'Carregando tabelas…' : 'Escolha o esquema'}</span>
+                <span class="muted">{c.sourceSchema ? tr('Carregando tabelas…', 'Loading tables…') : tr('Escolha o esquema', 'Choose the schema')}</span>
               {/each}
             </div>
           </div>
           <div class="row2">
-            <label class="f">Para
+            <label class="f">{tr('Para', 'To')}
               <select class="input" bind:value={c.targetId} onchange={() => (c.targetSchema = '')}>{#each app.connections as x (x.id)}<option value={x.id}>{x.name}</option>{/each}</select>
             </label>
-            <label class="f">Esquema
+            <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" bind:value={c.targetSchema}>{#each schemasOf(c.targetId) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}</select>
             </label>
           </div>
-          <label class="f">No destino
+          <label class="f">{tr('No destino', 'At the target')}
             <select class="input" bind:value={c.mode}>{#each modes as m (m.id)}<option value={m.id}>{m.label}</option>{/each}</select>
           </label>
-          {#if c.mode === 'create'}<p class="hint"><Icon name="info" size={12} />Na segunda vez a tabela já existe e a cópia falha. Para rodar sempre, use “Esvaziar e copiar de novo”.</p>{/if}
+          {#if c.mode === 'create'}<p class="hint"><Icon name="info" size={12} />{tr('Na segunda vez a tabela já existe e a cópia falha. Para rodar sempre, use “Esvaziar e copiar de novo”.', 'On the second run the table already exists and the copy fails. To run it every time, use “Empty and copy again”.')}</p>{/if}
         {/if}
 
         {#if k !== 'copy'}
           <div class="f">
-            <span class="lab">Pasta</span>
+            <span class="lab">{tr('Pasta', 'Folder')}</span>
             <div class="folder">
-              <input class="input" bind:value={editing.folder} placeholder={isTauri ? 'Escolha uma pasta' : '/caminho/no/servidor'} />
-              {#if isTauri}<button type="button" class="btn" onclick={chooseFolder}><Icon name="folder" size={14} />Escolher</button>{/if}
+              <input class="input" bind:value={editing.folder} placeholder={isTauri ? tr('Escolha uma pasta', 'Choose a folder') : tr('/caminho/no/servidor', '/path/on/server')} />
+              {#if isTauri}<button type="button" class="btn" onclick={chooseFolder}><Icon name="folder" size={14} />{tr('Escolher', 'Choose')}</button>{/if}
             </div>
           </div>
-          <label class="f">Nome do arquivo
+          <label class="f">{tr('Nome do arquivo', 'File name')}
             <input class="input mono" bind:value={editing.fileName} />
-            <small class="prev">{'{data}'} e {'{hora}'} viram a data e a hora: <b>{preview(editing.fileName)}</b></small>
+            <small class="prev">{'{data}'} {tr('e', 'and')} {'{hora}'} {tr('viram a data e a hora:', 'become the date and time:')} <b>{preview(editing.fileName)}</b></small>
           </label>
         {/if}
 
         <div class="sched">
-          <label class="on"><input type="checkbox" bind:checked={scheduled} onchange={applyInterval} />Rodar sozinha a cada</label>
-          <input class="input sm num" type="number" min="1" bind:value={every} disabled={!scheduled} oninput={applyInterval} aria-label="Intervalo" />
-          <select class="input sm" bind:value={unit} disabled={!scheduled} onchange={applyInterval} aria-label="Unidade">{#each UNITS as u (u.id)}<option value={u.id}>{u.label}</option>{/each}</select>
+          <label class="on"><input type="checkbox" bind:checked={scheduled} onchange={applyInterval} />{tr('Rodar sozinha a cada', 'Run by itself every')}</label>
+          <input class="input sm num" type="number" min="1" bind:value={every} disabled={!scheduled} oninput={applyInterval} aria-label={tr('Intervalo', 'Interval')} />
+          <select class="input sm" bind:value={unit} disabled={!scheduled} onchange={applyInterval} aria-label={tr('Unidade', 'Unit')}>{#each UNITS as u (u.id)}<option value={u.id}>{u.label}</option>{/each}</select>
         </div>
-        {#if scheduled}<p class="hint"><Icon name="info" size={12} />Roda enquanto o Sonda estiver aberto.</p>{/if}
+        {#if scheduled}<p class="hint"><Icon name="info" size={12} />{tr('Roda enquanto o Sonda estiver aberto.', 'Runs while Sonda is open.')}</p>{/if}
 
         {#if error}<p class="err"><Icon name="warn" size={13} />{error}</p>{/if}
         <div class="buttons">
-          <button type="button" class="btn ghost" onclick={() => (editing = null)}>Cancelar</button>
-          <button class="btn primary" disabled={saving}>{#if saving}<span class="spin"></span>{/if}Salvar tarefa</button>
+          <button type="button" class="btn ghost" onclick={() => (editing = null)}>{tr('Cancelar', 'Cancel')}</button>
+          <button class="btn primary" disabled={saving}>{#if saving}<span class="spin"></span>{/if}{tr('Salvar tarefa', 'Save task')}</button>
         </div>
       </form>
     {:else if selected}
@@ -389,7 +390,7 @@
         <h3>{selected.name}</h3>
         <p class="sum2">{summary(selected)}{#if selected.folder && !selected.job.copy}{' · '}<span class="mono">{selected.folder}</span>{/if}</p>
         {#if selected.runs.length === 0}
-          <p class="muted">Ainda não rodou. Use “Rodar” para ver o resultado aqui.</p>
+          <p class="muted">{tr('Ainda não rodou. Use “Rodar” para ver o resultado aqui.', 'Not run yet. Use “Run” to see the result here.')}</p>
         {:else}
           <ol>
             {#each selected.runs as r, i (Number(r.at) + ':' + i)}
@@ -397,8 +398,8 @@
                 <span class="dot" class:ok={r.ok}></span>
                 <div>
                   <p class="msg">{r.message}</p>
-                  <p class="when">{ago(Number(r.at))} · {duration(Number(r.ms))}{r.scheduled ? ' · pelo intervalo' : ''}</p>
-                  {#if r.file}<button class="file" title="Copiar o caminho" onclick={() => navigator.clipboard?.writeText(r.file!).catch(() => {})}><Icon name="copy" size={11} />{r.file}</button>{/if}
+                  <p class="when">{ago(Number(r.at))} · {duration(Number(r.ms))}{r.scheduled ? tr(' · pelo intervalo', ' · by interval') : ''}</p>
+                  {#if r.file}<button class="file" title={tr('Copiar o caminho', 'Copy the path')} onclick={() => navigator.clipboard?.writeText(r.file!).catch(() => {})}><Icon name="copy" size={11} />{r.file}</button>{/if}
                 </div>
               </li>
             {/each}
@@ -408,7 +409,7 @@
     {:else}
       <div class="pick-one">
         <Icon name="history" size={20} />
-        <p>Escolha uma tarefa para ver as últimas execuções.</p>
+        <p>{tr('Escolha uma tarefa para ver as últimas execuções.', 'Choose a task to see its latest runs.')}</p>
       </div>
     {/if}
   </section>

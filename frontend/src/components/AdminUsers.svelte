@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { app, type SessionsTab } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
   import type { UserList } from '../lib/generated/UserList';
@@ -79,12 +80,12 @@
   const roleNames = $derived((list?.users ?? []).filter((u) => !u.canLogin).map(keyOf));
 
   const SCOPE: Record<string, string> = {
-    server: 'Servidor inteiro',
-    database: 'Banco',
-    schema: 'Esquema',
-    table: 'Tabela',
-    owner: 'Dono de',
-    role: 'Papel',
+    server: tr('Servidor inteiro', 'Entire server'),
+    database: tr('Banco', 'Database'),
+    schema: tr('Esquema', 'Schema'),
+    table: tr('Tabela', 'Table'),
+    owner: tr('Dono de', 'Owner of'),
+    role: tr('Papel', 'Role'),
   };
   const ORDER = ['server', 'database', 'schema', 'table'];
   const grouped = $derived.by(() => {
@@ -109,7 +110,7 @@
         sql: plan.statements.join(';\n') + ';',
         buttons: [
           {
-            label: readOnly ? 'Conexão somente leitura' : 'Executar',
+            label: readOnly ? tr('Conexão somente leitura', 'Read-only connection') : tr('Executar', 'Run'),
             tone: change.action === 'drop' || (change.action === 'grant' && change.revoke) ? 'danger' : 'primary',
             action: async () => {
               if (readOnly) return;
@@ -148,16 +149,16 @@
   const SCOPES = $derived(
     dialect === 'postgres'
       ? [
-          ['table', 'Uma tabela ou view'],
-          ['schema_tables', 'Todas as tabelas de um esquema'],
-          ['schema_sequences', 'Todas as sequências de um esquema'],
-          ['schema', 'O esquema (entrar e criar nele)'],
-          ['database', 'O banco (conectar, criar esquemas)'],
+          ['table', tr('Uma tabela ou view', 'A table or view')],
+          ['schema_tables', tr('Todas as tabelas de um esquema', 'All tables in a schema')],
+          ['schema_sequences', tr('Todas as sequências de um esquema', 'All sequences in a schema')],
+          ['schema', tr('O esquema (entrar e criar nele)', 'The schema (enter it and create in it)')],
+          ['database', tr('O banco (conectar, criar esquemas)', 'The database (connect, create schemas)')],
         ]
       : [
-          ['table', 'Uma tabela'],
-          ['database', 'Um banco inteiro'],
-          ['server', 'O servidor inteiro'],
+          ['table', tr('Uma tabela', 'A table')],
+          ['database', tr('Um banco inteiro', 'An entire database')],
+          ['server', tr('O servidor inteiro', 'The entire server')],
         ],
   );
   function choices(scope: string): string[] {
@@ -204,47 +205,47 @@
       const who = hasHost ? `${f.name}@${host}` : f.name;
       void apply(
         { action: 'create', name: f.name.trim(), host, password: f.password || null, login: f.login, options: f.options },
-        f.login ? `Criar a conta ${who}?` : `Criar o papel ${who}?`,
+        f.login ? tr(`Criar a conta ${who}?`, `Create the account ${who}?`) : tr(`Criar o papel ${who}?`, `Create the role ${who}?`),
         f.login
-          ? `${f.password ? 'A senha vai no comando, mas aparece escondida aqui e no histórico.' : 'Sem senha: confira se o servidor aceita entrar assim.'} Depois dê as permissões que ela precisa.`
-          : 'Um papel junta permissões. Dê permissões a ele e depois coloque as contas nele.',
-        f.login ? `Conta ${who} criada.` : `Papel ${who} criado.`,
+          ? tr(`${f.password ? 'A senha vai no comando, mas aparece escondida aqui e no histórico.' : 'Sem senha: confira se o servidor aceita entrar assim.'} Depois dê as permissões que ela precisa.`, `${f.password ? 'The password goes in the command, but it is hidden here and in the history.' : 'No password: check that the server accepts logging in this way.'} Then grant the permissions it needs.`)
+          : tr('Um papel junta permissões. Dê permissões a ele e depois coloque as contas nele.', 'A role bundles permissions. Grant permissions to it and then add the accounts to it.'),
+        f.login ? tr(`Conta ${who} criada.`, `Account ${who} created.`) : tr(`Papel ${who} criado.`, `Role ${who} created.`),
         () => (selected = hasHost ? `${f.name.trim()}@${host}` : f.name.trim()),
       );
     } else if (f.kind === 'password' && u) {
       if (f.password !== f.again) {
-        formError = 'As duas senhas não batem.';
+        formError = tr('As duas senhas não batem.', "The two passwords don't match.");
         return;
       }
       void apply(
         { action: 'password', name: u.name, host: u.host, password: f.password },
-        `Trocar a senha de ${keyOf(u)}?`,
-        'Quem usa esta conta vai precisar da senha nova na próxima vez que entrar. Quem já está conectado continua.',
-        `Senha de ${keyOf(u)} trocada.`,
+        tr(`Trocar a senha de ${keyOf(u)}?`, `Change the password of ${keyOf(u)}?`),
+        tr('Quem usa esta conta vai precisar da senha nova na próxima vez que entrar. Quem já está conectado continua.', 'Whoever uses this account will need the new password the next time they log in. Anyone already connected stays connected.'),
+        tr(`Senha de ${keyOf(u)} trocada.`, `Password of ${keyOf(u)} changed.`),
       );
     } else if (f.kind === 'grant' && u) {
       if (f.scope !== 'server' && !f.object.trim()) {
-        formError = f.scope === 'table' ? 'Escolha a tabela, como esquema.tabela.' : 'Escolha onde vale a permissão.';
+        formError = f.scope === 'table' ? tr('Escolha a tabela, como esquema.tabela.', 'Choose the table, as schema.table.') : tr('Escolha onde vale a permissão.', 'Choose where the permission applies.');
         return;
       }
       void apply(
         { action: 'grant', name: u.name, host: u.host, privileges: f.privileges, scope: f.scope, object: f.object.trim(), grantable: f.grantable, revoke: false },
-        `Dar permissão a ${keyOf(u)}?`,
-        `${f.privileges.join(', ')} em ${f.scope === 'server' ? 'todo o servidor' : f.object}.${f.grantable ? ' Ela também vai poder repassar essas permissões.' : ''}`,
-        `Permissão dada a ${keyOf(u)}.`,
+        tr(`Dar permissão a ${keyOf(u)}?`, `Grant permission to ${keyOf(u)}?`),
+        `${f.privileges.join(', ')} em ${f.scope === 'server' ? tr('todo o servidor', 'the entire server') : f.object}.${f.grantable ? tr(' Ela também vai poder repassar essas permissões.', ' It will also be able to pass these permissions on.') : ''}`,
+        tr(`Permissão dada a ${keyOf(u)}.`, `Permission granted to ${keyOf(u)}.`),
       );
     } else if (f.kind === 'role' && u) {
       if (!f.role) {
-        formError = 'Escolha o papel.';
+        formError = tr('Escolha o papel.', 'Choose the role.');
         return;
       }
       void apply(
         { action: 'role', name: u.name, host: u.host, role: f.role, revoke: false },
-        `Colocar ${keyOf(u)} no papel ${f.role}?`,
+        tr(`Colocar ${keyOf(u)} no papel ${f.role}?`, `Add ${keyOf(u)} to the role ${f.role}?`),
         dialect === 'mysql'
-          ? 'No MySQL o papel só vale depois de ativado (SET ROLE ou papel padrão da conta).'
-          : 'A conta passa a ter tudo o que o papel pode.',
-        `${keyOf(u)} agora está em ${f.role}.`,
+          ? tr('No MySQL o papel só vale depois de ativado (SET ROLE ou papel padrão da conta).', "In MySQL the role only applies once it is activated (SET ROLE or the account's default role).")
+          : tr('A conta passa a ter tudo o que o papel pode.', 'The account gets everything the role can do.'),
+        tr(`${keyOf(u)} agora está em ${f.role}.`, `${keyOf(u)} is now in ${f.role}.`),
       );
     }
   }
@@ -255,9 +256,9 @@
     const scope = p.scope === 'schema' && dialect !== 'postgres' ? 'database' : p.scope;
     void apply(
       { action: 'grant', name: u.name, host: u.host, privileges: p.privileges, scope, object: p.object, grantable: false, revoke: true },
-      `Tirar estas permissões de ${keyOf(u)}?`,
-      `${p.privileges.join(', ')} em ${p.object || 'todo o servidor'}. O que já está rodando com elas termina normalmente.`,
-      'Permissões tiradas.',
+      tr(`Tirar estas permissões de ${keyOf(u)}?`, `Remove these permissions from ${keyOf(u)}?`),
+      tr(`${p.privileges.join(', ')} em ${p.object || 'todo o servidor'}. O que já está rodando com elas termina normalmente.`, `${p.privileges.join(', ')} on ${p.object || 'the entire server'}. Whatever is already running with them finishes normally.`),
+      tr('Permissões tiradas.', 'Permissions removed.'),
     );
   }
   function leaveRole(role: string) {
@@ -265,9 +266,9 @@
     if (!u) return;
     void apply(
       { action: 'role', name: u.name, host: u.host, role, revoke: true },
-      `Tirar ${keyOf(u)} do papel ${role}?`,
-      'A conta perde o que vinha do papel.',
-      `${keyOf(u)} saiu de ${role}.`,
+      tr(`Tirar ${keyOf(u)} do papel ${role}?`, `Remove ${keyOf(u)} from the role ${role}?`),
+      tr('A conta perde o que vinha do papel.', 'The account loses what came from the role.'),
+      tr(`${keyOf(u)} saiu de ${role}.`, `${keyOf(u)} left ${role}.`),
     );
   }
   function drop() {
@@ -275,13 +276,13 @@
     if (!u) return;
     void apply(
       { action: 'drop', name: u.name, host: u.host },
-      `Apagar ${u.canLogin ? 'a conta' : 'o papel'} ${keyOf(u)}?`,
+      tr(`Apagar ${u.canLogin ? 'a conta' : 'o papel'} ${keyOf(u)}?`, `Delete ${u.canLogin ? 'the account' : 'the role'} ${keyOf(u)}?`),
       u.current
-        ? 'É a conta que esta conexão usa. Depois de apagada, você não consegue mais entrar com ela.'
+        ? tr('É a conta que esta conexão usa. Depois de apagada, você não consegue mais entrar com ela.', 'This is the account this connection uses. Once it is deleted, you can no longer log in with it.')
         : dialect === 'postgres'
-          ? 'O PostgreSQL recusa se ela for dona de objetos ou tiver permissões em outros bancos. Nesse caso, passe os objetos para outra conta antes.'
-          : 'Quem estiver conectado com ela continua até sair, mas não entra de novo.',
-      `${keyOf(u)} apagada.`,
+          ? tr('O PostgreSQL recusa se ela for dona de objetos ou tiver permissões em outros bancos. Nesse caso, passe os objetos para outra conta antes.', 'PostgreSQL refuses if it owns objects or has permissions in other databases. In that case, transfer the objects to another account first.')
+          : tr('Quem estiver conectado com ela continua até sair, mas não entra de novo.', "Anyone connected with it stays until they leave, but can't log in again."),
+      tr(`${keyOf(u)} apagada.`, `${keyOf(u)} deleted.`),
       () => (selected = null),
     );
   }
@@ -292,7 +293,7 @@
 
 <div class="users">
   {#if dialect === 'sqlite'}
-    <div class="empty"><p>O SQLite não tem usuários: quem pode abrir o arquivo pode tudo.</p></div>
+    <div class="empty"><p>{tr('O SQLite não tem usuários: quem pode abrir o arquivo pode tudo.', 'SQLite has no users: whoever can open the file can do everything.')}</p></div>
   {:else if error}
     <div class="empty err"><Icon name="warn" size={16} /><p>{error}</p></div>
   {:else if !list}
@@ -300,14 +301,14 @@
   {:else}
     <aside>
       <div class="tools">
-        <input class="input" placeholder="Procurar conta ou papel…" bind:value={filter} aria-label="Procurar contas" />
+        <input class="input" placeholder={tr('Procurar conta ou papel…', 'Search account or role…')} bind:value={filter} aria-label={tr('Procurar contas', 'Search accounts')} />
         {#if !readOnly}
-          <button class="btn primary icon" title="Nova conta ou papel" aria-label="Nova conta ou papel" onclick={() => open({ kind: 'create', name: '', host: '%', password: '', login: true, options: [] })}><Icon name="plus" size={15} /></button>
+          <button class="btn primary icon" title={tr('Nova conta ou papel', 'New account or role')} aria-label={tr('Nova conta ou papel', 'New account or role')} onclick={() => open({ kind: 'create', name: '', host: '%', password: '', login: true, options: [] })}><Icon name="plus" size={15} /></button>
         {/if}
       </div>
       {#if list.note}<p class="note"><Icon name="info" size={13} />{list.note}</p>{/if}
       <div class="list scroll-thin">
-        {#each [['Contas', accounts], ['Papéis', roles]] as [label, items] (label)}
+        {#each [[tr('Contas', 'Accounts'), accounts], [tr('Papéis', 'Roles'), roles]] as [label, items] (label)}
           {#if (items as DbUser[]).length}
             <h4>{label} <span>{(items as DbUser[]).length}</span></h4>
             {#each items as DbUser[] as u (keyOf(u))}
@@ -316,15 +317,15 @@
                 <span class="nm">
                   <b>{u.name}</b>{#if u.host}<span class="host">@{u.host}</span>{/if}
                   <small>
-                    {#if u.current}<em>você</em>{/if}
-                    {#if u.superuser}superusuário{:else if u.memberOf.length}em {u.memberOf.join(', ')}{:else if !u.canLogin}papel{:else}conta{/if}
+                    {#if u.current}<em>{tr('você', 'you')}</em>{/if}
+                    {#if u.superuser}{tr('superusuário', 'superuser')}{:else if u.memberOf.length}{tr('em', 'in')} {u.memberOf.join(', ')}{:else if !u.canLogin}{tr('papel', 'role')}{:else}{tr('conta', 'account')}{/if}
                   </small>
                 </span>
               </button>
             {/each}
           {/if}
         {/each}
-        {#if shown.length === 0}<p class="none">Ninguém com esse nome.</p>{/if}
+        {#if shown.length === 0}<p class="none">{tr('Ninguém com esse nome.', 'Nobody with that name.')}</p>{/if}
       </div>
     </aside>
 
@@ -336,45 +337,45 @@
           <div class="hd">
             <h3>{u.name}{#if u.host}<span class="host">@{u.host}</span>{/if}</h3>
             <div class="chips">
-              <span class="chip">{u.canLogin ? 'pode entrar' : 'papel, não entra'}</span>
-              {#if u.superuser}<span class="chip su">superusuário: pode tudo</span>{/if}
-              {#if u.current}<span class="chip me">conta desta conexão</span>{/if}
+              <span class="chip">{u.canLogin ? tr('pode entrar', 'can log in') : tr('papel, não entra', "role, can't log in")}</span>
+              {#if u.superuser}<span class="chip su">{tr('superusuário: pode tudo', 'superuser: can do everything')}</span>{/if}
+              {#if u.current}<span class="chip me">{tr('conta desta conexão', "this connection's account")}</span>{/if}
               {#each u.flags as f (f)}<span class="chip">{f}</span>{/each}
             </div>
             {#if u.comment}<p class="comment">{u.comment}</p>{/if}
           </div>
           {#if !readOnly && !list.limited}
             <div class="hacts">
-              {#if u.canLogin}<button class="btn" onclick={() => open({ kind: 'password', password: '', again: '' })}><Icon name="key" size={14} />Trocar senha</button>{/if}
-              <button class="btn" onclick={() => open({ kind: 'grant', scope: 'table', object: '', privileges: ['SELECT'], grantable: false })}><Icon name="plus" size={14} />Dar permissão</button>
-              <button class="btn icon ghost danger" title="Apagar" aria-label="Apagar {keyOf(u)}" onclick={drop}><Icon name="trash" size={15} /></button>
+              {#if u.canLogin}<button class="btn" onclick={() => open({ kind: 'password', password: '', again: '' })}><Icon name="key" size={14} />{tr('Trocar senha', 'Change password')}</button>{/if}
+              <button class="btn" onclick={() => open({ kind: 'grant', scope: 'table', object: '', privileges: ['SELECT'], grantable: false })}><Icon name="plus" size={14} />{tr('Dar permissão', 'Grant permission')}</button>
+              <button class="btn icon ghost danger" title={tr('Apagar', 'Delete')} aria-label={tr(`Apagar ${keyOf(u)}`, `Delete ${keyOf(u)}`)} onclick={drop}><Icon name="trash" size={15} /></button>
             </div>
           {/if}
         </header>
 
         <div class="block">
-          <h5>Papéis</h5>
+          <h5>{tr('Papéis', 'Roles')}</h5>
           <div class="chips">
             {#each u.memberOf as r (r)}
               <span class="chip role">
                 {r}
-                {#if !readOnly && !list.limited}<button class="x" aria-label="Tirar do papel {r}" title="Tirar do papel" onclick={() => leaveRole(r)}><Icon name="close" size={11} /></button>{/if}
+                {#if !readOnly && !list.limited}<button class="x" aria-label={tr(`Tirar do papel ${r}`, `Remove from the role ${r}`)} title={tr('Tirar do papel', 'Remove from the role')} onclick={() => leaveRole(r)}><Icon name="close" size={11} /></button>{/if}
               </span>
             {:else}
-              <span class="muted">Não está em nenhum papel.</span>
+              <span class="muted">{tr('Não está em nenhum papel.', 'Not in any role.')}</span>
             {/each}
             {#if !readOnly && !list.limited && roleNames.some((r) => r !== keyOf(u) && !u.memberOf.includes(r))}
-              <button class="btn sm ghost" onclick={() => open({ kind: 'role', role: '' })}><Icon name="plus" size={12} />Colocar em papel</button>
+              <button class="btn sm ghost" onclick={() => open({ kind: 'role', role: '' })}><Icon name="plus" size={12} />{tr('Colocar em papel', 'Add to role')}</button>
             {/if}
           </div>
         </div>
 
         <div class="block">
-          <h5>Permissões {#if privLoading}<span class="spin sm"></span>{/if}</h5>
+          <h5>{tr('Permissões', 'Permissions')} {#if privLoading}<span class="spin sm"></span>{/if}</h5>
           {#if privError}
             <p class="err"><Icon name="warn" size={14} />{privError}</p>
           {:else if privs && grouped.length === 0}
-            <p class="muted">{u.superuser ? 'Como superusuário, não precisa de permissões: pode tudo.' : 'Nenhuma permissão dada diretamente a esta conta.'}{#if u.memberOf.length} O que vem dos papéis aparece no papel.{/if}</p>
+            <p class="muted">{u.superuser ? tr('Como superusuário, não precisa de permissões: pode tudo.', 'As a superuser, it needs no permissions: it can do everything.') : tr('Nenhuma permissão dada diretamente a esta conta.', 'No permissions granted directly to this account.')}{#if u.memberOf.length} {tr('O que vem dos papéis aparece no papel.', 'What comes from roles appears on the role.')}{/if}</p>
           {:else}
             {#each grouped as g (g.scope)}
               <div class="scope">
@@ -382,13 +383,13 @@
                 <ul>
                   {#each g.items as p, i (p.object + i)}
                     <li>
-                      <span class="obj mono">{p.object || 'tudo'}</span>
+                      <span class="obj mono">{p.object || tr('tudo', 'everything')}</span>
                       <span class="pv">
                         {#each p.privileges as x (x)}<span class="pchip" class:w={!READ.includes(x)}>{x}</span>{/each}
-                        {#if p.grantable}<span class="grant" title="Pode repassar a outras contas">pode repassar</span>{/if}
+                        {#if p.grantable}<span class="grant" title={tr('Pode repassar a outras contas', 'Can pass it on to other accounts')}>{tr('pode repassar', 'can pass it on')}</span>{/if}
                       </span>
                       {#if !readOnly && !list.limited && !(p.privileges.length === 1 && p.privileges[0] === 'USAGE' && dialect === 'mysql')}
-                        <button class="btn icon ghost sm danger" title="Tirar" aria-label="Tirar permissões em {p.object || 'tudo'}" onclick={() => revoke(p)}><Icon name="close" size={13} /></button>
+                        <button class="btn icon ghost sm danger" title={tr('Tirar', 'Remove')} aria-label={tr(`Tirar permissões em ${p.object || 'tudo'}`, `Remove permissions on ${p.object || 'everything'}`)} onclick={() => revoke(p)}><Icon name="close" size={13} /></button>
                       {/if}
                     </li>
                   {/each}
@@ -398,13 +399,13 @@
           {/if}
           {#if owned.length}
             <div class="scope">
-              <span class="sl">Dono de</span>
+              <span class="sl">{tr('Dono de', 'Owner of')}</span>
               <p class="owned mono">{owned.map((o) => o.object).join(', ')}</p>
             </div>
           {/if}
         </div>
       {:else}
-        <div class="empty"><p>Escolha uma conta à esquerda.</p></div>
+        <div class="empty"><p>{tr('Escolha uma conta à esquerda.', 'Choose an account on the left.')}</p></div>
       {/if}
     </section>
   {/if}
@@ -414,42 +415,42 @@
   <div class="modal-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && (form = null)} onkeydown={(e) => e.key === 'Escape' && (form = null)}>
     <form class="modal" style:--w="460px" onsubmit={submit}>
       {#if form.kind === 'create'}
-        <h3>Nova conta ou papel</h3>
-        <div class="seg" role="radiogroup" aria-label="Tipo">
-          <button type="button" role="radio" aria-checked={form.login} class:on={form.login} onclick={() => form?.kind === 'create' && (form.login = true)}><Icon name="user" size={14} />Conta que entra</button>
-          <button type="button" role="radio" aria-checked={!form.login} class:on={!form.login} onclick={() => form?.kind === 'create' && (form.login = false)}><Icon name="users" size={14} />Papel</button>
+        <h3>{tr('Nova conta ou papel', 'New account or role')}</h3>
+        <div class="seg" role="radiogroup" aria-label={tr('Tipo', 'Type')}>
+          <button type="button" role="radio" aria-checked={form.login} class:on={form.login} onclick={() => form?.kind === 'create' && (form.login = true)}><Icon name="user" size={14} />{tr('Conta que entra', 'Account that logs in')}</button>
+          <button type="button" role="radio" aria-checked={!form.login} class:on={!form.login} onclick={() => form?.kind === 'create' && (form.login = false)}><Icon name="users" size={14} />{tr('Papel', 'Role')}</button>
         </div>
         <div class="row2">
-          <label class="f">Nome<input class="input" bind:value={form.name} required autocomplete="off" spellcheck="false" /></label>
-          {#if hasHost}<label class="f host">De onde entra<input class="input mono" bind:value={form.host} placeholder="%" spellcheck="false" /></label>{/if}
+          <label class="f">{tr('Nome', 'Name')}<input class="input" bind:value={form.name} required autocomplete="off" spellcheck="false" /></label>
+          {#if hasHost}<label class="f host">{tr('De onde entra', 'Where it logs in from')}<input class="input mono" bind:value={form.host} placeholder="%" spellcheck="false" /></label>{/if}
         </div>
-        {#if hasHost}<p class="hint">% aceita de qualquer lugar; localhost só da própria máquina do servidor.</p>{/if}
+        {#if hasHost}<p class="hint">{tr('% aceita de qualquer lugar; localhost só da própria máquina do servidor.', '% accepts any place; localhost only the server machine itself.')}</p>{/if}
         {#if form.login}
-          <label class="f">Senha<input class="input" type="password" bind:value={form.password} autocomplete="new-password" /></label>
+          <label class="f">{tr('Senha', 'Password')}<input class="input" type="password" bind:value={form.password} autocomplete="new-password" /></label>
         {/if}
         {#if dialect === 'postgres'}
           <div class="opts">
-            {#each [['CREATEDB', 'Pode criar bancos'], ['CREATEROLE', 'Pode criar contas'], ['REPLICATION', 'Replicação'], ['BYPASSRLS', 'Ignora segurança por linha']] as [k, l] (k)}
+            {#each [['CREATEDB', tr('Pode criar bancos', 'Can create databases')], ['CREATEROLE', tr('Pode criar contas', 'Can create accounts')], ['REPLICATION', tr('Replicação', 'Replication')], ['BYPASSRLS', tr('Ignora segurança por linha', 'Bypasses row-level security')]] as [k, l] (k)}
               <label class="ck"><input type="checkbox" checked={form.options.includes(k)} onchange={(e) => form?.kind === 'create' && (form.options = e.currentTarget.checked ? [...form.options, k] : form.options.filter((x) => x !== k))} />{l}</label>
             {/each}
           </div>
         {/if}
       {:else if form.kind === 'password'}
-        <h3>Trocar a senha de {current ? keyOf(current) : ''}</h3>
-        <label class="f">Senha nova<input class="input" type="password" bind:value={form.password} required autocomplete="new-password" /></label>
-        <label class="f">De novo<input class="input" type="password" bind:value={form.again} required autocomplete="new-password" /></label>
+        <h3>{tr('Trocar a senha de', 'Change the password of')} {current ? keyOf(current) : ''}</h3>
+        <label class="f">{tr('Senha nova', 'New password')}<input class="input" type="password" bind:value={form.password} required autocomplete="new-password" /></label>
+        <label class="f">{tr('De novo', 'Again')}<input class="input" type="password" bind:value={form.again} required autocomplete="new-password" /></label>
       {:else if form.kind === 'grant'}
         {@const f = form}
-        <h3>Dar permissão a {current ? keyOf(current) : ''}</h3>
+        <h3>{tr('Dar permissão a', 'Grant permission to')} {current ? keyOf(current) : ''}</h3>
         <label class="f">
-          Onde vale
+          {tr('Onde vale', 'Where it applies')}
           <select class="input" bind:value={f.scope} onchange={() => { f.object = defaultObject(f.scope); f.privileges = f.privileges.filter((x) => choices(f.scope).includes(x)); if (!f.privileges.length) f.privileges = [choices(f.scope)[0]]; }}>
             {#each SCOPES as [k, l] (k)}<option value={k}>{l}</option>{/each}
           </select>
         </label>
         {#if f.scope !== 'server'}
           <label class="f">
-            {f.scope === 'table' ? 'Tabela (esquema.tabela)' : f.scope === 'database' ? 'Banco' : 'Esquema'}
+            {f.scope === 'table' ? tr('Tabela (esquema.tabela)', 'Table (schema.table)') : f.scope === 'database' ? tr('Banco', 'Database') : tr('Esquema', 'Schema')}
             <input class="input mono" bind:value={f.object} list="admin-objects" spellcheck="false" autocomplete="off" placeholder={f.scope === 'table' ? 'loja.pedidos' : ''} />
             <datalist id="admin-objects">
               {#each f.scope === 'table' ? tableNames : schemaNames as o (o)}<option value={o}></option>{/each}
@@ -458,11 +459,11 @@
         {/if}
         <div class="f">
           <span class="lab">
-            O que pode fazer
+            {tr('O que pode fazer', 'What it can do')}
             <span class="quick">
-              <button type="button" class="link" onclick={() => (f.privileges = choices(f.scope).filter((x) => READ.includes(x)))}>só ler</button>
-              <button type="button" class="link" onclick={() => (f.privileges = choices(f.scope).filter((x) => WRITE.includes(x) || READ.includes(x)))}>ler e escrever</button>
-              <button type="button" class="link" onclick={() => (f.privileges = [...choices(f.scope)])}>tudo</button>
+              <button type="button" class="link" onclick={() => (f.privileges = choices(f.scope).filter((x) => READ.includes(x)))}>{tr('só ler', 'read only')}</button>
+              <button type="button" class="link" onclick={() => (f.privileges = choices(f.scope).filter((x) => WRITE.includes(x) || READ.includes(x)))}>{tr('ler e escrever', 'read and write')}</button>
+              <button type="button" class="link" onclick={() => (f.privileges = [...choices(f.scope)])}>{tr('tudo', 'everything')}</button>
             </span>
           </span>
           <div class="privs">
@@ -473,22 +474,22 @@
             {/each}
           </div>
         </div>
-        <label class="ck"><input type="checkbox" bind:checked={f.grantable} />Também pode repassar a outras contas</label>
+        <label class="ck"><input type="checkbox" bind:checked={f.grantable} />{tr('Também pode repassar a outras contas', 'Can also pass it on to other accounts')}</label>
       {:else if form.kind === 'role'}
         {@const f = form}
-        <h3>Colocar {current ? keyOf(current) : ''} em um papel</h3>
+        <h3>{tr('Colocar', 'Add')} {current ? keyOf(current) : ''} {tr('em um papel', 'to a role')}</h3>
         <label class="f">
-          Papel
+          {tr('Papel', 'Role')}
           <select class="input" bind:value={f.role}>
-            <option value="" disabled>Escolha…</option>
+            <option value="" disabled>{tr('Escolha…', 'Choose…')}</option>
             {#each roleNames.filter((r) => current && r !== keyOf(current) && !current.memberOf.includes(r)) as r (r)}<option value={r}>{r}</option>{/each}
           </select>
         </label>
       {/if}
       {#if formError}<p class="ferr"><Icon name="warn" size={14} />{formError}</p>{/if}
       <div class="mact">
-        <button type="button" class="btn ghost" onclick={() => (form = null)}>Cancelar</button>
-        <button type="submit" class="btn primary">Ver o SQL</button>
+        <button type="button" class="btn ghost" onclick={() => (form = null)}>{tr('Cancelar', 'Cancel')}</button>
+        <button type="submit" class="btn primary">{tr('Ver o SQL', 'See the SQL')}</button>
       </div>
     </form>
   </div>

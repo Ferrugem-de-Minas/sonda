@@ -1,0 +1,232 @@
+# Sonda
+
+[English](README.md) | **Português**
+
+Cliente de banco de dados leve para PostgreSQL, MySQL/MariaDB, ClickHouse e SQLite.
+App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
+
+A interface segue o idioma do sistema: português ou inglês.
+
+## O que já faz
+
+- Conexões salvas com cor, modo somente leitura, SSL e colar URL
+  (`postgres://…`, `mysql://…`, `clickhouse://…` ou `https://…:8443`, caminho
+  de arquivo SQLite).
+- Túnel SSH por senha ou chave privada. A chave do servidor SSH fica guardada
+  na primeira conexão; se ela mudar, o Sonda recusa conectar.
+- Árvore de objetos: esquemas, tabelas, tabelas particionadas, views, views
+  materializadas, dicionários do ClickHouse, funções, procedures e sequências,
+  com contagem estimada. Pelo menu: gerar SELECT, INSERT, UPDATE, DELETE e
+  DDL; renomear, esvaziar e excluir, sempre mostrando o SQL antes.
+- Aba de tabela: dados com filtro `WHERE` e `ORDER BY`, colunas, índices,
+  restrições e DDL.
+- Edição na grade (PostgreSQL, MySQL e SQLite): editar células, incluir,
+  duplicar e excluir linhas, ver o SQL antes de salvar. Tudo vai numa
+  transação, e nada é salvo se um comando mudar zero ou mais de uma linha.
+  Usa a chave primária, ou um índice único de colunas não nulas.
+- Grade: ordenar pelo cabeçalho no banco, filtrar pelo valor da célula, abrir
+  a linha da chave estrangeira, ver um registro por vez, soma, média, mínimo e
+  máximo da seleção, copiar como CSV, JSON, SQL INSERT ou Markdown.
+- Editor SQL (CodeMirror 6): executa o comando sob o cursor (Ctrl+Enter), a
+  seleção ou o script inteiro (Ctrl+Shift+Enter), autocompleta tabelas e
+  colunas do esquema escolhido, sublinha o ponto do erro e guarda histórico.
+  Formata o SQL (Ctrl+Shift+F), abre e salva arquivos `.sql` (Ctrl+O, Ctrl+S),
+  pergunta o valor de variáveis `:nome` e `${nome}` e tem modelos de código
+  (`sel`, `join`, `upd`, `cte`…).
+- Transações: modo automático ou manual por editor. No manual, as alterações
+  esperam Confirmar ou Desfazer, e o Sonda avisa antes de fechar a aba.
+- Plano de execução (Ctrl+E): no PostgreSQL vira uma árvore com o tempo de
+  cada etapa e a mais lenta em destaque; MySQL, SQLite e ClickHouse também.
+- Sessões do servidor: lista quem está conectado e o que está rodando, com
+  cancelar consulta e encerrar sessão (PostgreSQL, MySQL e ClickHouse).
+- Exporta o resultado completo, não só as linhas na tela, em CSV, TSV, JSON,
+  SQL INSERT ou Markdown.
+- Cancela consultas em andamento (PostgreSQL, MySQL e ClickHouse).
+- Editor de estrutura: criar e alterar tabelas, colunas, índices, chaves
+  primárias e estrangeiras nos quatro bancos, com o SQL na tela antes de
+  aplicar.
+- Importar CSV, JSON (lista de objetos ou um por linha) e planilhas
+  (.xlsx, .xls, .ods, escolhendo a aba). No CSV, descobre separador e codificação, adivinha os tipos (decimal
+  com vírgula e data dd/mm/aaaa inclusive), cria a tabela ou grava numa que
+  já existe, tudo numa transação.
+- Copiar tabelas entre conexões, também entre bancos diferentes: colunas,
+  chave primária, índices e dados.
+- Exportar também em Excel (.xlsx), HTML, XML e Parquet (inteiros, datas e
+  booleanos com tipo; decimais como texto, sem perder casas).
+- Diagrama de tabelas de um esquema, com as ligações das chaves
+  estrangeiras, zoom, busca, posições guardadas e exportação em PNG ou SVG.
+  Dá para criar uma chave estrangeira arrastando de uma coluna até a coluna
+  que ela referencia, e excluir uma com o botão direito na ligação; o SQL
+  aparece antes de aplicar.
+- Administração por conexão: painel do servidor ao vivo, sessões, quem trava
+  quem, contas e papéis, permissões, troca de senha, e backup em `.sql` que
+  restaura no mesmo banco, tudo ou nada.
+- Visualizadores ao lado da grade (Shift+Enter numa célula): JSON em árvore,
+  imagem, mapa para geometrias (WKB/EWKB do MySQL e PostGIS, WKT, GeoJSON),
+  texto e hexadecimal. O fundo do OpenStreetMap é opcional e só baixa
+  quando ligado.
+- Colunas da grade: esconder, fixar à esquerda e agrupar com contagens e
+  somas.
+- Buscar no banco (Ctrl+Shift+F): nomes de tabelas, views, funções,
+  triggers e colunas em todos os esquemas, sem ligar para maiúsculas e
+  acentos, com `*` para juntar partes; ou um texto dentro das tabelas de um
+  esquema, mostrando em quais aparece e em quantas linhas, e abrindo a tabela
+  já filtrada.
+- A árvore também mostra triggers e extensões do PostgreSQL, eventos
+  agendados do MySQL e as contas do servidor.
+- Scripts salvos: o que você digita no editor SQL vira um arquivo `.sql`
+  numa pasta por conexão, salvo enquanto você digita, e os scripts abertos
+  voltam quando o Sonda abre de novo. O painel Scripts lista, renomeia, move
+  entre pastas, marca favoritos e exclui. Tabelas e views também podem ir
+  para os Favoritos de cada conexão na árvore.
+- Tarefas: uma exportação de consulta, um backup ou uma cópia entre
+  conexões fica guardada com as escolhas feitas, roda de novo com um clique
+  e mostra o histórico das últimas execuções. Com intervalo, roda sozinha
+  enquanto o Sonda estiver aberto. O nome do arquivo aceita `{data}` e
+  `{hora}`.
+- Comparar: dois esquemas (tabelas, colunas, chaves e índices), na mesma
+  conexão ou em outra, com o SQL que deixa o destino igual à origem; ou as
+  linhas de uma tabela nos dois lugares, casadas pela chave primária, com as
+  diferenças lado a lado e o SQL de sincronização. O SQL abre no editor e só
+  roda quando você mandar.
+- Assistente (Ctrl+J ou "Assistente" no topo): conversa sobre o banco aberto,
+  usando o Claude Code instalado no seu computador, com a conta em que você
+  entrou nele; o uso conta no limite do seu plano e o Sonda nunca vê o login.
+  Cada conexão tem um "conhecimento": pastas (por exemplo, o código que carrega
+  o banco) e notas que a IA lê. Ela também consulta o banco por um servidor do
+  próprio Sonda que só lê: comandos que alteram são recusados e, no PostgreSQL
+  e no MySQL, cada consulta roda numa transação só de leitura. No editor, uma
+  linha `@ai o que você quer` com Ctrl+Enter vira o SQL; o botão "IA" manda o
+  comando sob o cursor para a conversa, e um erro tem "Explicar com a IA".
+- Depurador de PL/pgSQL: no menu de uma função ou procedimento, "Depurar…".
+  Você dá os argumentos, a função roda e para na primeira linha; daí dá para
+  passar linha a linha (F10), entrar em outra função (F11), continuar até uma
+  parada (F5), marcar paradas clicando no número da linha, ver e trocar o
+  valor das variáveis e acompanhar a pilha. Por padrão a função roda numa
+  transação desfeita no fim.
+- Aparência: oito temas (Noite, Dia, Grafite, Floresta, Ameixa, Papel, Areia e
+  Alto contraste) ou automático pelo sistema, tamanho do texto do editor e da
+  grade e densidade das linhas, em Ctrl+, ou na engrenagem.
+
+## Rodar em desenvolvimento
+
+Pré-requisitos: Rust estável, Node 22 e, no Linux, `libwebkit2gtk-4.1-dev`,
+`librsvg2-dev` e `libayatana-appindicator3-dev`.
+
+```sh
+npm ci --prefix frontend
+node frontend/node_modules/@tauri-apps/cli/tauri.js dev
+```
+
+Também existe um modo navegador, útil para depurar a interface. Ele só
+escuta em 127.0.0.1 e recusa pedidos de outras origens:
+
+```sh
+npm run build --prefix frontend
+cargo run -p sonda-server -- --dist frontend/dist
+# abre http://127.0.0.1:7878
+```
+
+O protótipo com dados de exemplo, sem banco nenhum, sai de
+`npm run build:demo --prefix frontend` (pasta `frontend/dist-demo`).
+
+## Gerar instaladores
+
+```sh
+node frontend/node_modules/@tauri-apps/cli/tauri.js build
+```
+
+## Versões e atualização automática
+
+Cada push na `main` roda o workflow `.github/workflows/ci.yml`, que testa, compila, assina e
+publica uma versão nova para Linux (`.AppImage` e `.deb`) em
+[Releases](https://github.com/Ferrugem-de-Minas/sonda/releases). Mudanças só em documentação não
+geram versão.
+
+O app instalado procura versão nova ao abrir e a cada 5 minutos, baixa em segundo plano e pergunta
+antes de reiniciar. Prefira o **AppImage**: ele se atualiza sem pedir senha. O `.deb` pede a senha
+do computador a cada atualização.
+
+O número da versão é o `<maior>.<menor>` do `tauri.conf.json` mais o número da execução do workflow.
+
+## Testes
+
+```sh
+cargo test -p sonda-core --lib     # divisão de scripts, aspas, paginação
+docker compose -f dev/docker-compose.yml up -d --wait   # inclui um servidor SSH na porta 52222
+SONDA_TEST_DATABASES=1 cargo test -p sonda-core --test databases -- --test-threads=1
+```
+
+Os bancos de teste (PostgreSQL 16 e 12, MySQL 8.4, ClickHouse 24.8) sobem com dados
+incômodos de propósito: esquema com espaço e acento, tabela chamada
+`Tabela "Estranha"`, `citext`, `money`, intervalos, faixas, inteiros acima de
+2^53, `BIGINT UNSIGNED` no máximo, tabela particionada, um milhão de linhas
+para paginação; no ClickHouse, `UInt64` e `Int128` nos extremos, `nan`, `Map`,
+`Tuple`, `Enum8`, `DateTime64` com fuso, dicionário, view materializada e
+banco com espaço no nome. O teste de SQLite roda sempre, porque não precisa de
+servidor.
+
+O depurador tem um teste à parte, que precisa de um PostgreSQL com a extensão
+pldebugger (`shared_preload_libraries = 'plugin_debugger'`) na porta 55434,
+usuário e senha `sonda`, banco `loja`:
+
+```sh
+SONDA_TEST_DEBUGGER=1 cargo test -p sonda-core --test databases debugger_steps -- --test-threads=1
+```
+
+## Estrutura
+
+| Pasta | O que tem |
+|---|---|
+| `crates/core` | Núcleo em Rust: conexões, metadados, execução, divisão de scripts, CSV. Cada banco tem um arquivo em `crates/core/src/driver/` (sqlx para PostgreSQL, MySQL e SQLite; ClickHouse pela interface HTTP), todos com a mesma interface |
+| `frontend/src/lib/generated` | Tipos TypeScript e lista de métodos gerados a partir do Rust com `npm run types`; o CI falha se ficarem desatualizados |
+| `crates/server` | Modo navegador (axum), o mesmo núcleo por HTTP local |
+| `src-tauri` | App de desktop |
+| `frontend` | Interface em Svelte 5 |
+| `dev` | Bancos de teste em Docker e seus dados |
+
+Toda chamada da interface passa por um único ponto (`Service::call`), então
+desktop, modo navegador e protótipo usam o mesmo código de tela.
+
+## Limites conhecidos
+
+- **Senhas salvas** ficam no chaveiro do sistema (Chaves no macOS,
+  Gerenciador de Credenciais no Windows, GNOME Keyring ou KWallet no Linux).
+  Se nenhum chaveiro responder, voltam ao arquivo `connections.json` da pasta
+  de configuração, legível só pelo seu usuário, e a janela da conexão avisa.
+  O modo web (`sonda-server`) só usa o chaveiro com `--keychain`.
+- **Transação aberta no PostgreSQL**: para paginar, o Sonda envolve o
+  `SELECT` em `SELECT * FROM (…) LIMIT`. Se o comando não aceitar esse
+  envelope e você estiver dentro de um `BEGIN`, a tentativa marca a transação
+  como abortada e o próprio comando nem chega a rodar; é preciso dar
+  `ROLLBACK`. Fora de transação não há efeito.
+- **ClickHouse** conecta pela interface HTTP (porta 8123, ou 8443 com HTTPS),
+  não pelo protocolo nativo (9000). Cada aba do editor tem a sua sessão, então
+  `USE` e `SET` valem até fechar a aba ou passar uma hora parada. Valores
+  aparecem no mesmo texto do `clickhouse-client` (arrays como `['a','b']`).
+  Restrições (`CONSTRAINT … CHECK`) aparecem só no DDL.
+- O backup é feito pelo próprio Sonda, em SQL: serve para bancos pequenos e
+  médios e não substitui `pg_dump` ou `mysqldump` em bases grandes. Eventos
+  agendados do MySQL ficam de fora.
+- A busca de texto lê cada tabela inteira no banco; em tabelas muito grandes
+  ela demora, e dá para parar a qualquer momento.
+- O SQLite abre só arquivos que já existem.
+- **Assistente**: precisa do Claude Code instalado e logado (`claude` num
+  terminal). O que vai para o Claude: as perguntas, as consultas mandadas, os
+  nomes de tabelas e colunas, o resultado das consultas que a IA rodar e os
+  arquivos que ela ler nas pastas de conhecimento. Uma senha digitada só para a
+  sessão (não salva) chega ao servidor do assistente num arquivo temporário,
+  legível só pelo seu usuário e apagado ao ser lido.
+- **Depurador** só funciona em servidores PostgreSQL com a extensão
+  pldebugger instalada, `shared_preload_libraries = 'plugin_debugger'` no
+  `postgresql.conf` e `CREATE EXTENSION pldbgapi` no banco, com um usuário
+  superusuário. Quando falta algo, a aba diz o quê. Não funciona em conexões
+  somente leitura, porque a função roda de verdade.
+
+## Licença e créditos
+
+Apache License 2.0 (`LICENSE`). Partes das consultas ao catálogo do
+PostgreSQL e casos de borda da divisão de scripts foram adaptados do
+[DBeaver Community Edition](https://github.com/dbeaver/dbeaver), também
+Apache 2.0. Veja `NOTICE` e `THIRD_PARTY.md`. O Sonda não é um produto do
+DBeaver.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app, type SessionsTab } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
   import type { ServerStats } from '../lib/generated/ServerStats';
@@ -63,8 +64,8 @@
   const values = (key: string) => samples.map((s) => s.v[key] ?? 0);
   const metric = (key: string) => stats?.metrics.find((m) => m.key === key);
 
-  const nf = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
-  const nf0 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+  const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const nf0 = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
   function bytes(n: number) {
     const u = ['B', 'KB', 'MB', 'GB', 'TB'];
     let i = 0;
@@ -77,7 +78,7 @@
   function count(n: number) {
     if (Math.abs(n) >= 1e9) return `${nf.format(n / 1e9)} bi`;
     if (Math.abs(n) >= 1e6) return `${nf.format(n / 1e6)} mi`;
-    if (Math.abs(n) >= 1e4) return `${nf.format(n / 1e3)} mil`;
+    if (Math.abs(n) >= 1e4) return tr(`${nf.format(n / 1e3)} mil`, `${nf.format(n / 1e3)}K`);
     return n < 10 && n % 1 ? nf.format(n) : nf0.format(n);
   }
   const show = (m: Metric, n: number) => (m.unit === 'bytes' ? bytes(n) : m.unit === 'seconds' ? `${nf.format(n)} s` : count(n));
@@ -145,7 +146,7 @@
         <div class="hero" class:alarm>
           <span class="lbl" title={m.label}>{m.label}</span>
           <span class="big mono">
-            {show(m, m.value)}{#if m.key === 'connections' && stats.maxConnections}<small> de {nf0.format(stats.maxConnections)}</small>{/if}
+            {show(m, m.value)}{#if m.key === 'connections' && stats.maxConnections}<small> {tr('de', 'of')} {nf0.format(stats.maxConnections)}</small>{/if}
           </span>
           {#if m.key === 'connections' && stats.maxConnections}
             <span class="meter"><i style:width="{Math.min(100, (m.value / stats.maxConnections) * 100)}%"></i></span>
@@ -153,35 +154,35 @@
             <svg viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path class="a" d={p.area} /><path class="l" d={p.line} /></svg>
           {/if}
           {#if alarm}
-            <button class="btn sm" onclick={() => (tab.view = 'travas')}>Ver quem espera</button>
+            <button class="btn sm" onclick={() => (tab.view = 'travas')}>{tr('Ver quem espera', 'See who is waiting')}</button>
           {/if}
         </div>
       {/each}
       {#if cache}
         {@const p = path(cache.trend, 120, 34, false)}
         <div class="hero" class:warnish={(cache.recent ?? cache.total ?? 1) < 0.9}>
-          <span class="lbl">Leituras do cache</span>
+          <span class="lbl">{tr('Leituras do cache', 'Cache reads')}</span>
           <span class="big mono">{cache.recent != null ? nf.format(cache.recent * 100) : cache.total != null ? nf.format(cache.total * 100) : '—'}<small>%</small></span>
           <svg viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path class="a" d={p.area} /><path class="l" d={p.line} /></svg>
-          {#if cache.total != null}<span class="sub">{nf.format(cache.total * 100)}% desde que o servidor ligou</span>{/if}
+          {#if cache.total != null}<span class="sub">{nf.format(cache.total * 100)}{tr('% desde que o servidor ligou', '% since the server started')}</span>{/if}
         </div>
       {/if}
       {#if stats.uptimeSecs != null}
         <div class="hero">
-          <span class="lbl">No ar há</span>
+          <span class="lbl">{tr('No ar há', 'Up for')}</span>
           <span class="big">{uptime(stats.uptimeSecs)}</span>
           <span class="sub ver" title={stats.version}>{stats.version}</span>
         </div>
       {:else}
         <div class="hero">
-          <span class="lbl">Versão</span>
+          <span class="lbl">{tr('Versão', 'Version')}</span>
           <span class="big ver2">{stats.version}</span>
         </div>
       {/if}
     </section>
 
     {#if rest.length}
-      <h3>Ritmo <span>por segundo, nas últimas leituras</span></h3>
+      <h3>{tr('Ritmo', 'Throughput')} <span>{tr('por segundo, nas últimas leituras', 'per second, over the last readings')}</span></h3>
       <section class="grid">
         {#each rest as m (m.key)}
           {@const pts = m.counter ? rates(m.key) : values(m.key)}
@@ -193,7 +194,7 @@
               <span class="val mono">{now == null ? '…' : show(m, now)}{#if m.counter && now != null}<small>/s</small>{/if}</span>
             </div>
             <svg viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path class="a" d={p.area} /><path class="l" d={p.line} /></svg>
-            {#if m.counter}<span class="sub">{show(m, m.value)} no total</span>{/if}
+            {#if m.counter}<span class="sub">{show(m, m.value)} {tr('no total', 'in total')}</span>{/if}
           </div>
         {/each}
       </section>
@@ -202,7 +203,7 @@
     <div class="cols">
       {#if stats.sizes.length}
         <section class="box">
-          <h3>Espaço <span>{stats.sizes.length} {stats.sizes.length === 1 ? 'item' : 'itens'}</span></h3>
+          <h3>{tr('Espaço', 'Space')} <span>{stats.sizes.length} {stats.sizes.length === 1 ? tr('item', 'item') : tr('itens', 'items')}</span></h3>
           <ul class="sizes">
             {#each stats.sizes as s (s.name)}
               <li>
@@ -217,15 +218,15 @@
       {#if stats.settings.length}
         <section class="box">
           <h3>
-            Configuração
-            <input class="input sm" placeholder="Filtrar…" bind:value={settingFilter} aria-label="Filtrar configurações" />
+            {tr('Configuração', 'Configuration')}
+            <input class="input sm" placeholder={tr('Filtrar…', 'Filter…')} bind:value={settingFilter} aria-label={tr('Filtrar configurações', 'Filter settings')} />
           </h3>
           <dl class="settings">
             {#each settings as [k, v] (k)}
               <dt class="mono">{k}</dt>
               <dd class="mono">{v}</dd>
             {:else}
-              <p class="none">Nada com esse filtro.</p>
+              <p class="none">{tr('Nada com esse filtro.', 'Nothing with this filter.')}</p>
             {/each}
           </dl>
         </section>
@@ -240,11 +241,11 @@
   {/if}
 </div>
 <footer>
-  {#if lastRead}<span>Lido às {lastRead.toLocaleTimeString('pt-BR')}</span>{/if}
+  {#if lastRead}<span>{tr('Lido às', 'Read at')} {lastRead.toLocaleTimeString(locale)}</span>{/if}
   {#if error && stats}<span class="errline"><Icon name="warn" size={13} />{error}</span>{/if}
   <span class="grow"></span>
-  {#if !paused}<span class="live"><i></i>lendo a cada 2 s</span>{/if}
-  <button class="btn sm ghost" onclick={() => (paused = !paused)}>{paused ? 'Retomar' : 'Pausar'}</button>
+  {#if !paused}<span class="live"><i></i>{tr('lendo a cada 2 s', 'reading every 2 s')}</span>{/if}
+  <button class="btn sm ghost" onclick={() => (paused = !paused)}>{paused ? tr('Retomar', 'Resume') : tr('Pausar', 'Pause')}</button>
 </footer>
 
 <style>

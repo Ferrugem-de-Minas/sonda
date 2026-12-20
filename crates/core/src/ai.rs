@@ -126,7 +126,10 @@ impl Store {
                 continue;
             }
             if !Path::new(&f).is_dir() {
-                bail!("A pasta {f} não existe.");
+                bail!(
+                    "{}",
+                    crate::trf!("A pasta {f} não existe.", "The folder {f} doesn't exist.")
+                );
             }
             folders.push(f);
         }
@@ -233,9 +236,13 @@ pub async fn status(config: AiConfig) -> AiStatus {
     let Some(path) = find_claude(&config) else {
         return AiStatus {
             problem: Some(if config.claude_path.is_some() {
-                "O caminho do Claude Code nas configurações não existe.".into()
+                crate::i18n::tr(
+                    "O caminho do Claude Code nas configurações não existe.",
+                    "The Claude Code path in the settings doesn't exist.",
+                )
+                .into()
             } else {
-                "Não achei o Claude Code neste computador. Instale-o e entre com a sua conta rodando `claude` num terminal.".into()
+                crate::i18n::tr("Não achei o Claude Code neste computador. Instale-o e entre com a sua conta rodando `claude` num terminal.", "Couldn't find Claude Code on this computer. Install it and log in to your account by running `claude` in a terminal.").into()
             }),
             config,
             ..Default::default()
@@ -255,8 +262,9 @@ pub async fn status(config: AiConfig) -> AiStatus {
     AiStatus {
         found: version.is_some(),
         problem: version.is_none().then(|| {
-            format!(
+            crate::trf!(
                 "Achei {} mas ele não respondeu a `--version`.",
+                "Found {} but it didn't respond to `--version`.",
                 path.display()
             )
         }),
@@ -410,17 +418,22 @@ fn friendly(msg: &str) -> String {
         || lower.contains("oauth token")
         || lower.contains("authentication")
     {
-        "O Claude Code deste computador não está logado. Abra um terminal, rode `claude`, entre com a sua conta e tente de novo.".into()
+        crate::i18n::tr("O Claude Code deste computador não está logado. Abra um terminal, rode `claude`, entre com a sua conta e tente de novo.", "Claude Code on this computer is not logged in. Open a terminal, run `claude`, log in to your account and try again.").into()
     } else if lower.contains("usage limit")
         || lower.contains("rate limit")
         || lower.contains("limit reached")
     {
-        format!(
+        crate::trf!(
             "O limite de uso da sua conta do Claude foi atingido por enquanto. ({})",
+            "Your Claude account has reached its usage limit for now. ({})",
             msg.trim()
         )
     } else if lower.contains("no conversation found") {
-        "A conversa anterior não existe mais no Claude Code. Comece uma conversa nova.".into()
+        crate::i18n::tr(
+            "A conversa anterior não existe mais no Claude Code. Comece uma conversa nova.",
+            "The previous conversation no longer exists in Claude Code. Start a new conversation.",
+        )
+        .into()
     } else {
         msg.trim().to_string()
     }
@@ -444,7 +457,7 @@ fn tool_detail(name: &str, input: &Value) -> String {
             if path.is_empty() {
                 p
             } else {
-                format!("{p} em {path}")
+                format!("{p} · {path}")
             }
         }
         n if n.ends_with("run_query") || n.ends_with("explain_query") => s("sql"),
@@ -456,8 +469,10 @@ fn tool_detail(name: &str, input: &Value) -> String {
 
 /// Starts a turn; events arrive in `job`.
 pub fn start(t: Turn, job: Arc<Mutex<Job>>) -> Result<()> {
-    std::fs::create_dir_all(&t.workdir)
-        .context("Não consegui criar a pasta de trabalho do assistente")?;
+    std::fs::create_dir_all(&t.workdir).context(crate::i18n::tr(
+        "Não consegui criar a pasta de trabalho do assistente",
+        "Couldn't create the assistant's working folder",
+    ))?;
     let mut cmd = tokio::process::Command::new(&t.claude);
     cmd.args(args(&t))
         .current_dir(&t.workdir)
@@ -465,14 +480,27 @@ pub fn start(t: Turn, job: Arc<Mutex<Job>>) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("Não consegui iniciar {}", t.claude.display()))?;
+    let mut child = cmd.spawn().with_context(|| {
+        crate::trf!(
+            "Não consegui iniciar {}",
+            "Couldn't start {}",
+            t.claude.display()
+        )
+    })?;
     let (tx, mut rx) = tokio::sync::oneshot::channel();
     job.lock().unwrap().cancel = Some(tx);
-    let mut stdin = child.stdin.take().context("sem stdin")?;
-    let stdout = child.stdout.take().context("sem stdout")?;
-    let mut stderr = child.stderr.take().context("sem stderr")?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .context(crate::i18n::tr("sem stdin", "no stdin"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .context(crate::i18n::tr("sem stdout", "no stdout"))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .context(crate::i18n::tr("sem stderr", "no stderr"))?;
     let message = t.message;
     tokio::spawn(async move {
         let _ = stdin.write_all(message.as_bytes()).await;
@@ -492,7 +520,7 @@ pub fn start(t: Turn, job: Arc<Mutex<Job>>) -> Result<()> {
                 _ = &mut rx => {
                     let _ = child.kill().await;
                     let mut j = job.lock().unwrap();
-                    j.push("warning", "Parado.", None);
+                    j.push("warning", crate::i18n::tr("Parado.", "Stopped."), None);
                     j.done = true;
                     return;
                 }
@@ -517,9 +545,17 @@ pub fn start(t: Turn, job: Arc<Mutex<Job>>) -> Result<()> {
             let ok = status.is_some_and(|s| s.success());
             let msg = if err.trim().is_empty() {
                 if ok {
-                    "O Claude Code terminou sem responder.".to_string()
+                    crate::i18n::tr(
+                        "O Claude Code terminou sem responder.",
+                        "Claude Code ended without answering.",
+                    )
+                    .to_string()
                 } else {
-                    "O Claude Code parou com erro.".to_string()
+                    crate::i18n::tr(
+                        "O Claude Code parou com erro.",
+                        "Claude Code stopped with an error.",
+                    )
+                    .to_string()
                 }
             } else {
                 let tail: String = err
@@ -576,7 +612,7 @@ impl Parser {
                     if s["name"] == "sonda" && s["status"] != "connected" {
                         j.push(
                             "warning",
-                            "Não consegui abrir o banco para o assistente; ele vai responder com o que já sabe e o que estiver nas pastas.",
+                            crate::i18n::tr("Não consegui abrir o banco para o assistente; ele vai responder com o que já sabe e o que estiver nas pastas.", "Couldn't open the database for the assistant; it will answer with what it already knows and what is in the folders."),
                             None,
                         );
                     }
@@ -654,9 +690,12 @@ impl Parser {
                             })
                         })
                         .unwrap_or_else(|| {
-                            format!(
+                            crate::trf!(
                                 "O Claude Code parou ({}).",
-                                v["subtype"].as_str().unwrap_or("erro")
+                                "Claude Code stopped ({}).",
+                                v["subtype"]
+                                    .as_str()
+                                    .unwrap_or(crate::i18n::tr("erro", "error"))
                             )
                         });
                     j.push("error", friendly(&msg), None);
@@ -682,14 +721,20 @@ pub fn rules(conn_name: &str, driver: &str) -> String {
         "clickhouse" => "ClickHouse",
         other => other,
     };
-    format!(
+    crate::trf!(
         "Você está dentro do Sonda, um cliente de banco de dados, ajudando a pessoa com o banco \"{conn_name}\" ({dialect}).\n\
          - Responda em português do Brasil, direto e curto, em Markdown.\n\
          - Para olhar o banco, use as ferramentas mcp__sonda__list_tables, describe_table, run_query e explain_query. Elas só leem; nada que altere dados ou estrutura roda.\n\
          - Nunca tente alterar o banco. Quando a resposta for um comando, escreva o SQL num bloco ```sql em {dialect}, para a pessoa revisar e rodar.\n\
          - As pastas de conhecimento têm código e documentos que produzem ou usam este banco. Leia o que for relevante antes de concluir sobre a origem ou o significado dos dados, e cite os arquivos (caminho:linha).\n\
          - Quando a pessoa mandar uma consulta, explique o que ela faz, aponte erros e custos, e sugira uma versão melhor quando houver.\n\
-         - Prefira consultas pequenas: use LIMIT e agregações; não traga tabelas inteiras."
+         - Prefira consultas pequenas: use LIMIT e agregações; não traga tabelas inteiras.", "You are inside Sonda, a database client, helping the person with the database \"{conn_name}\" ({dialect}).\n\
+         - Reply in English (or in the language the person writes in), direct and short, in Markdown.\n\
+         - To look at the database, use the tools mcp__sonda__list_tables, describe_table, run_query and explain_query. They only read; nothing that changes data or structure runs.\n\
+         - Never try to change the database. When the answer is a command, write the SQL in a ```sql block in {dialect}, for the person to review and run.\n\
+         - The knowledge folders have code and documents that produce or use this database. Read what is relevant before drawing conclusions about the origin or meaning of the data, and cite the files (path:line).\n\
+         - When the person sends a query, explain what it does, point out errors and costs, and suggest a better version when there is one.\n\
+         - Prefer small queries: use LIMIT and aggregations; don't bring in whole tables."
     )
 }
 
@@ -702,23 +747,23 @@ pub fn context_block(
     knowledge: &Knowledge,
     tables: &[(String, Vec<String>)],
 ) -> String {
-    let mut s = String::from("<contexto_do_sonda>\n");
-    s.push_str(&format!("Conexão: {conn_name} ({driver}"));
+    let mut s = String::from("<sonda_context>\n");
+    s.push_str(&format!("Connection: {conn_name} ({driver}"));
     if !database.is_empty() {
-        s.push_str(&format!(", banco {database}"));
+        s.push_str(&format!(", database {database}"));
     }
     s.push_str(")\n");
     if let Some(sc) = schema {
-        s.push_str(&format!("Esquema aberto no editor: {sc}\n"));
+        s.push_str(&format!("Schema open in the editor: {sc}\n"));
     }
     if !knowledge.folders.is_empty() {
-        s.push_str("Pastas de conhecimento (leia com Read, Glob e Grep):\n");
+        s.push_str("Knowledge folders (read them with Read, Glob and Grep):\n");
         for f in &knowledge.folders {
             s.push_str(&format!("- {f}\n"));
         }
     }
     if !knowledge.notes.is_empty() {
-        s.push_str("Notas da pessoa sobre este banco:\n");
+        s.push_str("The person's notes about this database:\n");
         s.push_str(&knowledge.notes);
         s.push('\n');
     }
@@ -728,8 +773,8 @@ pub fn context_block(
             .map(|(t, c)| t.len() + c.iter().map(|x| x.len() + 2).sum::<usize>() + 4)
             .sum();
         s.push_str(&format!(
-            "Tabelas de {} (use describe_table para tipos e chaves):\n",
-            schema.unwrap_or("o esquema")
+            "Tables in {} (use describe_table for types and keys):\n",
+            schema.unwrap_or("the schema")
         ));
         if full <= 24_000 {
             for (t, cols) in tables {
@@ -741,7 +786,7 @@ pub fn context_block(
             s.push('\n');
         }
     }
-    s.push_str("</contexto_do_sonda>\n\n");
+    s.push_str("</sonda_context>\n\n");
     s
 }
 

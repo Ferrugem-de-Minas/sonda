@@ -1,3 +1,4 @@
+import { locale, tr } from './i18n';
 import type { RpcMethods } from './types';
 import type { ExportFormat } from './generated/ExportFormat';
 import type { DumpOptions } from './generated/DumpOptions';
@@ -40,15 +41,15 @@ export async function rpc<M extends Method>(
 }
 
 export const FORMATS: { id: ExportFormat; label: string; ext: string; note: string }[] = [
-  { id: 'csv', label: 'CSV', ext: 'csv', note: 'Planilhas' },
-  { id: 'tsv', label: 'TSV', ext: 'tsv', note: 'Separado por tabulação' },
-  { id: 'json', label: 'JSON', ext: 'json', note: 'Lista de objetos' },
-  { id: 'sql', label: 'SQL INSERT', ext: 'sql', note: 'Um INSERT por linha' },
-  { id: 'markdown', label: 'Markdown', ext: 'md', note: 'Tabela para documentos' },
-  { id: 'xlsx', label: 'Excel', ext: 'xlsx', note: 'Planilha com números e cabeçalho fixo' },
-  { id: 'html', label: 'HTML', ext: 'html', note: 'Página com a tabela' },
-  { id: 'xml', label: 'XML', ext: 'xml', note: 'Um elemento por linha' },
-  { id: 'parquet', label: 'Parquet', ext: 'parquet', note: 'Colunar, para análise de dados' },
+  { id: 'csv', label: 'CSV', ext: 'csv', note: tr('Planilhas', 'Spreadsheets') },
+  { id: 'tsv', label: 'TSV', ext: 'tsv', note: tr('Separado por tabulação', 'Tab-separated') },
+  { id: 'json', label: 'JSON', ext: 'json', note: tr('Lista de objetos', 'List of objects') },
+  { id: 'sql', label: 'SQL INSERT', ext: 'sql', note: tr('Um INSERT por linha', 'One INSERT per row') },
+  { id: 'markdown', label: 'Markdown', ext: 'md', note: tr('Tabela para documentos', 'Table for documents') },
+  { id: 'xlsx', label: 'Excel', ext: 'xlsx', note: tr('Planilha com números e cabeçalho fixo', 'Spreadsheet with numbers and a fixed header') },
+  { id: 'html', label: 'HTML', ext: 'html', note: tr('Página com a tabela', 'Page with the table') },
+  { id: 'xml', label: 'XML', ext: 'xml', note: tr('Um elemento por linha', 'One element per row') },
+  { id: 'parquet', label: 'Parquet', ext: 'parquet', note: tr('Colunar, para análise de dados', 'Columnar, for data analysis') },
 ];
 
 /** Asks for a folder in the desktop app; null when cancelled or in the browser. */
@@ -104,11 +105,11 @@ function download(blob: Blob, name: string) {
  * Exports the complete result of `req.sql` (not only the rows on screen).
  * Returns a short message for the status line, or '' when cancelled.
  */
-export async function exportResult(req: ExportRequest, baseName = 'resultado'): Promise<string> {
+export async function exportResult(req: ExportRequest, baseName = tr('resultado', 'result')): Promise<string> {
   const f = FORMATS.find((x) => x.id === req.format) ?? FORMATS[0];
   const fileName = `${baseName}.${f.ext}`;
   if (isDemo) {
-    return `No protótipo a exportação fica desligada. No app ela salva o resultado completo em ${f.label}.`;
+    return tr(`No protótipo a exportação fica desligada. No app ela salva o resultado completo em ${f.label}.`, `Exporting is turned off in the prototype. In the app it saves the complete result as ${f.label}.`);
   }
   if (isTauri) {
     const { save } = await import('@tauri-apps/plugin-dialog');
@@ -116,7 +117,7 @@ export async function exportResult(req: ExportRequest, baseName = 'resultado'): 
     const path = await save({ defaultPath: fileName, filters: [{ name: f.label, extensions: [f.ext] }] });
     if (!path) return '';
     const n = await invoke<number>('export_file', { req, path });
-    return `${n.toLocaleString('pt-BR')} ${n === 1 ? 'linha salva' : 'linhas salvas'} em ${path}`;
+    return `${n.toLocaleString(locale)} ${n === 1 ? tr('linha salva', 'row saved') : tr('linhas salvas', 'rows saved')} em ${path}`;
   }
   const r = await fetch('./api/export', {
     method: 'POST',
@@ -125,7 +126,7 @@ export async function exportResult(req: ExportRequest, baseName = 'resultado'): 
   });
   if (!r.ok) throw new Error(await r.text());
   download(await r.blob(), fileName);
-  return `Arquivo ${f.label} baixado`;
+  return tr(`Arquivo ${f.label} baixado`, `${f.label} file downloaded`);
 }
 
 /** Asks for a .sql file and returns its name and text, or null when cancelled. */
@@ -202,7 +203,7 @@ export interface DumpResult {
  */
 export async function dumpToFile(req: { id: string } & DumpOptions, fileName: string): Promise<DumpResult | null> {
   if (isDemo) {
-    throw new Error('No protótipo o backup fica desligado. No app ele salva o esquema inteiro num arquivo .sql.');
+    throw new Error(tr('No protótipo o backup fica desligado. No app ele salva o esquema inteiro num arquivo .sql.', 'Backup is turned off in the prototype. In the app it saves the whole schema to an .sql file.'));
   }
   if (isTauri) {
     const { save } = await import('@tauri-apps/plugin-dialog');

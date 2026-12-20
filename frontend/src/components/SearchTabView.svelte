@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { app, formatCount, type SearchTab } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
   import type { NameHit } from '../lib/generated/NameHit';
@@ -96,7 +97,7 @@
       await app.ensureConnected(tab.connId);
       await app.loadObjects(tab.connId, schema);
       const objs = app.objects[`${tab.connId}|${schema}`];
-      if (!Array.isArray(objs)) throw new Error(objs && typeof objs === 'object' ? objs.error : 'Não consegui ler as tabelas do esquema.');
+      if (!Array.isArray(objs)) throw new Error(objs && typeof objs === 'object' ? objs.error : tr('Não consegui ler as tabelas do esquema.', "Couldn't read the schema's tables."));
       const kinds = views ? ['table', 'partitioned', 'matview', 'view', 'foreign'] : ['table', 'partitioned', 'matview'];
       const tables = (objs as ObjectInfo[]).filter((o) => kinds.includes(o.kind));
       data = { text: t, schema, total: tables.length, done: 0, rows: [], ms: 0, stopped: false };
@@ -146,19 +147,19 @@
 
   const ms = (n: number) => (n < 1000 ? `${Math.round(n)} ms` : `${(n / 1000).toFixed(1).replace('.', ',')} s`);
   const KIND: Record<string, string> = {
-    table: 'tabela',
-    partitioned: 'tabela',
+    table: tr('tabela', 'table'),
+    partitioned: tr('tabela', 'table'),
     view: 'view',
-    matview: 'view mat.',
-    foreign: 'estrangeira',
-    dictionary: 'dicionário',
-    function: 'função',
-    procedure: 'procedimento',
-    sequence: 'sequência',
+    matview: tr('view mat.', 'mat. view'),
+    foreign: tr('estrangeira', 'foreign'),
+    dictionary: tr('dicionário', 'dictionary'),
+    function: tr('função', 'function'),
+    procedure: tr('procedimento', 'procedure'),
+    sequence: tr('sequência', 'sequence'),
     trigger: 'trigger',
-    event: 'evento',
-    extension: 'extensão',
-    system: 'sistema',
+    event: tr('evento', 'event'),
+    extension: tr('extensão', 'extension'),
+    system: tr('sistema', 'system'),
   };
 </script>
 
@@ -167,16 +168,16 @@
     <div class="title">
       <span class="badge"><Icon name="search" size={16} /></span>
       <div>
-        <h2>Buscar</h2>
+        <h2>{tr('Buscar', 'Search')}</h2>
         <p>{conn?.name ?? ''}</p>
       </div>
     </div>
-    <div class="seg" role="tablist" aria-label="O que buscar">
+    <div class="seg" role="tablist" aria-label={tr('O que buscar', 'What to search')}>
       <button role="tab" aria-selected={tab.mode === 'names'} class:on={tab.mode === 'names'} onclick={() => (tab.mode = 'names')}>
-        <Icon name="table" size={13} />Nomes de objetos e colunas
+        <Icon name="table" size={13} />{tr('Nomes de objetos e colunas', 'Names of objects and columns')}
       </button>
       <button role="tab" aria-selected={tab.mode === 'data'} class:on={tab.mode === 'data'} onclick={() => (tab.mode = 'data')}>
-        <Icon name="braces" size={13} />Texto dentro das tabelas
+        <Icon name="braces" size={13} />{tr('Texto dentro das tabelas', 'Text inside the tables')}
       </button>
     </div>
   </header>
@@ -193,36 +194,36 @@
       <input
         bind:this={input}
         bind:value={text}
-        placeholder={tab.mode === 'names' ? 'Nome ou parte dele, como cliente ou ped*id' : 'Texto ou número para procurar'}
-        aria-label="Texto da busca"
+        placeholder={tab.mode === 'names' ? tr('Nome ou parte dele, como cliente ou ped*id', 'Name or part of it, like customer or ord*id') : tr('Texto ou número para procurar', 'Text or number to look for')}
+        aria-label={tr('Texto da busca', 'Search text')}
         spellcheck="false"
       />
     </label>
     {#if tab.mode === 'data'}
       <label class="pick">
-        <span>Esquema</span>
-        <select class="input sm" bind:value={tab.schema} aria-label="Esquema">
-          {#if !tab.schema}<option value={null}>Escolha…</option>{/if}
+        <span>{tr('Esquema', 'Schema')}</span>
+        <select class="input sm" bind:value={tab.schema} aria-label={tr('Esquema', 'Schema')}>
+          {#if !tab.schema}<option value={null}>{tr('Escolha…', 'Choose…')}</option>{/if}
           {#each schemas as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
         </select>
       </label>
-      <label class="tg"><input type="checkbox" bind:checked={views} />Views também</label>
-      <label class="pick" title="Para de contar numa tabela ao chegar neste número">
-        <span>Contar até</span>
-        <select class="input sm" bind:value={limit} aria-label="Contar até">
+      <label class="tg"><input type="checkbox" bind:checked={views} />{tr('Views também', 'Views too')}</label>
+      <label class="pick" title={tr('Para de contar numa tabela ao chegar neste número', 'Stops counting in a table when it reaches this number')}>
+        <span>{tr('Contar até', 'Count up to')}</span>
+        <select class="input sm" bind:value={limit} aria-label={tr('Contar até', 'Count up to')}>
           <option value={100}>100</option>
           <option value={1000}>1.000</option>
           <option value={10000}>10.000</option>
         </select>
       </label>
     {:else}
-      <label class="tg"><input type="checkbox" bind:checked={system} />Esquemas do sistema</label>
+      <label class="tg"><input type="checkbox" bind:checked={system} />{tr('Esquemas do sistema', 'System schemas')}</label>
     {/if}
     {#if dataBusy && tab.mode === 'data'}
-      <button type="button" class="btn danger" onclick={stop}><Icon name="stop" size={14} />Parar</button>
+      <button type="button" class="btn danger" onclick={stop}><Icon name="stop" size={14} />{tr('Parar', 'Stop')}</button>
     {:else}
       <button class="btn primary" disabled={!text.trim() || (tab.mode === 'data' && !tab.schema) || namesBusy}>
-        {#if namesBusy && tab.mode === 'names'}<span class="spin"></span>{:else}<Icon name="search" size={14} />{/if}Buscar
+        {#if namesBusy && tab.mode === 'names'}<span class="spin"></span>{:else}<Icon name="search" size={14} />{/if}{tr('Buscar', 'Search')}
       </button>
     {/if}
   </form>
@@ -234,15 +235,15 @@
       {:else if !names}
         <div class="empty">
           <Icon name="search" size={26} />
-          <p>Procura tabelas, views, funções, triggers e colunas em todos os esquemas desta conexão.</p>
-          <p class="sub">Maiúsculas e acentos não importam. Use * para juntar partes: <code>ped*id</code> acha <code>pedido_id</code>.</p>
+          <p>{tr('Procura tabelas, views, funções, triggers e colunas em todos os esquemas desta conexão.', 'Searches tables, views, functions, triggers and columns in all schemas of this connection.')}</p>
+          <p class="sub">{tr('Maiúsculas e acentos não importam. Use * para juntar partes:', "Case and accents don't matter. Use * to join parts:")} <code>{tr('ped*id', 'ord*id')}</code> {tr('acha', 'finds')} <code>{tr('pedido_id', 'order_id')}</code>.</p>
         </div>
       {:else}
         <div class="sum">
           <span>{#if names.hits.length}
-            <strong>{formatCount(names.hits.length)}{names.truncated ? '+' : ''}</strong> {names.hits.length === 1 ? 'resultado' : 'resultados'} em {bySchema.length} de {names.schemas} {names.schemas === 1 ? 'esquema' : 'esquemas'}
+            <strong>{formatCount(names.hits.length)}{names.truncated ? '+' : ''}</strong> {names.hits.length === 1 ? tr('resultado', 'result') : tr('resultados', 'results')} {tr('em', 'in')} {bySchema.length} {tr('de', 'of')} {names.schemas} {names.schemas === 1 ? tr('esquema', 'schema') : tr('esquemas', 'schemas')}
           {:else}
-            Nada com <strong>{names.text}</strong> em {names.schemas} {names.schemas === 1 ? 'esquema' : 'esquemas'}
+            {tr('Nada com', 'Nothing with')} <strong>{names.text}</strong> {tr('em', 'in')} {names.schemas} {names.schemas === 1 ? tr('esquema', 'schema') : tr('esquemas', 'schemas')}
           {/if}</span>
           <span class="ms">{ms(names.ms)}</span>
         </div>
@@ -254,11 +255,11 @@
               {#each hits as h, i (i)}
                 {@const [a, b, c] = marked(h.column ?? h.name, names.text)}
                 <li>
-                  <button class="hit" onclick={() => openHit(h)} title={h.column ? `Abrir ${h.name}` : `Abrir ${h.name}`}>
+                  <button class="hit" onclick={() => openHit(h)} title={h.column ? tr(`Abrir ${h.name}`, `Open ${h.name}`) : tr(`Abrir ${h.name}`, `Open ${h.name}`)}>
                     <span class="ico k-{h.kind}"><Icon name={h.column ? 'column' : h.kind === 'system' ? 'table' : h.kind} size={14} /></span>
                     {#if h.column}
                       <span class="nm"><span class="owner">{h.name}.</span>{a}<b>{b}</b>{c}</span>
-                      <span class="kind">coluna</span>
+                      <span class="kind">{tr('coluna', 'column')}</span>
                     {:else}
                       <span class="nm">{a}<b>{b}</b>{c}{#if h.detail}<span class="det">({h.detail})</span>{/if}</span>
                       <span class="kind">{KIND[h.kind] ?? h.kind}</span>
@@ -269,26 +270,26 @@
             </ul>
           </section>
         {/each}
-        {#if names.truncated}<p class="more">Há mais resultados. Escreva um nome mais completo para ver os outros.</p>{/if}
+        {#if names.truncated}<p class="more">{tr('Há mais resultados. Escreva um nome mais completo para ver os outros.', 'There are more results. Type a more complete name to see the others.')}</p>{/if}
       {/if}
     {:else if dataError}
       <div class="msg err"><Icon name="warn" size={15} />{dataError}</div>
     {:else if !data}
       <div class="empty">
         <Icon name="braces" size={26} />
-        <p>Lê as tabelas de um esquema e mostra em quais aparece o texto, e em quantas linhas.</p>
-        <p class="sub">Olha as colunas de texto e JSON; um número também é comparado às colunas numéricas. Tabelas grandes podem levar um tempo, e dá para parar a qualquer momento.</p>
+        <p>{tr('Lê as tabelas de um esquema e mostra em quais aparece o texto, e em quantas linhas.', 'Reads the tables of a schema and shows which ones contain the text, and in how many rows.')}</p>
+        <p class="sub">{tr('Olha as colunas de texto e JSON; um número também é comparado às colunas numéricas. Tabelas grandes podem levar um tempo, e dá para parar a qualquer momento.', 'Looks at text and JSON columns; a number is also compared with numeric columns. Large tables may take a while, and you can stop at any time.')}</p>
       </div>
     {:else}
       <div class="sum">
         {#if dataBusy}
-          <span class="spin"></span>Lendo {data.done} de {data.total} tabelas
+          <span class="spin"></span>{tr('Lendo', 'Reading')} {data.done} {tr('de', 'of')} {data.total} {tr('tabelas', 'tables')}
         {:else if found.length}
-          <span><strong>{found.length}</strong> {found.length === 1 ? 'tabela tem' : 'tabelas têm'} <strong>{data.text}</strong>, em {formatCount(totalRows)}{found.some((r) => r.capped) ? '+' : ''} {totalRows === 1 ? 'linha' : 'linhas'}</span>
+          <span><strong>{found.length}</strong> {found.length === 1 ? tr('tabela tem', 'table has') : tr('tabelas têm', 'tables have')} <strong>{data.text}</strong>{tr(', em', ', in')} {formatCount(totalRows)}{found.some((r) => r.capped) ? '+' : ''} {totalRows === 1 ? tr('linha', 'row') : tr('linhas', 'rows')}</span>
         {:else}
-          <span>Nenhuma das {data.done} tabelas de {data.schema} tem <strong>{data.text}</strong></span>
+          <span>{tr('Nenhuma das', 'None of the')} {data.done} {tr('tabelas de', 'tables of')} {data.schema} {tr('tem', 'has')} <strong>{data.text}</strong></span>
         {/if}
-        {#if data.stopped}<span class="tag">parado em {data.done} de {data.total}</span>{/if}
+        {#if data.stopped}<span class="tag">{tr('parado em', 'stopped at')} {data.done} {tr('de', 'of')} {data.total}</span>{/if}
         <span class="ms">{ms(data.ms)}</span>
       </div>
       <div class="progress" aria-hidden="true"><i style:width="{data.total ? (data.done / data.total) * 100 : 100}%" class:done={!dataBusy}></i></div>
@@ -296,11 +297,11 @@
         <ul class="tables">
           {#each found as r (r.table)}
             <li>
-              <button class="hit" onclick={() => openRows(r)} title="Abrir {r.table} só com essas linhas">
+              <button class="hit" onclick={() => openRows(r)} title={tr(`Abrir ${r.table} só com essas linhas`, `Open ${r.table} with only these rows`)}>
                 <span class="ico k-{r.kind}"><Icon name={r.kind} size={14} /></span>
                 <span class="nm">{r.table}</span>
-                <span class="cols" title={r.columns.join(', ')}>{r.columns.length} {r.columns.length === 1 ? 'coluna lida' : 'colunas lidas'}</span>
-                <span class="n">{formatCount(r.count)}{r.capped ? '+' : ''} <small>{r.count === 1 && !r.capped ? 'linha' : 'linhas'}</small></span>
+                <span class="cols" title={r.columns.join(', ')}>{r.columns.length} {r.columns.length === 1 ? tr('coluna lida', 'column read') : tr('colunas lidas', 'columns read')}</span>
+                <span class="n">{formatCount(r.count)}{r.capped ? '+' : ''} <small>{r.count === 1 && !r.capped ? tr('linha', 'row') : tr('linhas', 'rows')}</small></span>
                 <span class="go"><Icon name="chevron" size={13} /></span>
               </button>
             </li>
@@ -309,7 +310,7 @@
       {/if}
       {#if failed.length}
         <section class="quiet">
-          <h3><Icon name="warn" size={13} />Não deu para ler<span>{failed.length}</span></h3>
+          <h3><Icon name="warn" size={13} />{tr('Não deu para ler', "Couldn't read")}<span>{failed.length}</span></h3>
           {#each failed as r (r.table)}<p class="line"><b>{r.table}</b> {r.error}</p>{/each}
         </section>
       {/if}
@@ -317,10 +318,10 @@
         <section class="quiet">
           <button class="fold" onclick={() => (showEmpty = !showEmpty)} aria-expanded={showEmpty}>
             <span class="chev" class:open={showEmpty}><Icon name="chevron" size={12} /></span>
-            {empty.length} sem o texto{#if skipped.length}, {skipped.length} sem colunas de texto{/if}
+            {empty.length} {tr('sem o texto', 'without the text')}{#if skipped.length}, {skipped.length} {tr('sem colunas de texto', 'without text columns')}{/if}
           </button>
           {#if showEmpty}
-            <p class="names">{[...empty.map((r) => r.table), ...skipped.map((r) => `${r.table} (sem texto)`)].join(' · ')}</p>
+            <p class="names">{[...empty.map((r) => r.table), ...skipped.map((r) => tr(`${r.table} (sem texto)`, `${r.table} (no text)`))].join(' · ')}</p>
           {/if}
         </section>
       {/if}
