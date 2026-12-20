@@ -1,8 +1,8 @@
 /** The assistant, the tabs and the preferences of the app. */
 import { invoke } from '@tauri-apps/api/core';
-import { rpc } from '../lib/api';
+import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app, type AdminView, type AiMessage, type Settings, type Tab } from '../lib/state.svelte';
+import { app, type AdminView, type AiMessage, type Settings, type Tab } from '../state/app.svelte';
 import { THEMES } from '../lib/themes';
 import { absolute, find, hideText, restore, show, type Handler } from './bridge';
 import { connection, given, message, noHidden, object, open, plain, resultText } from './common';

@@ -49,12 +49,12 @@ db.invoke = async (cmd: string, args: any) => {
 // Both ways of reaching the Rust side: a module that skips the mock ends up here.
 vi.stubGlobal('window', Object.assign(globalThis.window ?? {}, { __TAURI_INTERNALS__: { invoke: db.invoke } }));
 
-const { app } = await import('../lib/state.svelte');
+const { app } = await import('../state/app.svelte');
 const { handlers } = await import('./handle');
 const { DECLINED, HIDDEN, history, run, testCall } = await import('./bridge');
 const text = async (files: Record<string, () => Promise<unknown>>) => (await Promise.all(Object.values(files).map((f) => f()))).join('\n');
-const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob('../lib/state.svelte.ts', { query: '?raw', import: 'default' })));
-const rpcTypes = await text(import.meta.glob('../lib/generated/rpc.ts', { query: '?raw', import: 'default' }));
+const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob('../state/app.svelte.ts', { query: '?raw', import: 'default' })));
+const rpcTypes = await text(import.meta.glob('../api/generated/rpc.ts', { query: '?raw', import: 'default' }));
 
 const go = (name: string, args: any = {}, call = testCall()) => run(handlers, name, args, call);
 const no = () => testCall(() => null);

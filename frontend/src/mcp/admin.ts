@@ -1,8 +1,8 @@
-import { rpc } from '../lib/api';
+import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { endSessionSql, HELD, SESSIONS, WAITS } from '../lib/serverSql';
-import type { UserChange } from '../lib/generated/UserChange';
-import type { Cell, SavedConnection } from '../lib/types';
+import { endSessionSql, HELD, SESSIONS, WAITS } from '../features/admin/serverSql';
+import type { UserChange } from '../api/generated/UserChange';
+import type { Cell, SavedConnection } from '../api/types';
 import { find, hideText, show, type Handler } from './bridge';
 import { change, label, message, open, readOne, records, rowsText, sqlItem, writable } from './common';
 

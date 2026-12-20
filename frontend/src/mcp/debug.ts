@@ -1,6 +1,6 @@
-import { rpc } from '../lib/api';
+import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import type { DebugState } from '../lib/generated/DebugState';
+import type { DebugState } from '../api/generated/DebugState';
 import { find, hide, hideText, type Handler } from './bridge';
 import { label, open, rowsText, writable } from './common';
 

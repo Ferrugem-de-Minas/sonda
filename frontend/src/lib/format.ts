@@ -2,7 +2,7 @@
 // same rules as the backend's export (crates/core/src/export.rs), so a row
 // copied from the grid and one exported to a file read the same.
 import { tr } from './i18n';
-import type { Cell, ColumnInfo } from './types';
+import type { Cell, ColumnInfo } from '../api/types';
 
 export type CopyFormat = 'tsv' | 'csv' | 'json' | 'sql' | 'markdown';
 

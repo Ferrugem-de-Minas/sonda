@@ -35,8 +35,8 @@ jobs:
         run: cargo test --locked -p sonda-core --lib
       - name: Tipos do frontend iguais aos do Rust
         run: |
-          git diff --exit-code -- frontend/src/lib/generated
-          test -z "$(git status --porcelain -- frontend/src/lib/generated)"
+          git diff --exit-code -- frontend/src/api/generated
+          test -z "$(git status --porcelain -- frontend/src/api/generated)"
       - run: npm ci --prefix frontend
       - run: npm run check --prefix frontend
       - run: npm test --prefix frontend

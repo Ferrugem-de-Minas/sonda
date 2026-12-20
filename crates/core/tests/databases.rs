@@ -94,7 +94,7 @@ impl Db {
         schema: Option<&str>,
         format: &str,
     ) -> anyhow::Result<(u64, String)> {
-        let req: sonda_core::service::ExportArg = serde_json::from_value(json!({
+        let req: sonda_core::domain::export::ExportArg = serde_json::from_value(json!({
             "id": self.id, "sql": sql, "schema": schema, "format": format, "table": "t"
         }))
         .unwrap();
@@ -1783,7 +1783,7 @@ async fn er_model_has_tables_and_foreign_keys() {
 async fn dump_text(db: &Db, options: Value) -> (Value, String) {
     let mut p = options;
     p["id"] = json!(db.id);
-    let req: sonda_core::service::DumpArg = serde_json::from_value(p).unwrap();
+    let req: sonda_core::application::backup::DumpArg = serde_json::from_value(p).unwrap();
     let mut buf = Vec::new();
     let sum = db.svc.dump(&req, &mut buf).await.expect("dump");
     (
@@ -2562,7 +2562,7 @@ async fn json_and_excel_import_and_parquet_export() {
     let sql = "SELECT id, nome, email, nascimento, ativo, preferencias FROM loja.clientes WHERE id <= 40 ORDER BY id";
 
     // Excel made by the export comes back in through the import.
-    let req: sonda_core::service::ExportArg =
+    let req: sonda_core::domain::export::ExportArg =
         serde_json::from_value(json!({ "id": pg.id, "sql": sql, "format": "xlsx" })).unwrap();
     let mut xlsx = Vec::new();
     assert_eq!(pg.svc.export(&req, &mut xlsx).await.unwrap(), 40);
@@ -2628,7 +2628,7 @@ async fn json_and_excel_import_and_parquet_export() {
     );
 
     // Parquet keeps types: integers, dates, booleans, and decimals as text.
-    let req: sonda_core::service::ExportArg = serde_json::from_value(json!({
+    let req: sonda_core::domain::export::ExportArg = serde_json::from_value(json!({
         "id": pg.id,
         "sql": "SELECT id, nascimento, ativo, (id * 1.25)::numeric(10,2) AS valor, preferencias FROM loja.clientes WHERE id <= 1000 ORDER BY id",
         "format": "parquet"

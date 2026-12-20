@@ -211,15 +211,34 @@ SONDA_TEST_DEBUGGER=1 cargo test -p sonda-core --test databases debugger_steps -
 
 | Folder | Contents |
 |---|---|
-| `crates/core` | Core in Rust: connections, metadata, execution, script splitting, CSV. Each database has a file in `crates/core/src/driver/` (sqlx for PostgreSQL, MySQL and SQLite; ClickHouse through its HTTP interface), all with the same interface |
-| `frontend/src/lib/generated` | TypeScript types and method list generated from Rust with `npm run types`; CI fails if they are out of date |
+| `crates/core` | Core in Rust, shared by the desktop app and browser mode, in layers (below) |
 | `crates/server` | Browser mode (axum), the same core over local HTTP |
 | `src-tauri` | Desktop app |
 | `frontend` | Interface in Svelte 5 |
 | `dev` | Test databases in Docker and their data |
 
-Every interface call goes through a single point (`Service::call`), so
-desktop, browser mode and prototype use the same screen code.
+The core is split into layers, and dependencies only point inward
+(`crates/core/tests/architecture.rs` checks it):
+
+| Folder in `crates/core/src` | Contents |
+|---|---|
+| `domain/` | The rules, with no input or output: script splitting and what each statement does (`sql/`), quoting and literals, the table editor's plans, grid edits, CSV and value types |
+| `application/` | What Sonda does with a database: backup, server panel, users, compare, copy and import, search, ER diagram, debugger. It reaches the database only through the traits in `application/ports.rs` |
+| `infrastructure/` | Everything that talks to the outside: one driver per database in `db/` (sqlx for PostgreSQL, MySQL and SQLite; ClickHouse through its HTTP interface), SSH tunnels, the keychain, files on disk, export formats and Claude Code |
+| `service/` | The composition root and the single entry point (`Service::call`) |
+| `mcp.rs` | The assistant's read-only database server |
+
+Every interface call goes through `Service::call`, so desktop, browser mode
+and prototype use the same screen code. In `frontend/src`:
+
+| Folder | Contents |
+|---|---|
+| `api/` | The calls to the core; `api/generated` holds the TypeScript types and method list generated from Rust with `npm run types` (CI fails if they are out of date) |
+| `state/` | The app's state: connections, tabs and settings |
+| `features/` | One folder per subject: `sql`, `table`, `sidebar`, `admin`, `assistant`, `compare`, `transfer`, `tasks` and so on |
+| `components/` | Pieces shared by several screens: the result grid, menus, icons |
+| `lib/` | Small helpers with no screen: translations, formats, themes |
+| `mcp/` | The terminal tools (MCP) |
 
 ## Known limitations
 

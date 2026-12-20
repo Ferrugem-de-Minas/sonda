@@ -1,12 +1,12 @@
-import { rpc } from '../lib/api';
+import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app } from '../lib/state.svelte';
-import { DROP, dropSql, emptySql, renameSql } from '../lib/objectSql';
-import type { Cell, SavedConnection } from '../lib/types';
-import type { ForeignKeyDesign } from '../lib/generated/ForeignKeyDesign';
-import type { IndexDesign } from '../lib/generated/IndexDesign';
-import type { RowChange } from '../lib/generated/RowChange';
-import type { TableDesign } from '../lib/generated/TableDesign';
+import { app } from '../state/app.svelte';
+import { DROP, dropSql, emptySql, renameSql } from '../features/sidebar/objectSql';
+import type { Cell, SavedConnection } from '../api/types';
+import type { ForeignKeyDesign } from '../api/generated/ForeignKeyDesign';
+import type { IndexDesign } from '../api/generated/IndexDesign';
+import type { RowChange } from '../api/generated/RowChange';
+import type { TableDesign } from '../api/generated/TableDesign';
 import { type Args, type Call, type Handler } from './bridge';
 import { change, columnsOf, errorText, label, noHidden, object, open, plural, read, readOne, refresh, resultText, rowsText, sqlItem, writable } from './common';
 

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { locale, tr } from '../lib/i18n';
-  import type { Cell, ColumnInfo } from '../lib/types';
+  import type { Cell, ColumnInfo } from '../api/types';
   import { describe, isSpatialType, parseGeometry, type Geo } from '../lib/geo';
   import { byteSize, cellBytes, dataUrl, fileKind, hexDump, imageMime } from '../lib/binary';
-  import { saveMadeFile } from '../lib/api';
-  import { app } from '../lib/state.svelte';
+  import { saveMadeFile } from '../api';
+  import { app } from '../state/app.svelte';
   import Icon from './Icon.svelte';
   import JsonTree from './JsonTree.svelte';
   import GeoMap from './GeoMap.svelte';

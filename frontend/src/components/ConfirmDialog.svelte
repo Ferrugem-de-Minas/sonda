@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tr } from '../lib/i18n';
-  import { app, type ConfirmDialog } from '../lib/state.svelte';
+  import { app, type ConfirmDialog } from '../state/app.svelte';
 
   let { d }: { d: ConfirmDialog } = $props();
   // svelte-ignore state_referenced_locally
