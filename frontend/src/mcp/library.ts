@@ -1,9 +1,9 @@
-import { rpc } from '../lib/api';
+import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app } from '../lib/state.svelte';
-import type { ScriptInfo } from '../lib/generated/ScriptInfo';
-import type { Task } from '../lib/generated/Task';
-import type { TaskJob } from '../lib/generated/TaskJob';
+import { app } from '../state/app.svelte';
+import type { ScriptInfo } from '../api/generated/ScriptInfo';
+import type { Task } from '../api/generated/Task';
+import type { TaskJob } from '../api/generated/TaskJob';
 import { absolute, find, hideText, restore, type Args, type Call, type Handler } from './bridge';
 import { connection, label, noHidden, object, open, plain, sqlItem } from './common';
 

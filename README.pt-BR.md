@@ -209,15 +209,34 @@ SONDA_TEST_DEBUGGER=1 cargo test -p sonda-core --test databases debugger_steps -
 
 | Pasta | O que tem |
 |---|---|
-| `crates/core` | Núcleo em Rust: conexões, metadados, execução, divisão de scripts, CSV. Cada banco tem um arquivo em `crates/core/src/driver/` (sqlx para PostgreSQL, MySQL e SQLite; ClickHouse pela interface HTTP), todos com a mesma interface |
-| `frontend/src/lib/generated` | Tipos TypeScript e lista de métodos gerados a partir do Rust com `npm run types`; o CI falha se ficarem desatualizados |
+| `crates/core` | Núcleo em Rust, usado pelo app de desktop e pelo modo navegador, em camadas (abaixo) |
 | `crates/server` | Modo navegador (axum), o mesmo núcleo por HTTP local |
 | `src-tauri` | App de desktop |
 | `frontend` | Interface em Svelte 5 |
 | `dev` | Bancos de teste em Docker e seus dados |
 
-Toda chamada da interface passa por um único ponto (`Service::call`), então
-desktop, modo navegador e protótipo usam o mesmo código de tela.
+O núcleo é dividido em camadas, e as dependências só apontam para dentro
+(`crates/core/tests/architecture.rs` confere):
+
+| Pasta em `crates/core/src` | O que tem |
+|---|---|
+| `domain/` | As regras, sem entrada nem saída: divisão de scripts e o que cada comando faz (`sql/`), aspas e literais, os planos do editor de tabelas, edições da grade, CSV e tipos de valor |
+| `application/` | O que o Sonda faz com um banco: backup, painel do servidor, usuários, comparação, cópia e importação, busca, diagrama ER, depurador. Só chega ao banco pelos traits de `application/ports.rs` |
+| `infrastructure/` | Tudo que fala com o mundo de fora: um driver por banco em `db/` (sqlx para PostgreSQL, MySQL e SQLite; ClickHouse pela interface HTTP), túneis SSH, o chaveiro, arquivos no disco, formatos de exportação e o Claude Code |
+| `service/` | A raiz de composição e o ponto único de entrada (`Service::call`) |
+| `mcp.rs` | O servidor de banco somente leitura do assistente |
+
+Toda chamada da interface passa por `Service::call`, então desktop, modo
+navegador e protótipo usam o mesmo código de tela. Em `frontend/src`:
+
+| Pasta | O que tem |
+|---|---|
+| `api/` | As chamadas ao núcleo; `api/generated` tem os tipos TypeScript e a lista de métodos gerados a partir do Rust com `npm run types` (o CI falha se ficarem desatualizados) |
+| `state/` | O estado do app: conexões, abas e configurações |
+| `features/` | Uma pasta por assunto: `sql`, `table`, `sidebar`, `admin`, `assistant`, `compare`, `transfer`, `tasks` e assim por diante |
+| `components/` | Peças usadas por várias telas: a grade de resultados, menus, ícones |
+| `lib/` | Ajudantes pequenos, sem tela: traduções, formatos, temas |
+| `mcp/` | As ferramentas do terminal (MCP) |
 
 ## Limites conhecidos
 

@@ -1,0 +1,9 @@
+//! The rules, with no input or output.
+
+pub mod csv;
+pub mod design;
+pub mod edit;
+pub mod export;
+pub mod model;
+pub mod sql;
+pub mod transfer;

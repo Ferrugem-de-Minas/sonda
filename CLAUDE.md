@@ -17,6 +17,12 @@ If `README.md` is still in Portuguese, don't mix languages in it. Move the text 
 
 Don't rewrite old commits or translate existing code comments just to change their language.
 
+## Architecture
+
+- Follow the layers described in the README: dependencies point inward, from `service/` and `infrastructure/` to `application/` and `domain/` in `crates/core/src`. `domain/` and `application/` never use sqlx, reqwest, russh, the keychain, the disk or processes directly; they reach databases through the traits in `application/ports.rs`. `crates/core/tests/architecture.rs` checks it.
+- Concrete implementations are chosen only in `service/`. A new RPC method is declared once in `service/rpc.rs`; its parameters live in `service/args.rs` or next to the use case.
+- In the interface, screens call the backend only through `frontend/src/api/`, and each screen lives in its folder in `frontend/src/features/`.
+
 ## Terminal tools (MCP)
 
 - Everything the app does can be asked from the terminal, through the tools in `frontend/src/mcp/`. A new action, field or setting in the app needs its tool too, described in `tools.json`; a test checks that both match.

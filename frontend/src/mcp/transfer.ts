@@ -1,11 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
-import { decodeText, rpc } from '../lib/api';
+import { decodeText, rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app } from '../lib/state.svelte';
-import type { CopyTableResult } from '../lib/generated/CopyTableResult';
-import type { CsvOptions } from '../lib/generated/CsvOptions';
-import type { CsvPreview } from '../lib/generated/CsvPreview';
-import type { DumpSummary } from '../lib/generated/DumpSummary';
+import { app } from '../state/app.svelte';
+import type { CopyTableResult } from '../api/generated/CopyTableResult';
+import type { CsvOptions } from '../api/generated/CsvOptions';
+import type { CsvPreview } from '../api/generated/CsvPreview';
+import type { DumpSummary } from '../api/generated/DumpSummary';
 import { absolute, hideText, type Args, type Call, type Handler } from './bridge';
 import { errorText, fullName, label, message, object, open, refresh, rowsText, sqlItem, target, writable } from './common';
 

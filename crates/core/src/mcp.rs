@@ -14,8 +14,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::split::Dialect;
-use crate::{driver, split, Service};
+use crate::domain::sql::split::Dialect;
+use crate::domain::sql::{split, statement};
+use crate::Service;
 
 /// Rows a query returns to the assistant at most.
 const MAX_ROWS: usize = 200;
@@ -35,7 +36,7 @@ impl McpDb {
     pub fn new(store: PathBuf, keychain: bool, id: String, password: Option<String>) -> Self {
         let mut svc = Service::new(Some(store)).read_only_everywhere();
         if keychain {
-            svc = svc.with_vault(crate::vault::Vault::system());
+            svc = svc.with_vault(crate::infrastructure::vault::Vault::system());
         }
         McpDb {
             svc,
@@ -233,7 +234,8 @@ impl McpDb {
             bail!("Send one statement at a time.");
         }
         let text = stmts[0].text.trim().trim_end_matches(';').to_string();
-        if driver::is_write(&text, dialect) || driver::transaction_control(&text, dialect).is_some()
+        if statement::is_write(&text, dialect)
+            || statement::transaction_control(&text, dialect).is_some()
         {
             bail!("Only statements that read can run. This one changes data, structure or transactions; suggest the SQL for the person to run.");
         }

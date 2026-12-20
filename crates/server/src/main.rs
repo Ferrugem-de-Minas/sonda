@@ -14,7 +14,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{json, Value};
-use sonda_core::service::{DumpArg, ExportArg};
+use sonda_core::application::backup::DumpArg;
+use sonda_core::domain::export::ExportArg;
 use sonda_core::Service;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -163,7 +164,7 @@ async fn main() {
     let store = arg("--store").map(PathBuf::from);
     let mut service = Service::new(store);
     if std::env::args().any(|a| a == "--keychain") {
-        service = service.with_vault(sonda_core::vault::Vault::system());
+        service = service.with_vault(sonda_core::infrastructure::vault::Vault::system());
     }
     if let Ok(exe) = std::env::current_exe() {
         let store = service.store_path().display().to_string();

@@ -1,6 +1,6 @@
-import { rpc } from '../lib/api';
-import { app, quoteIdent } from '../lib/state.svelte';
-import type { TableDetails } from '../lib/types';
+import { rpc } from '../api';
+import { app, quoteIdent } from '../state/app.svelte';
+import type { TableDetails } from '../api/types';
 import { hideText, type Handler } from './bridge';
 import { fullName, message, object, open, readOne, resultText } from './common';
 

@@ -1,0 +1,191 @@
+//! The composition root and the single entry point (`Service::call`) shared
+//! by the desktop app and the web server. It keeps the saved connections, the
+//! open pools and the editor sessions, and hands the work to `application`.
+
+mod args;
+mod assistant;
+mod connections;
+mod files;
+mod query;
+mod rpc;
+
+pub use args::*;
+pub use rpc::rpc_typescript;
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{anyhow, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::Mutex;
+use ts_rs::TS;
+
+use crate::application::{self as app, transfer};
+use crate::domain::design;
+use crate::domain::edit::{self, SaveResult};
+use crate::domain::export::ExportArg;
+use crate::domain::model::*;
+use crate::domain::sql::split::{self, Dialect};
+use crate::domain::sql::statement;
+use crate::infrastructure::claude_code as ai;
+use crate::infrastructure::db::{self, Connection, Pool};
+use crate::infrastructure::export;
+use crate::infrastructure::persistence::connections_file::ConnectionsFile;
+use crate::infrastructure::persistence::private_file::write_private;
+use crate::infrastructure::persistence::scripts::{Favorite, ScriptInfo, Scripts};
+use crate::infrastructure::persistence::tasks_file::Tasks;
+use crate::infrastructure::tunnel::{self, Tunnel};
+use crate::infrastructure::vault::{self, Vault};
+use app::backup::DumpArg;
+use app::ports::ExecOptions;
+use app::table_edits::{DesignArg, SaveChangesArg};
+
+struct Open {
+    pool: Pool,
+    config: ConnectionConfig,
+    /// Kept alive as long as the pool; dropping it closes the forward.
+    _tunnel: Option<Tunnel>,
+}
+
+/// Where the saved passwords are kept, for the connection dialog.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretStorage {
+    /// In the system keychain; otherwise in the connections file.
+    pub keychain: bool,
+    /// Why the keychain is not used, when it was tried.
+    pub problem: Option<String>,
+}
+
+/// SSH secrets typed for this run only.
+#[derive(Default, Clone)]
+struct SshSecrets {
+    password: Option<String>,
+    passphrase: Option<String>,
+}
+
+pub struct Service {
+    connections: ConnectionsFile,
+    open: Mutex<HashMap<String, Arc<Open>>>,
+    sessions: Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
+    backends: std::sync::Mutex<HashMap<String, i64>>,
+    /// Schema each session was last switched to, so the switch runs only on change.
+    session_schema: std::sync::Mutex<HashMap<String, String>>,
+    /// Passwords typed for this run only (not saved).
+    typed_passwords: std::sync::Mutex<HashMap<String, String>>,
+    typed_ssh: std::sync::Mutex<HashMap<String, SshSecrets>>,
+    /// Where saved passwords are kept.
+    vault: Vault,
+    /// Saved scripts and favourite objects.
+    scripts: Scripts,
+    /// Assistant settings and each connection's knowledge.
+    ai: ai::Store,
+    /// Saved exports, backups and copies.
+    tasks: Tasks,
+    /// PL/pgSQL debugging runs, by id.
+    debuggers: std::sync::Mutex<HashMap<String, Arc<Mutex<app::debug::Debugger>>>>,
+    /// Sessions with a transaction open (manual commit).
+    in_transaction: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Every connection opens read-only (the assistant's database server).
+    force_read_only: bool,
+    /// Assistant conversations running now, by id.
+    ai_jobs: std::sync::Mutex<HashMap<String, Arc<std::sync::Mutex<ai::Job>>>>,
+    /// How to start the database server the assistant uses: the program and
+    /// the arguments before the connection id.
+    mcp_command: Option<(PathBuf, Vec<String>)>,
+}
+
+impl Service {
+    pub fn new(store: Option<PathBuf>) -> Self {
+        let store = store.unwrap_or_else(|| {
+            dirs::config_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("sonda")
+                .join("connections.json")
+        });
+        let dir = store.parent().unwrap_or(std::path::Path::new("."));
+        let scripts = Scripts::new(dir);
+        let tasks = Tasks::new(dir);
+        let ai = ai::Store::new(dir);
+        Self {
+            connections: ConnectionsFile::new(store),
+            scripts,
+            tasks,
+            ai,
+            debuggers: Default::default(),
+            open: Mutex::default(),
+            sessions: Mutex::default(),
+            backends: Default::default(),
+            session_schema: Default::default(),
+            typed_passwords: Default::default(),
+            typed_ssh: Default::default(),
+            vault: Vault::file(),
+            in_transaction: Default::default(),
+            force_read_only: false,
+            ai_jobs: Default::default(),
+            mcp_command: None,
+        }
+    }
+
+    /// The connections file.
+    pub fn store_path(&self) -> &std::path::Path {
+        self.connections.path()
+    }
+
+    /// Opens every connection read-only, whatever its settings say.
+    pub fn read_only_everywhere(mut self) -> Self {
+        self.force_read_only = true;
+        self
+    }
+
+    /// How to start the assistant's database server: `program args… <id>`.
+    pub fn with_mcp_command(mut self, program: PathBuf, args: Vec<String>) -> Self {
+        self.mcp_command = Some((program, args));
+        self
+    }
+
+    /// Keeps saved passwords in `vault` instead of the connections file, and
+    /// moves there any the file still holds.
+    pub fn with_vault(mut self, vault: Vault) -> Self {
+        self.vault = vault;
+        if self.vault.uses_keychain() {
+            let raw = self.read_file();
+            if raw
+                .iter()
+                .any(|c| !vault::Secrets::take(&mut c.clone()).is_empty())
+            {
+                let mut list = raw;
+                self.vault.fill(&mut list);
+                let _ = self.save_all(&list);
+            }
+        }
+        self
+    }
+
+    pub fn secret_storage(&self) -> SecretStorage {
+        SecretStorage {
+            keychain: self.vault.uses_keychain(),
+            problem: self.vault.problem(),
+        }
+    }
+
+    fn debugger(&self, id: &str) -> Result<Arc<Mutex<app::debug::Debugger>>> {
+        self.debuggers
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| {
+                anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "Essa depuração já terminou.",
+                        "This debugging session has already ended."
+                    )
+                )
+            })
+    }
+}

@@ -1,7 +1,7 @@
-import { rpc } from '../lib/api';
+import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app } from '../lib/state.svelte';
-import type { ConnectionConfig, Dialect, SavedConnection } from '../lib/types';
+import { app } from '../state/app.svelte';
+import type { ConnectionConfig, Dialect, SavedConnection } from '../api/types';
 import { absolute, restore, show, type Args, type Call, type Field, type Handler } from './bridge';
 import { connection, given, label, message, open, plain } from './common';
 

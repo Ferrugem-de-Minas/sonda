@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value;
-use sonda_core::service::{DumpArg, ExportArg};
+use sonda_core::application::backup::DumpArg;
+use sonda_core::domain::export::ExportArg;
 use sonda_core::Service;
 use tauri::{Manager, State};
 
@@ -181,8 +182,8 @@ fn main() {
             std::fs::create_dir_all(&dir)?;
             // Saved passwords go to the system keychain when there is one.
             let store = dir.join("connections.json");
-            let mut service =
-                Service::new(Some(store.clone())).with_vault(sonda_core::vault::Vault::system());
+            let mut service = Service::new(Some(store.clone()))
+                .with_vault(sonda_core::infrastructure::vault::Vault::system());
             // The assistant starts this same program as its database server.
             if let Ok(exe) = std::env::current_exe() {
                 service = service.with_mcp_command(

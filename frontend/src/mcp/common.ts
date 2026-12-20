@@ -1,9 +1,9 @@
 /** What the tools share: finding and opening connections, running SQL and turning results into text. */
 import { invoke } from '@tauri-apps/api/core';
-import { rpc } from '../lib/api';
+import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app, quoteIdent } from '../lib/state.svelte';
-import type { Cell, ColumnInfo, DbError, ObjectInfo, ResultSet, SavedConnection } from '../lib/types';
+import { app, quoteIdent } from '../state/app.svelte';
+import type { Cell, ColumnInfo, DbError, ObjectInfo, ResultSet, SavedConnection } from '../api/types';
 import { find, hide, HIDDEN, hideText, type Args, type Call } from './bridge';
 
 /** Plain data, without Svelte's proxies. */

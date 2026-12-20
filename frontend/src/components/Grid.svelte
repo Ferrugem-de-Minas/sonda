@@ -5,8 +5,8 @@
   const showType = (t: string) => (t === t.toUpperCase() ? t.toLowerCase() : t);
 
   import { tick } from 'svelte';
-  import type { Cell, ColumnInfo } from '../lib/types';
-  import { app } from '../lib/state.svelte';
+  import type { Cell, ColumnInfo } from '../api/types';
+  import { app } from '../state/app.svelte';
   import { formatRows, parseTyped, type CopyFormat, type SelectionStats } from '../lib/format';
   import Icon from './Icon.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
