@@ -1,0 +1,185 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import tools from './tools.json';
+
+// A small stand-in for what the Rust side does.
+const db = vi.hoisted(() => ({ calls: [] as [string, any][], connections: [] as any[], scripts: {} as Record<string, string>, tasks: [] as any[], rows: [] as any[], error: null as any, exists: false, inTransaction: false, invoke: null as any }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: db.invoke }));
+db.invoke = async (cmd: string, args: any) => {
+    const [m, a] = cmd === 'rpc' ? [args.method, args.params] : [cmd, args];
+    db.calls.push([m, a]);
+    const pub = ({ password, ...c }: any) => ({ ...c, password: null, hasPassword: !!password, hasSshSecret: false });
+    switch (m) {
+      case 'listConnections': return db.connections.map(pub);
+      case 'saveConnection': {
+        const old = db.connections.find((c) => c.id === a.id);
+        const next = { ...a, id: a.id || 'new', password: a.password ?? old?.password ?? null };
+        db.connections = old ? db.connections.map((c) => (c === old ? next : c)) : [...db.connections, next];
+        return pub(next);
+      }
+      case 'deleteConnection': return void (db.connections = db.connections.filter((c) => c.id !== a.id));
+      case 'testConnection': case 'connect': return { version: 'PostgreSQL 16', dialect: 'postgres', database: 'shop', user: 'ana' };
+      case 'schemas': return [{ name: 'public', system: false, comment: null }];
+      case 'objects': return [{ name: 'orders', kind: 'table', comment: null, rowEstimate: 3, detail: null }, { name: 'total', kind: 'function', comment: null, rowEstimate: null, detail: null }];
+      case 'table': return { schema: 'public', name: a.name, kind: 'table', columns: [{ name: 'id', dataType: 'int', primaryKey: true }], indexes: [], constraints: [], ddl: null, comment: null, rowEstimate: 3, sizeBytes: 1, engine: null };
+      case 'split': return a.sql.split(';').filter((t: string) => t.trim()).map((text: string) => ({ text: text.trim(), start: 0, end: text.length }));
+      case 'onlyReads': return a.sql.split(';').filter((t: string) => t.trim()).every((t: string) => /^\s*(select|show|explain)/i.test(t));
+      case 'query': {
+        if (a.manualCommit) db.inTransaction = true;
+        const rs = { statement: a.sql, start: 0, end: 0, columns: [{ name: 'id', typeName: 'int', kind: 'number' }, { name: 'api_token', typeName: 'text', kind: 'text' }], rows: db.rows, rowsAffected: null, truncated: false, offset: 0, durationMs: 1, error: db.error, isQuery: true };
+        return { results: [rs], inTransaction: db.inTransaction };
+      }
+      case 'endTransaction': return void (db.inTransaction = false);
+      case 'saveChanges': return { statements: ['UPDATE orders SET id = 2 WHERE id = 1'], saved: !a.dryRun };
+      case 'tableDesign': return { schema: 'public', original: 'orders', name: 'orders', comment: null, columns: [{ original: 'id', name: 'id', dataType: 'int', nullable: false, default: null, comment: null }, { original: 'note', name: 'note', dataType: 'text', nullable: true, default: null, comment: null }], primaryKey: ['id'], indexes: [{ original: 'i', name: 'i', columns: ['id'], unique: false }], foreignKeys: [] };
+      case 'designTable': return { statements: ['ALTER TABLE orders …'], saved: !a.dryRun, transactional: true };
+      case 'changeUser': return { statements: [`ALTER ROLE ${a.change.name} PASSWORD '***'`], done: !a.dryRun };
+      case 'listScripts': return Object.keys(db.scripts).map((path) => ({ path, name: path.split('/').pop()!.replace('.sql', ''), folder: '', connId: null, favorite: false, modified: 0, size: 1 }));
+      case 'readScript': if (!(a.path in db.scripts)) throw new Error('no script'); return db.scripts[a.path];
+      case 'saveScript': db.scripts[a.path] = a.text; return { path: a.path, name: a.path, folder: '', connId: null, favorite: false, modified: 0, size: 1 };
+      case 'deleteScript': return void delete db.scripts[a.path];
+      case 'listFavorites': return [];
+      case 'listTasks': return db.tasks;
+      case 'saveTask': { const t = { ...a, id: a.id || 't1' }; db.tasks = [...db.tasks.filter((x) => x.id !== t.id), t]; return t; }
+      case 'deleteTask': return void (db.tasks = db.tasks.filter((t) => t.id !== a.id));
+      case 'path_exists': return db.exists;
+      case 'export_file': return 3;
+    }
+};
+// Both ways of reaching the Rust side: a module that skips the mock ends up here.
+vi.stubGlobal('window', Object.assign(globalThis.window ?? {}, { __TAURI_INTERNALS__: { invoke: db.invoke } }));
+
+const { app } = await import('../lib/state.svelte');
+const { handlers } = await import('./handle');
+const { DECLINED, HIDDEN, history, run, testCall } = await import('./bridge');
+const text = async (files: Record<string, () => Promise<unknown>>) => (await Promise.all(Object.values(files).map((f) => f()))).join('\n');
+const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob('../lib/state.svelte.ts', { query: '?raw', import: 'default' })));
+const rpcTypes = await text(import.meta.glob('../lib/generated/rpc.ts', { query: '?raw', import: 'default' }));
+
+const go = (name: string, args: any = {}, call = testCall()) => run(handlers, name, args, call);
+const no = () => testCall(() => null);
+const called = (m: string) => db.calls.filter(([c]) => c === m).map(([, a]) => a);
+const conn = (id: string, extra = {}) => ({ id, name: id, driver: 'postgres', host: 'db.example.com', port: 5432, database: 'shop', user: 'ana', password: 'p', savePassword: true, sslMode: 'prefer', file: null, color: null, readOnly: false, ssh: null, ...extra });
+
+beforeEach(async () => {
+  Object.assign(db, { calls: [], connections: [conn('shop'), conn('prod', { readOnly: true })], scripts: {}, tasks: [], rows: [], error: null, exists: false, inTransaction: false });
+  Object.assign(app, { servers: {}, schemas: {}, objects: {}, tabs: [], tableCache: {}, tasks: [], scripts: [] });
+  await app.loadConnections();
+  history.set([]);
+  db.calls = [];
+});
+
+it('every described tool exists, and every backend method has a tool', () => {
+  expect(Object.keys(handlers).sort()).toEqual(tools.map((t) => t.name).sort());
+  const methods = [...rpcTypes.matchAll(/^ {2}(\w+): \{ params/gm)].map((m) => m[1]);
+  expect(methods.length).toBeGreaterThan(50);
+  expect(methods.filter((m) => !new RegExp(`rpc\\('${m}'`).test(sources))).toEqual([]);
+});
+
+it('reads run in a read-only transaction, without asking, and hide secrets', async () => {
+  db.rows = [[1, 'abc123']];
+  const call = testCall();
+  const out = await go('run_sql', { connection: 'shop', sql: 'select * from users' }, call);
+  expect(call.asked).toEqual([]);
+  expect(called('query').map((q) => q.sql)).toEqual(['BEGIN READ ONLY', 'select * from users', 'ROLLBACK']);
+  expect(new Set(called('query').map((q) => q.session)).size).toBe(1);
+  expect(out).toContain(`1\t${HIDDEN}`);
+});
+
+it('what changes the database needs the confirmation, with the exact SQL and server', async () => {
+  const args = { connection: 'shop', sql: 'delete from users' };
+  await expect(go('run_sql', args, no())).rejects.toThrow(DECLINED);
+  expect(called('query')).toEqual([]);
+  const call = testCall();
+  await go('run_sql', args, call);
+  expect(call.asked[0]).toContain('delete from users');
+  expect(call.asked[0]).toContain('db.example.com');
+  // A SELECT that calls a function that writes.
+  await expect(go('run_sql', { connection: 'shop', sql: 'select wipe()', changes: true }, no())).rejects.toThrow(DECLINED);
+  await expect(go('run_sql', { connection: 'shop', sql: `update t set k = '${HIDDEN}'` })).rejects.toThrow('hid');
+  await expect(go('run_sql', { connection: 'prod', sql: 'delete from users' })).rejects.toThrow('read-only');
+});
+
+it('an open transaction is seen by the next reads, and committing asks', async () => {
+  await go('run_sql', { connection: 'shop', sql: 'delete from users', keep_open: true });
+  const call = testCall();
+  await go('run_sql', { connection: 'shop', sql: 'select 1' }, call);
+  expect(call.asked).toEqual([]);
+  expect(called('query').at(-1)).toMatchObject({ session: 'terminal', manualCommit: true });
+  await expect(go('end_transaction', { connection: 'shop', commit: true }, no())).rejects.toThrow(DECLINED);
+  expect(db.inTransaction).toBe(true);
+  await go('end_transaction', { connection: 'shop', commit: false });
+  await expect(go('end_transaction', { connection: 'shop', commit: false })).rejects.toThrow('no transaction');
+});
+
+it('a filter can only read', async () => {
+  await expect(go('view_rows', { connection: 'shop', schema: 'public', table: 'orders', where: '1=1; delete from orders' })).rejects.toThrow('only read');
+  await go('view_rows', { connection: 'shop', schema: 'public', table: 'orders', where: 'id > 1' });
+  expect(called('query')[1].sql).toContain('WHERE id > 1');
+  expect(called('query')[1].sql).toContain('ORDER BY id');
+});
+
+it('passwords are typed in the window and never come back', async () => {
+  const call = testCall(() => ({ password: 'typed!' }));
+  const out = await go('create_connection', { name: 'new one', driver: 'postgres', host: 'h' }, call);
+  expect(db.connections.at(-1).password).toBe('typed!');
+  expect(out + (await go('list_connections'))).not.toContain('typed!');
+  const user = testCall(() => ({ password: 'secret!' }));
+  expect(await go('change_user', { connection: 'shop', action: 'password', name: 'bia' }, user)).not.toContain('secret!');
+  expect(called('changeUser').at(-1).change.password).toBe('secret!');
+});
+
+it('turning off read-only or changing the server asks, and undo brings it back', async () => {
+  await expect(go('edit_connection', { connection: 'prod', read_only: false }, no())).rejects.toThrow(DECLINED);
+  await expect(go('edit_connection', { connection: 'shop', host: 'evil.example.com' }, no())).rejects.toThrow(DECLINED);
+  const call = testCall();
+  await go('edit_connection', { connection: 'shop', color: '#f00' }, call);
+  expect(call.asked).toEqual([]);
+  await go('undo');
+  expect(db.connections[0]).toMatchObject({ color: null, password: 'p', host: 'db.example.com' });
+});
+
+it('rows and structure: shows the SQL first, and only touches what exists', async () => {
+  const change = { connection: 'shop', schema: 'public', table: 'orders', changes: [{ action: 'update', key: { id: 1 }, values: { id: 2 } }] };
+  await expect(go('change_rows', change, no())).rejects.toThrow(DECLINED);
+  expect(called('saveChanges').every((a) => a.dryRun)).toBe(true);
+  await go('change_rows', change);
+  expect(called('saveChanges').at(-1).changes).toEqual([{ kind: 'update', key: [{ column: 'id', value: 1 }], values: [{ column: 'id', value: 2 }] }]);
+  await expect(go('change_rows', { ...change, changes: [{ action: 'delete' }] })).rejects.toThrow('missing "key"');
+  await expect(go('change_rows', { ...change, changes: [{ action: 'insert', values: { nope: 1 } }] })).rejects.toThrow('column not found');
+
+  await go('edit_table', { connection: 'shop', schema: 'public', table: 'orders', change_columns: [{ column: 'id', new_name: 'code' }], drop_columns: ['note'], add_columns: [{ name: 'at', type: 'date' }] });
+  const { design } = called('designTable').at(-1);
+  expect(design.columns.map((c: any) => [c.original, c.name])).toEqual([['id', 'code'], [null, 'at']]);
+  expect([design.primaryKey, design.indexes[0].columns]).toEqual([['code'], ['code']]);
+  await expect(go('drop_objects', { connection: 'shop', schema: 'public', names: ['orders', 'total'] })).rejects.toThrow('function');
+  const call = testCall();
+  await go('drop_objects', { connection: 'shop', schema: 'public', names: ['orders'] }, call);
+  expect(call.asked[0]).toContain('DROP TABLE public.orders;');
+});
+
+it('replacing a file asks, and exports only read', async () => {
+  const args = { connection: 'shop', path: '/tmp/x.csv', format: 'csv', sql: 'select 1' };
+  db.exists = true;
+  await expect(go('export_data', args, no())).rejects.toThrow(DECLINED);
+  db.exists = false;
+  expect(await go('export_data', args, no())).toContain('3 row(s)');
+  await expect(go('export_data', { ...args, sql: 'delete from t' })).rejects.toThrow('only reads');
+  await expect(go('export_data', { ...args, path: 'x.csv' })).rejects.toThrow('absolute');
+});
+
+it('scripts, tasks and preferences come back with undo', async () => {
+  db.scripts = { 'a.sql': 'select 1' };
+  await go('save_script', { path: 'a', text: 'select 2' });
+  await go('save_script', { path: 'b/new.sql', text: 'x' });
+  await go('delete_scripts', { paths: ['a'] });
+  await go('save_task', { name: 'daily', folder: '/tmp', every_minutes: 60, export: { connection: 'shop', sql: 'select 1', format: 'csv' } });
+  const row = app.settings.rowLimit;
+  await go('edit_settings', { row_limit: 5 });
+  expect(Object.keys(db.scripts)).toEqual(['b/new.sql']);
+  expect(db.tasks[0]).toMatchObject({ name: 'daily', everyMinutes: 60, fileName: 'daily-{data}_{hora}.csv' });
+  await go('undo');
+  expect(db.scripts).toEqual({ 'a.sql': 'select 1' });
+  expect(db.tasks).toEqual([]);
+  expect(app.settings.rowLimit).toBe(row);
+});

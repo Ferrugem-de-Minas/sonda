@@ -1,0 +1,205 @@
+import { rpc } from '../lib/api';
+import { tr } from '../lib/i18n';
+import { app } from '../lib/state.svelte';
+import type { ScriptInfo } from '../lib/generated/ScriptInfo';
+import type { Task } from '../lib/generated/Task';
+import type { TaskJob } from '../lib/generated/TaskJob';
+import { absolute, find, hideText, restore, type Args, type Call, type Handler } from './bridge';
+import { connection, label, noHidden, object, open, plain, sqlItem } from './common';
+
+const connName = (id: string | null | undefined) => app.conn(id)?.name ?? null;
+
+async function script(path: string): Promise<ScriptInfo> {
+  const wanted = path.replace(/\.sql$/i, '');
+  return find(await rpc('listScripts'), wanted, (s) => [s.path.replace(/\.sql$/i, ''), s.name], 'script');
+}
+const readIf = (path: string) => rpc('readScript', { path }).catch(() => null);
+
+/** The text as the app has it: an open tab writes its script a moment after typing. */
+async function settle(path: string) {
+  for (const t of app.tabs) if (t.kind === 'sql' && t.scriptPath === path) await app.flushScript(t);
+}
+
+async function write(path: string, text: string, connId?: string) {
+  const info = await rpc('saveScript', { path, text, connId });
+  for (const t of app.tabs) if (t.kind === 'sql' && t.scriptPath === path) [t.sql, t.savedText] = [text, text];
+  await app.loadScripts();
+  return info;
+}
+
+const task = async (wanted: string): Promise<Task> => find(await rpc('listTasks'), wanted, (t) => [t.id, t.name], 'task');
+
+function jobText(job: TaskJob): string {
+  if (job.export) return `export ${connName(job.export.id)} as ${job.export.format}: ${job.export.sql}`;
+  if (job.backup) return `backup ${connName(job.backup.id)}, ${job.backup.schema}${job.backup.tables.length ? ` (${job.backup.tables.join(', ')})` : ''}`;
+  const c = job.copy!;
+  return `copy ${c.tables.join(', ')} from ${connName(c.sourceId)}, ${c.sourceSchema} to ${connName(c.targetId)}, ${c.targetSchema} (${c.mode ?? 'create'})`;
+}
+
+async function jobOf(a: Args, call: Call): Promise<TaskJob | null> {
+  if ([a.export, a.backup, a.copy].filter(Boolean).length > 1) throw new Error('use only one of "export", "backup" and "copy"');
+  const none = { export: null, backup: null, copy: null };
+  if (a.export) {
+    const c = connection(a.export.connection);
+    noHidden(a.export.sql);
+    if (!(await rpc('onlyReads', { sql: a.export.sql, dialect: c.driver }))) throw new Error('the query of an export must only read');
+    return { ...none, export: { id: c.id, sql: a.export.sql, schema: a.export.schema ?? null, format: a.export.format, table: null } };
+  }
+  if (a.backup) {
+    const b = a.backup;
+    return { ...none, backup: { id: connection(b.connection).id, schema: b.schema, tables: b.tables ?? [], structure: b.structure ?? true, data: b.data ?? true, code: b.code ?? true, drop: !!b.drop_first } };
+  }
+  if (a.copy) {
+    const k = a.copy;
+    const src = await open(k.source, call);
+    for (const t of k.tables) await object(src, k.source_schema, t);
+    return { ...none, copy: { sourceId: src.id, sourceSchema: k.source_schema, tables: k.tables, targetId: connection(k.target).id, targetSchema: k.target_schema, mode: k.mode ?? 'create' } };
+  }
+  return null;
+}
+
+const when = (ms: number) => new Date(ms).toLocaleString('sv').slice(0, 16);
+
+export const library: Record<string, Handler> = {
+  list_scripts: async (a) => {
+    const list = (await rpc('listScripts')).filter((s) => !a.search || s.path.toLowerCase().includes(a.search.toLowerCase()));
+    return list.map((s) => `${s.path}${s.favorite ? ' [favorite]' : ''}${s.connId ? ` (${connName(s.connId) ?? 'deleted connection'})` : ''}, ${s.size} bytes, ${when(s.modified)}`).join('\n') || 'No scripts found.';
+  },
+
+  read_script: async (a) => {
+    const s = await script(a.path);
+    await settle(s.path);
+    return hideText(await rpc('readScript', { path: s.path }));
+  },
+
+  save_script: async (a, call) => {
+    noHidden(a.text);
+    const path = /\.sql$/i.test(a.path) ? a.path : `${a.path}.sql`;
+    const connId = a.connection && connection(a.connection).id;
+    await settle(path);
+    const before = await readIf(path);
+    await write(path, a.text, connId);
+    call.done(
+      before === null ? tr(`Script ${path} criado`, `Script ${path} created`) : tr(`Script ${path} alterado`, `Script ${path} changed`),
+      restore(() => readIf(path), a.text, async () => {
+        if (before === null) await app.deleteScript(await script(path));
+        else await write(path, before);
+      }),
+    );
+    return before === null ? `created ${path}` : `saved ${path}`;
+  },
+
+  edit_script: async (a, call) => {
+    const s = await script(a.path);
+    let path = s.path;
+    if (a.new_path) {
+      const r = await rpc('renameScript', { from: s.path, to: a.new_path });
+      path = r.path;
+      for (const t of app.tabs) if (t.kind === 'sql' && t.scriptPath === s.path) [t.scriptPath, t.title] = [r.path, r.name];
+    }
+    const meta = { favorite: a.favorite as boolean | undefined, connId: a.connection && connection(a.connection).id };
+    if (meta.favorite !== undefined || meta.connId) await rpc('setScriptMeta', { path, ...meta });
+    await app.loadScripts();
+    const seen = async () => (await rpc('listScripts')).filter((x) => x.path === path).map((x) => [x.path, x.favorite, x.connId]);
+    call.done(
+      tr(`Script ${s.path} alterado`, `Script ${s.path} changed`),
+      restore(seen, await seen(), async () => {
+        if (path !== s.path) await app.renameScript(await script(path), s.path);
+        await rpc('setScriptMeta', { path: s.path, favorite: s.favorite, connId: s.connId ?? undefined });
+        await app.loadScripts();
+      }),
+    );
+    return `saved ${path}`;
+  },
+
+  delete_scripts: async (a, call) => {
+    const list = await Promise.all((a.paths as string[]).map(script));
+    await call.confirm(list.length === 1 ? tr('Excluir este script?', 'Delete this script?') : tr(`Excluir ${list.length} scripts?`, `Delete ${list.length} scripts?`), list.map((s) => s.path), tr('Excluir', 'Delete'));
+    for (const s of list) {
+      await settle(s.path);
+      const text = await rpc('readScript', { path: s.path });
+      await rpc('deleteScript', { path: s.path });
+      for (const t of app.tabs) if (t.kind === 'sql' && t.scriptPath === s.path) [t.scriptPath, t.savedText] = [null, ''];
+      call.done(tr(`Script ${s.path} excluído`, `Script ${s.path} deleted`), restore(() => readIf(s.path), null, async () => {
+        await write(s.path, text, s.connId ?? undefined);
+        if (s.favorite) await rpc('setScriptMeta', { path: s.path, favorite: true });
+      }));
+    }
+    await app.loadScripts();
+    return `deleted: ${list.map((s) => s.path).join(', ')}`;
+  },
+
+  list_favorites: async () => (await rpc('listFavorites')).map((f) => `${connName(f.connId) ?? f.connId}: ${f.kind} ${f.schema}.${f.name}`).join('\n') || 'There are no favorites.',
+
+  set_favorite: async (a, call) => {
+    const c = await open(a.connection, call);
+    const { name, kind } = await object(c, a.schema, a.name);
+    if (app.isFavorite(c.id, a.schema, name) === a.on) return a.on ? 'it is already a favorite' : 'it is not a favorite';
+    const set = async (on: boolean) => void (app.favorites = await rpc('setFavorite', { favorite: { connId: c.id, schema: a.schema, name, kind }, on }));
+    await set(a.on);
+    call.done(a.on ? tr(`${name} nos favoritos`, `${name} added to favorites`) : tr(`${name} fora dos favoritos`, `${name} removed from favorites`), restore(async () => app.isFavorite(c.id, a.schema, name), a.on, () => set(!a.on)));
+    return a.on ? 'added' : 'removed';
+  },
+
+  list_tasks: async () => {
+    const list = await rpc('listTasks');
+    const one = (t: Task) =>
+      hideText([`${t.id} ${t.name}${t.everyMinutes ? `, every ${t.everyMinutes} min` : ''}`, `  ${jobText(t.job)}`, ...(t.folder ? [`  to ${t.folder}/${t.fileName}`] : []), ...t.runs.slice(0, 3).map((r) => `  ${when(r.at)} ${r.ok ? 'ok' : 'failed'}${r.scheduled ? ' (scheduled)' : ''}: ${r.message}`)].join('\n'));
+    return list.map(one).join('\n') || 'There are no tasks.';
+  },
+
+  save_task: async (a, call) => {
+    const before = a.task ? plain(await task(a.task)) : null;
+    const job = (await jobOf(a, call)) ?? before?.job;
+    if (!job) throw new Error('missing "export", "backup" or "copy"');
+    const next: Task = {
+      id: before?.id ?? '', name: a.name ?? before?.name ?? '', job, folder: a.folder !== undefined ? absolute(a.folder) : (before?.folder ?? ''),
+      fileName: a.file_name ?? before?.fileName ?? `${(a.name ?? 'task').replace(/[\\/:*?"<>|]+/g, '-')}-{data}_{hora}.${job.backup ? 'sql' : job.export?.format === 'markdown' ? 'md' : (job.export?.format ?? 'csv')}`,
+      everyMinutes: a.every_minutes === undefined ? (before?.everyMinutes ?? null) : a.every_minutes || null, runs: [],
+    };
+    if (!next.name.trim()) throw new Error('missing "name"');
+    if (!job.copy && !next.folder) throw new Error('missing "folder"');
+    const ids = [job.export?.id, job.backup?.id, job.copy?.sourceId, job.copy?.targetId].filter((x): x is string => !!x);
+    await call.confirm(
+      before ? tr(`Mudar a tarefa ${before.name}?`, `Change the task ${before.name}?`) : tr(`Criar a tarefa ${next.name}?`, `Create the task ${next.name}?`),
+      [
+        ...new Set(ids.map((id) => label(app.conn(id)!))),
+        sqlItem(jobText(job)),
+        ...(job.copy?.mode === 'replace' ? [tr('A cada vez, apaga antes as linhas que estão no destino.', 'Each time, it deletes the rows at the target first.')] : []),
+        ...(job.copy ? [] : [`${next.folder}/${next.fileName}`]),
+        next.everyMinutes ? tr(`Roda sozinha a cada ${next.everyMinutes} minutos, com o app aberto.`, `Runs by itself every ${next.everyMinutes} minutes, while the app is open.`) : tr('Só roda quando alguém pedir.', 'Only runs when someone asks.'),
+      ],
+      tr('Salvar', 'Save'),
+    );
+    const saved = plain(await app.saveTask(next));
+    const seen = async () => (await rpc('listTasks')).filter((t) => t.id === saved.id).map((t) => ({ ...t, runs: [] }));
+    call.done(tr(`Tarefa "${saved.name}" salva`, `Task "${saved.name}" saved`), restore(seen, [{ ...saved, runs: [] }], () => (before ? app.saveTask(before) : app.deleteTask(saved.id))));
+    return `saved ${saved.id}`;
+  },
+
+  run_task: async (a, call) => {
+    const t = await task(a.task);
+    if (app.taskRunning[t.id]) throw new Error('it is already running');
+    const copy = t.job.copy;
+    if (copy) await call.confirm(tr(`Rodar a tarefa ${t.name}?`, `Run the task ${t.name}?`), [jobText(t.job), label(app.conn(copy.targetId)!)], tr('Rodar', 'Run'));
+    for (const id of [t.job.export?.id, t.job.backup?.id, copy?.sourceId, copy?.targetId]) if (id) await open(id, call);
+    await app.loadTasks();
+    const r = await app.runTask(t.id);
+    if (!r) throw new Error(app.toast?.text ?? 'the task did not run');
+    if (!r.ok) throw new Error(r.message);
+    call.done(tr(`Tarefa "${t.name}" rodada`, `Task "${t.name}" run`));
+    return `${r.message}${r.file ? ` ${r.file}` : ''}`;
+  },
+
+  delete_tasks: async (a, call) => {
+    const list = await Promise.all((a.tasks as string[]).map(task));
+    await call.confirm(list.length === 1 ? tr(`Excluir a tarefa ${list[0].name}?`, `Delete the task ${list[0].name}?`) : tr(`Excluir ${list.length} tarefas?`, `Delete ${list.length} tasks?`), [...list.map((t) => t.name), tr('Os arquivos já gerados ficam.', 'The files already made stay.')], tr('Excluir', 'Delete'));
+    for (const t of list) {
+      await rpc('deleteTask', { id: t.id });
+      // It comes back with the same id, without the history of runs.
+      call.done(tr(`Tarefa "${t.name}" excluída`, `Task "${t.name}" deleted`), restore(async () => (await rpc('listTasks')).some((x) => x.id === t.id), false, () => app.saveTask(plain(t))));
+    }
+    await app.loadTasks();
+    return `deleted: ${list.map((t) => t.name).join(', ')}`;
+  },
+};

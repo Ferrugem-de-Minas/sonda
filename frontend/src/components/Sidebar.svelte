@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DROP, dropSql, emptySql, renameSql } from '../lib/objectSql';
   import { tr } from '../lib/i18n';
   import { app, formatCount, quoteIdent } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
@@ -144,13 +145,10 @@
     }
   }
 
-  const DROP: Record<string, string> = { table: 'TABLE', partitioned: 'TABLE', view: 'VIEW', matview: 'MATERIALIZED VIEW', dictionary: 'DICTIONARY', foreign: 'FOREIGN TABLE' };
   const NOUN: Record<string, string> = { table: tr('a tabela', 'the table'), partitioned: tr('a tabela', 'the table'), view: tr('a view', 'the view'), matview: tr('a view materializada', 'the materialized view'), dictionary: tr('o dicionário', 'the dictionary'), foreign: tr('a tabela estrangeira', 'the foreign table') };
 
   function dropObject(c: SavedConnection, schema: string, o: ObjectInfo) {
-    const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
-    const what = c.driver === 'clickhouse' && o.kind === 'matview' ? 'VIEW' : DROP[o.kind];
-    const sql = `DROP ${what} ${q};`;
+    const sql = dropSql(c.driver, schema, o);
     const tables = o.kind === 'table' || o.kind === 'partitioned';
     app.confirm({
       title: tr(`Excluir ${o.name}?`, `Delete ${o.name}?`),
@@ -161,8 +159,7 @@
   }
 
   function truncateObject(c: SavedConnection, schema: string, o: ObjectInfo) {
-    const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
-    const sql = c.driver === 'sqlite' ? `DELETE FROM ${q};` : `TRUNCATE TABLE ${q};`;
+    const sql = emptySql(c.driver, schema, o);
     const n = o.rowEstimate ? tr(` (cerca de ${formatCount(o.rowEstimate)})`, ` (about ${formatCount(o.rowEstimate)})`) : '';
     app.confirm({
       title: tr(`Esvaziar ${o.name}?`, `Empty ${o.name}?`),
@@ -170,15 +167,6 @@
       sql,
       buttons: [{ label: tr('Esvaziar', 'Empty'), tone: 'danger', action: () => runChange(c, schema, sql, tr(`${o.name} foi esvaziada.`, `${o.name} was emptied.`)) }],
     });
-  }
-
-  function renameSql(c: SavedConnection, schema: string, o: ObjectInfo, to: string) {
-    const qi = (n: string) => quoteIdent(n, c.driver);
-    const q = `${qi(schema)}.${qi(o.name)}`;
-    if (c.driver === 'mysql' || c.driver === 'clickhouse')
-      return `RENAME ${o.kind === 'dictionary' ? 'DICTIONARY' : 'TABLE'} ${q} TO ${qi(schema)}.${qi(to)};`;
-    const what = c.driver === 'postgres' ? (o.kind === 'view' ? 'VIEW' : o.kind === 'matview' ? 'MATERIALIZED VIEW' : o.kind === 'foreign' ? 'FOREIGN TABLE' : 'TABLE') : 'TABLE';
-    return `ALTER ${what} ${q} RENAME TO ${qi(to)};`;
   }
 
   function renameObject(c: SavedConnection, schema: string, o: ObjectInfo) {
@@ -193,7 +181,7 @@
           action: (to) => {
             to = to.trim();
             if (!to || to === o.name) return;
-            return runChange(c, schema, renameSql(c, schema, o, to), tr(`${o.name} agora se chama ${to}.`, `${o.name} is now called ${to}.`), o.name);
+            return runChange(c, schema, renameSql(c.driver, schema, o, to), tr(`${o.name} agora se chama ${to}.`, `${o.name} is now called ${to}.`), o.name);
           },
         },
       ],

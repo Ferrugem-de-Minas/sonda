@@ -1,0 +1,174 @@
+/** The assistant, the tabs and the preferences of the app. */
+import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '../lib/api';
+import { tr } from '../lib/i18n';
+import { app, type AdminView, type AiMessage, type Settings, type Tab } from '../lib/state.svelte';
+import { THEMES } from '../lib/themes';
+import { absolute, find, hideText, restore, show, type Handler } from './bridge';
+import { connection, given, message, noHidden, object, open, plain, resultText } from './common';
+
+const said = (m: AiMessage) => (m.role === 'user' ? `user: ${m.text}` : `assistant: ${(m.events ?? []).map((e) => (e.kind === 'text' ? e.text : `[${e.kind}${e.tool ? ` ${e.tool}` : ''}] ${e.text}`)).join('\n')}`);
+
+const tabOf = (wanted?: string): Tab => {
+  if (wanted) return find(app.tabs, wanted, (t) => [t.id, t.title], 'tab');
+  if (!app.activeTab) throw new Error('there is no tab open');
+  return app.activeTab;
+};
+const tabLine = (t: Tab) => `${t.id} ${t.kind} "${t.title}"${t.connId ? ` (${app.conn(t.connId)?.name})` : ''}${t.id === app.activeTabId ? ' [on screen]' : ''}${t.kind === 'sql' && t.inTransaction ? ' [open transaction]' : ''}${t.kind === 'sql' && t.running ? ' [running]' : ''}`;
+
+const ADMIN: Record<string, AdminView> = { dashboard: 'painel', sessions: 'sessoes', locks: 'travas', users: 'usuarios', backup: 'backup' };
+
+export const screen: Record<string, Handler> = {
+  view_assistant: async (a) => {
+    const s = await rpc('aiStatus', {});
+    const status = show({ found: s.found, program: s.path, version: s.version, problem: s.problem, model: s.config.model ?? 'default' });
+    if (!a.connection) return status;
+    const c = connection(a.connection);
+    const k = await rpc('aiKnowledge', { id: c.id });
+    const chat = app.aiChats[c.id];
+    return hideText([status, `folders: ${k.folders.join(', ') || 'none'}`, `notes: ${k.notes || 'none'}`, ...(chat?.messages.length ? ['', ...chat.messages.map(said)] : [])].join('\n'));
+  },
+
+  edit_assistant: async (a, call) => {
+    if ((a.notes !== undefined || a.folders) && !a.connection) throw new Error('missing "connection"');
+    const c = a.connection && connection(a.connection);
+    const folders = (a.folders as string[] | undefined)?.map(absolute);
+    const ask = [...(a.claude_path ? [tr(`Programa do Claude: ${a.claude_path}`, `Claude program: ${a.claude_path}`)] : []), ...(folders?.length ? [tr(`Pastas que ele pode ler: ${folders.join(', ')}`, `Folders it may read: ${folders.join(', ')}`)] : [])];
+    if (ask.length) await call.confirm(tr('Mudar o assistente?', 'Change the assistant?'), ask, tr('Mudar', 'Change'));
+    if (a.claude_path !== undefined || a.model !== undefined) {
+      const config = async () => (await rpc('aiStatus', {})).config;
+      const before = plain(await config());
+      await app.saveAiConfig(a.claude_path ?? before.claudePath ?? '', a.model ?? before.model ?? '');
+      call.done(tr('Assistente configurado', 'Assistant configured'), restore(config, plain(await config()), () => app.saveAiConfig(before.claudePath ?? '', before.model ?? '')));
+    }
+    if (c && (a.notes !== undefined || folders)) {
+      noHidden(a.notes ?? '');
+      const knowledge = () => rpc('aiKnowledge', { id: c.id });
+      const before = plain(await knowledge());
+      await app.saveKnowledge(c.id, { folders: folders ?? before.folders, notes: a.notes ?? before.notes });
+      call.done(tr(`O que o assistente sabe de "${c.name}"`, `What the assistant knows about "${c.name}"`), restore(knowledge, plain(await knowledge()), () => app.saveKnowledge(c.id, before)));
+    }
+    return 'saved';
+  },
+
+  ask_assistant: async (a, call) => {
+    const c = await open(a.connection, call);
+    if (app.aiChat(c.id).jobId) throw new Error('the assistant is still answering in the app');
+    if (a.new_conversation) app.newAiChat(c.id);
+    call.onCancel(() => void app.stopAi(c.id));
+    await app.askAi(c.id, a.question);
+    const last = app.aiChat(c.id).messages.at(-1);
+    return last ? hideText(said(last)) : 'no answer';
+  },
+
+  list_tabs: async () => app.tabs.map(tabLine).join('\n') || 'There are no open tabs.',
+
+  open_tab: async (a, call) => {
+    const { what } = a;
+    if (what === 'tasks') app.openTasks();
+    else if (what === 'tree' || what === 'scripts') {
+      app.setSideView(what);
+      return `showing ${what}`;
+    } else if (what === 'script') {
+      if (!a.name) throw new Error('missing "name"');
+      const list = await rpc('listScripts');
+      const opened = await app.openScript(find(list, a.name.replace(/\.sql$/i, ''), (s) => [s.path.replace(/\.sql$/i, ''), s.name], 'script'));
+      if (!opened) throw new Error('the script did not open');
+    } else {
+      if (!a.connection) throw new Error('missing "connection"');
+      const c = await open(a.connection, call);
+      const need = (...keys: string[]) => {
+        const missing = keys.find((k) => !a[k]);
+        if (missing) throw new Error(`missing "${missing}"`);
+      };
+      if (what === 'assistant') {
+        app.activeConnId = c.id;
+        app.toggleAi(true);
+        return 'showing the assistant';
+      }
+      if (what === 'sql') app.newSqlTab(c.id, a.sql ?? '', a.schema ?? null);
+      else if (what === 'table') {
+        need('schema', 'name');
+        const o = await object(c, a.schema, a.name);
+        app.openTable(c.id, a.schema, o.name, o.kind, a.where ?? '');
+      } else if (what === 'design') {
+        need('schema');
+        app.openDesign(c.id, a.schema, a.name ? (await object(c, a.schema, a.name)).name : null);
+      } else if (what === 'diagram') {
+        need('schema');
+        app.openDiagram(c.id, a.schema);
+      } else if (what === 'search') app.openSearch(c.id, a.schema ?? null);
+      else if (what === 'compare') {
+        need('schema');
+        app.openCompare(c.id, a.schema, a.name ?? null);
+      } else if (what === 'debug') {
+        need('schema', 'name');
+        app.openDebug(c.id, a.schema, a.name);
+      } else app.openAdmin(c.id, ADMIN[what], a.schema ?? null, what === 'users' ? (a.name ?? null) : null);
+    }
+    return tabLine(app.activeTab!);
+  },
+
+  read_tab: async (a) => {
+    const t = tabOf(a.tab);
+    const cut = (rows: unknown[]) => rows.slice(0, a.limit ?? 50);
+    if (t.kind === 'sql') {
+      const results = t.results.map((r) => resultText({ ...r, rows: cut(r.rows) as typeof r.rows, truncated: r.truncated || r.rows.length > (a.limit ?? 50) }));
+      return [tabLine(t), hideText(t.sql) || '(empty)', ...results.map((r, i) => `-- result ${i + 1}\n${r}`)].join('\n\n');
+    }
+    if (t.kind === 'table') {
+      return [tabLine(t), `${t.schema}.${t.name}, showing ${t.view}${t.where ? `, where ${t.where}` : ''}${t.sort ? `, by ${t.sort.col} ${t.sort.dir === 1 ? 'asc' : 'desc'}` : ''}`, ...(t.error ? [`error: ${t.error}`] : []), ...(t.data ? [resultText({ ...t.data, rows: cut(t.data.rows) as typeof t.data.rows })] : [])].join('\n');
+    }
+    return `${tabLine(t)}\nUse the tool of this subject to read its content.`;
+  },
+
+  edit_tab: async (a, call) => {
+    const t = tabOf(a.tab);
+    app.activeTabId = t.id;
+    if (a.sql === undefined) return tabLine(t);
+    if (t.kind !== 'sql') throw new Error('only SQL tabs have text');
+    if (t.running) throw new Error('the tab is running; wait for it to finish');
+    noHidden(a.sql);
+    const before = t.sql;
+    const write = async (text: string) => {
+      t.sql = text;
+      if (t.filePath) t.dirty = true;
+      app.scriptEdited(t);
+    };
+    await write(a.sql);
+    const { id } = t;
+    call.done(tr(`Texto da aba ${t.title}`, `Text of the tab ${t.title}`), restore(async () => app.tabs.find((x) => x.id === id && x.kind === 'sql' && x.sql === a.sql)?.id, id, () => write(before)));
+    return 'saved';
+  },
+
+  close_tab: async (a) => {
+    const t = tabOf(a.tab);
+    app.requestClose(t.id);
+    return app.tabs.some((x) => x.id === t.id) ? 'it has something not saved: the app is asking the user what to do' : 'closed';
+  },
+
+  view_history: async (a) => {
+    const id = a.connection && connection(a.connection).id;
+    const list = app.history.filter((h) => (!id || h.connId === id) && (!a.search || h.sql.toLowerCase().includes(a.search.toLowerCase()))).slice(0, a.limit ?? 30);
+    return hideText(list.map((h) => `${new Date(h.at).toLocaleString('sv')} ${app.conn(h.connId)?.name ?? 'deleted connection'} ${h.ok ? `${Math.round(h.ms)} ms` : 'failed'}\n${h.sql}`).join('\n\n')) || 'Nothing found.';
+  },
+
+  view_settings: async () => {
+    const [vault, folder, command] = await Promise.all([rpc('secretStorage', {}), rpc('scriptsFolder', {}), invoke<string>('mcp_command').catch(message)]);
+    const s = app.settings;
+    return show({
+      theme: s.theme, editor_font: s.editorFont, grid_font: s.gridFont, density: s.density, row_limit: s.rowLimit, manual_commit: s.manualCommit,
+      themes: ['auto', ...THEMES.map((t) => t.id)], scripts_folder: folder, saved_in_system_keychain: vault.keychain, keychain_problem: vault.problem, register_command: command,
+    });
+  },
+
+  edit_settings: async (a, call) => {
+    if (a.theme !== undefined && a.theme !== 'auto') find(THEMES, a.theme, (t) => [t.id, t.name], 'theme');
+    const patch = given({ theme: a.theme, editorFont: a.editor_font, gridFont: a.grid_font, density: a.density, rowLimit: a.row_limit, manualCommit: a.manual_commit }) as Partial<Settings>;
+    const read = async () => plain(app.settings);
+    const before = await read();
+    app.setSettings(patch);
+    call.done(tr('Preferências alteradas', 'Preferences changed'), restore(read, await read(), async () => app.setSettings(before)));
+    return 'saved';
+  },
+};

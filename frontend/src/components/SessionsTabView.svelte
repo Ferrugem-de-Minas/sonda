@@ -2,6 +2,7 @@
   import { locale, tr } from '../lib/i18n';
   import { app, type SessionsTab } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
+  import { SESSIONS, endSessionSql } from '../lib/serverSql';
   import type { ResultSet } from '../lib/types';
   import Icon from './Icon.svelte';
 
@@ -10,30 +11,6 @@
   const conn = $derived(app.conn(tab.connId));
   const dialect = $derived(conn?.driver ?? 'postgres');
   const canKill = $derived(!conn?.readOnly);
-
-  // One query per server; each lists the other client connections, not this one.
-  const LIST: Record<string, string> = {
-    postgres: `SELECT pid AS id, usename AS usuario, datname AS banco, NULLIF(application_name, '') AS aplicacao,
-  client_addr::text AS cliente, state AS estado, wait_event_type || ': ' || wait_event AS espera,
-  EXTRACT(EPOCH FROM (now() - COALESCE(query_start, backend_start)))::float8 AS segundos,
-  EXTRACT(EPOCH FROM (now() - xact_start))::float8 AS transacao, query AS consulta
-FROM pg_stat_activity
-WHERE pid <> pg_backend_pid() AND backend_type = 'client backend'
-ORDER BY state = 'active' DESC, query_start NULLS LAST`,
-    mysql: `SELECT ID AS id, USER AS usuario, DB AS banco, NULL AS aplicacao, HOST AS cliente,
-  CASE WHEN COMMAND = 'Sleep' THEN 'idle' ELSE 'active' END AS estado, STATE AS espera,
-  TIME AS segundos, NULL AS transacao, INFO AS consulta
-FROM information_schema.PROCESSLIST
-WHERE ID <> CONNECTION_ID()
-ORDER BY COMMAND = 'Sleep', TIME DESC`,
-    clickhouse: `SELECT query_id AS id, user AS usuario, current_database AS banco, client_name AS aplicacao,
-  toString(address) AS cliente, 'active' AS estado,
-  concat(formatReadableQuantity(read_rows), '${tr(' linhas lidas, ', ' rows read, ')}', formatReadableSize(memory_usage)) AS espera,
-  elapsed AS segundos, NULL AS transacao, query AS consulta
-FROM system.processes
-WHERE query_id != queryID()
-ORDER BY elapsed DESC`,
-  };
 
   interface Session {
     id: string;
@@ -94,7 +71,7 @@ ORDER BY elapsed DESC`,
     error = null;
     try {
       await app.ensureConnected(tab.connId);
-      const r = await rpc('query', { id: tab.connId, session: tab.id, sql: LIST[dialect], mode: 'exact', limit: 2000 });
+      const r = await rpc('query', { id: tab.connId, session: tab.id, sql: SESSIONS[dialect], mode: 'exact', limit: 2000 });
       const rs = r.results[0];
       if (rs?.error) error = rs.error.message;
       else tab.data = rs ?? null;
@@ -118,12 +95,7 @@ ORDER BY elapsed DESC`,
   });
 
   function kill(s: Session, whole: boolean) {
-    const sql =
-      dialect === 'postgres'
-        ? `SELECT ${whole ? 'pg_terminate_backend' : 'pg_cancel_backend'}(${Number(s.id)})`
-        : dialect === 'mysql'
-          ? `KILL ${whole ? '' : 'QUERY '}${Number(s.id)}`
-          : `KILL QUERY WHERE query_id = '${s.id.replace(/'/g, "''")}' ASYNC`;
+    const sql = endSessionSql(dialect, s.id, whole);
     const who = [s.user, s.app || s.client].filter(Boolean).join(' · ');
     app.confirm({
       title: whole ? tr('Encerrar a sessão?', 'End the session?') : tr('Cancelar a consulta?', 'Cancel the query?'),

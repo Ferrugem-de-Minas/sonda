@@ -108,6 +108,37 @@ A interface segue o idioma do sistema: português ou inglês.
   Alto contraste) ou automático pelo sistema, tamanho do texto do editor e da
   grade e densidade das linhas, em Ctrl+, ou na engrenagem.
 
+## Uso pelo terminal (MCP)
+
+Enquanto está aberto, o Sonda atende pedidos do [Claude Code](https://claude.com/claude-code) do terminal. Cadastre uma vez:
+
+```bash
+claude mcp add --scope user sonda -- sonda mcp
+```
+
+No AppImage, troque o segundo `sonda` pelo caminho do arquivo; o botão **Claude** mostra o comando pronto. Depois é
+só pedir: "ache os pedidos sem cliente no banco da loja e me mostre como corrigir".
+
+- Com o app fechado, as ferramentas avisam que é preciso abrir.
+- Cobre o app inteiro: conexões, tabelas, SQL, linhas, estrutura, importação e exportação, cópias, comparações,
+  backup, sessões, travas, usuários, scripts, tarefas, depurador de funções, assistente, abas e preferências.
+- **Consultas que só leem rodam na hora**, numa transação somente leitura do próprio banco.
+- **Espera a sua confirmação na janela do Sonda:** tudo o que muda dados, estrutura, usuários ou arquivos. Ela
+  mostra o SQL exato e o servidor. Conexões marcadas como somente leitura recusam mudanças.
+- **Senhas são digitadas na janela do app**, nunca na conversa.
+- O **Desfazer** vale para os dados do Sonda (conexões, scripts, favoritos, tarefas, preferências), não para o que
+  mudou num banco. Para isso, peça uma transação aberta: ela pode ser desfeita.
+- O botão **Claude** mostra o que foi feito, com **Desfazer** para o pedido inteiro. O que você mudou depois fica
+  como você deixou. O histórico some quando o app fecha.
+- O Claude recebe as linhas que pedir. Colunas com nomes como senha ou token chegam como `‹hidden›`; um segredo numa
+  coluna de nome comum pode passar.
+- A comunicação passa por um soquete local (`$XDG_RUNTIME_DIR/sonda.sock`) que só o seu usuário acessa. Não abre
+  porta de rede.
+
+Os nomes das ferramentas e as respostas para o Claude são sempre em inglês. O código está em `src-tauri/src/mcp.rs` e
+`frontend/src/mcp/`; as ferramentas estão descritas em `tools.json`. O **Assistente** de dentro do app é outra coisa:
+ele só lê, e tem servidor próprio em `crates/core/src/mcp.rs`.
+
 ## Rodar em desenvolvimento
 
 Pré-requisitos: Rust estável, Node 22 e, no Linux, `libwebkit2gtk-4.1-dev`,

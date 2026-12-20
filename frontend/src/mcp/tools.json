@@ -1,0 +1,2713 @@
+[
+  {
+    "name": "list_connections",
+    "description": "Lists the saved connections, without passwords, and which ones are open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_connection",
+    "description": "Creates a connection. The user types the passwords in the Sonda window: never ask for them.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "driver": {
+          "type": "string",
+          "enum": [
+            "postgres",
+            "mysql",
+            "sqlite",
+            "clickhouse"
+          ]
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "database": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        },
+        "ssl_mode": {
+          "type": "string",
+          "enum": [
+            "disable",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "description": "ClickHouse uses disable, require or verify-full."
+        },
+        "file": {
+          "type": "string",
+          "description": "Absolute path of the SQLite file."
+        },
+        "color": {
+          "type": "string",
+          "description": "CSS color shown next to the connection, such as #ef5a3c for production."
+        },
+        "read_only": {
+          "type": "boolean",
+          "description": "Refuse everything that changes data or structure."
+        },
+        "save_password": {
+          "type": "boolean",
+          "description": "Keep the password in this computer."
+        },
+        "ssh": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "user": {
+              "type": "string"
+            },
+            "key_file": {
+              "type": "string",
+              "description": "Absolute path of the private key. Without it, the password is used."
+            }
+          },
+          "required": [
+            "host"
+          ],
+          "additionalProperties": false,
+          "description": "Reach the database through an SSH server. An empty host removes it."
+        },
+        "ask_password": {
+          "type": "boolean",
+          "description": "Ask for the database password (true by default, except for SQLite)."
+        }
+      },
+      "required": [
+        "name",
+        "driver"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_connection",
+    "description": "Changes a connection. Only the given fields change. Changing the server or turning off read-only waits for the user to confirm in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "name": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "database": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        },
+        "ssl_mode": {
+          "type": "string",
+          "enum": [
+            "disable",
+            "prefer",
+            "require",
+            "verify-ca",
+            "verify-full"
+          ],
+          "description": "ClickHouse uses disable, require or verify-full."
+        },
+        "file": {
+          "type": "string",
+          "description": "Absolute path of the SQLite file."
+        },
+        "color": {
+          "type": "string",
+          "description": "CSS color shown next to the connection, such as #ef5a3c for production."
+        },
+        "read_only": {
+          "type": "boolean",
+          "description": "Refuse everything that changes data or structure."
+        },
+        "save_password": {
+          "type": "boolean",
+          "description": "Keep the password in this computer."
+        },
+        "ssh": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "user": {
+              "type": "string"
+            },
+            "key_file": {
+              "type": "string",
+              "description": "Absolute path of the private key. Without it, the password is used."
+            }
+          },
+          "required": [
+            "host"
+          ],
+          "additionalProperties": false,
+          "description": "Reach the database through an SSH server. An empty host removes it."
+        },
+        "change_password": {
+          "type": "boolean",
+          "description": "The user types a new password in the Sonda window."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_connections",
+    "description": "Deletes saved connections. The databases stay as they are. The user confirms in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "Ids or names."
+        }
+      },
+      "required": [
+        "connections"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "test_connection",
+    "description": "Tests a saved connection without opening it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "connect",
+    "description": "Opens a connection. The other tools already do it when needed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "disconnect",
+    "description": "Closes a connection, its queries and open transactions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_schemas",
+    "description": "Lists the schemas (or databases, in MySQL and ClickHouse) of a connection.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "system": {
+          "type": "boolean",
+          "description": "Include the system ones."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_objects",
+    "description": "Lists the tables, views, functions and other objects of a schema, with the approximate number of rows.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "table",
+            "partitioned",
+            "view",
+            "matview",
+            "foreign",
+            "dictionary",
+            "sequence",
+            "function",
+            "procedure",
+            "trigger",
+            "event",
+            "extension"
+          ]
+        },
+        "search": {
+          "type": "string",
+          "description": "Part of the name."
+        }
+      },
+      "required": [
+        "connection",
+        "schema"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "describe_object",
+    "description": "Shows the columns, keys, indexes, size and definition (DDL) of a table, view, function or other object.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "view_rows",
+    "description": "Reads rows of a table or view, with filter and order.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string",
+          "description": "SQL condition, without WHERE."
+        },
+        "order_by": {
+          "type": "string",
+          "description": "SQL expression, without ORDER BY. The primary key by default."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000,
+          "description": "(50 by default)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "table"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "search_names",
+    "description": "Finds tables, columns and other objects by name, in all the schemas.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "text": {
+          "type": "string",
+          "description": "Part of the name; * stands for anything."
+        },
+        "system": {
+          "type": "boolean",
+          "description": "Include the system schemas."
+        }
+      },
+      "required": [
+        "connection",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "search_data",
+    "description": "Finds a text inside the rows of the tables of a schema, and returns the condition to see them with view_rows. It may take long in large schemas.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 500,
+          "description": "Only these tables."
+        },
+        "views": {
+          "type": "boolean",
+          "description": "Search views too."
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "view_diagram",
+    "description": "Shows the tables of a schema and how they relate: foreign keys and cardinality.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "views": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection",
+        "schema"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "run_sql",
+    "description": "Runs SQL. What only reads runs right away, in a read-only transaction. What changes data, structure or transactions waits for the user to confirm in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "sql": {
+          "type": "string",
+          "description": "One or more statements."
+        },
+        "schema": {
+          "type": "string",
+          "description": "Where names without a schema are looked up."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "Rows of each result (100 by default)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "changes": {
+          "type": "boolean",
+          "description": "Use it when a SELECT calls a function that writes: it asks the user and runs without the read-only transaction."
+        },
+        "keep_open": {
+          "type": "boolean",
+          "description": "Keep the changes in an open transaction, to check them before end_transaction. Not for ClickHouse."
+        },
+        "continue_on_error": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection",
+        "sql"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "end_transaction",
+    "description": "Commits or rolls back the transaction opened by run_sql with keep_open. Committing waits for the user to confirm in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "commit": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection",
+        "commit"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "explain_sql",
+    "description": "Shows the execution plan of a statement. With analyze it really runs the statement, so it must only read.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "sql": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "analyze": {
+          "type": "boolean",
+          "description": "Measure the real execution."
+        }
+      },
+      "required": [
+        "connection",
+        "sql"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "change_rows",
+    "description": "Inserts, updates and deletes rows of a table, all or nothing. Each update and delete must match exactly one row. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "insert",
+                  "update",
+                  "delete"
+                ]
+              },
+              "key": {
+                "type": "object",
+                "description": "Column and value that identify the row, such as {\"id\": 7}. Required for update and delete."
+              },
+              "values": {
+                "type": "object",
+                "description": "Column and new value. Required for insert and update."
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 500
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "table",
+        "changes"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "create_table",
+    "description": "Creates a table. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "description": "Such as integer or varchar(80)."
+              },
+              "nullable": {
+                "type": "boolean",
+                "description": "(true by default)."
+              },
+              "default": {
+                "type": "string",
+                "description": "SQL expression."
+              },
+              "comment": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 500
+        },
+        "primary_key": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "indexes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "unique": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "columns"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "foreign_keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "ref_schema": {
+                "type": "string",
+                "description": "The same schema by default."
+              },
+              "ref_table": {
+                "type": "string"
+              },
+              "ref_columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "on_delete": {
+                "type": "string",
+                "description": "Such as CASCADE."
+              },
+              "on_update": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "columns",
+              "ref_table",
+              "ref_columns"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "comment": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "name",
+        "columns"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "edit_table",
+    "description": "Changes the structure of a table: columns, primary key, indexes, foreign keys, name and comment. Only what is given changes. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "new_name": {
+          "type": "string"
+        },
+        "add_columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "description": "Such as integer or varchar(80)."
+              },
+              "nullable": {
+                "type": "boolean",
+                "description": "(true by default)."
+              },
+              "default": {
+                "type": "string",
+                "description": "SQL expression."
+              },
+              "comment": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "change_columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "column": {
+                "type": "string",
+                "description": "Current name."
+              },
+              "new_name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "nullable": {
+                "type": "boolean"
+              },
+              "default": {
+                "type": "string",
+                "description": "SQL expression. Empty removes it."
+              },
+              "comment": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "column"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "drop_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "primary_key": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Replaces the columns of the key."
+        },
+        "add_indexes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "unique": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "columns"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "drop_indexes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "add_foreign_keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "ref_schema": {
+                "type": "string",
+                "description": "The same schema by default."
+              },
+              "ref_table": {
+                "type": "string"
+              },
+              "ref_columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "on_delete": {
+                "type": "string",
+                "description": "Such as CASCADE."
+              },
+              "on_update": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "columns",
+              "ref_table",
+              "ref_columns"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "drop_foreign_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "comment": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "table"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "drop_objects",
+    "description": "Deletes tables, views, materialized views, dictionaries or foreign tables, with their data. It cannot be undone. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "names"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "empty_tables",
+    "description": "Deletes all the rows of tables and keeps the structure. It cannot be undone. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "tables"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "rename_object",
+    "description": "Renames a table or view. What uses the old name stops working. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "new_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "name",
+        "new_name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "export_data",
+    "description": "Saves all the rows of a table or query in a file. Replacing a file waits for the user to confirm.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "path": {
+          "type": "string",
+          "description": "Absolute path of the new file."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "csv",
+            "tsv",
+            "json",
+            "sql",
+            "markdown",
+            "xlsx",
+            "html",
+            "xml",
+            "parquet"
+          ]
+        },
+        "sql": {
+          "type": "string",
+          "description": "A query that only reads. Use it or table."
+        },
+        "table": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string",
+          "description": "Condition for the table, without WHERE."
+        }
+      },
+      "required": [
+        "connection",
+        "path",
+        "format"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "preview_import",
+    "description": "Reads a file and shows its columns, the types they would get and the first rows, before import_file.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string",
+          "description": "Absolute path of a CSV, TSV, JSON or Excel (xlsx) file."
+        },
+        "sheet": {
+          "type": "string",
+          "description": "Sheet of the spreadsheet. The first by default."
+        },
+        "delimiter": {
+          "type": "string",
+          "description": "One character. Found out by default."
+        },
+        "header": {
+          "type": "boolean",
+          "description": "The first line has the column names (true by default)."
+        },
+        "null_text": {
+          "type": "string",
+          "description": "Text that means NULL."
+        },
+        "empty_is_null": {
+          "type": "boolean",
+          "description": "(true by default)."
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf-8",
+            "windows-1252"
+          ],
+          "description": "Found out by default."
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "file"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "import_file",
+    "description": "Imports a CSV, TSV, JSON or Excel file into a table. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string",
+          "description": "Absolute path of a CSV, TSV, JSON or Excel (xlsx) file."
+        },
+        "sheet": {
+          "type": "string",
+          "description": "Sheet of the spreadsheet. The first by default."
+        },
+        "delimiter": {
+          "type": "string",
+          "description": "One character. Found out by default."
+        },
+        "header": {
+          "type": "boolean",
+          "description": "The first line has the column names (true by default)."
+        },
+        "null_text": {
+          "type": "string",
+          "description": "Text that means NULL."
+        },
+        "empty_is_null": {
+          "type": "boolean",
+          "description": "(true by default)."
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf-8",
+            "windows-1252"
+          ],
+          "description": "Found out by default."
+        },
+        "table": {
+          "type": "string"
+        },
+        "create": {
+          "type": "boolean",
+          "description": "Create the table."
+        },
+        "replace": {
+          "type": "boolean",
+          "description": "Delete the rows of the table first."
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "description": "Column of the file."
+              },
+              "to": {
+                "type": "string",
+                "description": "Column of the table."
+              },
+              "type": {
+                "type": "string",
+                "description": "SQL type, for a new table."
+              }
+            },
+            "required": [
+              "from"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Which columns go in. By default, all in a new table, and the ones with the same name in an existing one."
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "file",
+        "table"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "copy_tables",
+    "description": "Copies tables to another schema or connection, even between different kinds of database. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "source_schema": {
+          "type": "string"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 500
+        },
+        "target": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "target_schema": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "create",
+            "append",
+            "replace"
+          ],
+          "description": "create makes the tables (default), append adds to them, and replace deletes their rows first."
+        }
+      },
+      "required": [
+        "source",
+        "source_schema",
+        "tables",
+        "target",
+        "target_schema"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "compare_schemas",
+    "description": "Compares the structure of two schemas, in the same or in different connections, and writes the SQL that makes the target match. It changes nothing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "source_schema": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "target_schema": {
+          "type": "string"
+        },
+        "with_sql": {
+          "type": "boolean",
+          "description": "Include the SQL."
+        }
+      },
+      "required": [
+        "source",
+        "source_schema",
+        "target",
+        "target_schema"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "compare_data",
+    "description": "Compares the rows of a table in two places and writes the SQL that makes the target match. It changes nothing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "source_schema": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "target_schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string",
+          "description": "Condition, without WHERE."
+        },
+        "with_sql": {
+          "type": "boolean",
+          "description": "Include the SQL."
+        }
+      },
+      "required": [
+        "source",
+        "source_schema",
+        "target",
+        "target_schema",
+        "table"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "backup_schema",
+    "description": "Saves a schema, or some of its tables, as an SQL script. Replacing a file waits for the user to confirm.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "Absolute path of the new .sql file."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "All by default."
+        },
+        "structure": {
+          "type": "boolean",
+          "description": "(true by default)."
+        },
+        "data": {
+          "type": "boolean",
+          "description": "(true by default)."
+        },
+        "code": {
+          "type": "boolean",
+          "description": "Views, functions, procedures and triggers (true by default)."
+        },
+        "drop_first": {
+          "type": "boolean",
+          "description": "Start with DROP ... IF EXISTS."
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "run_sql_file",
+    "description": "Runs an SQL file, such as a backup. The user confirms in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "file": {
+          "type": "string",
+          "description": "Absolute path."
+        },
+        "all_or_nothing": {
+          "type": "boolean",
+          "description": "Undo everything if a statement fails. Only for PostgreSQL and SQLite, where it is the default."
+        },
+        "skip_errors": {
+          "type": "boolean",
+          "description": "Continue after a statement fails. Not together with all_or_nothing."
+        },
+        "schema": {
+          "type": "string",
+          "description": "Database that receives it, in MySQL."
+        }
+      },
+      "required": [
+        "connection",
+        "file"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "view_server",
+    "description": "Shows the health of the server: connections, cache, sizes, uptime and settings.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "settings": {
+          "type": "string",
+          "description": "Show the server settings with this text in the name."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_sessions",
+    "description": "Lists who is connected to the server and what each one is running.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "only_active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_locks",
+    "description": "Lists who waits for whom and the locks held. In ClickHouse, the pending mutations.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "end_session",
+    "description": "Cancels the running query of a session, or ends the whole session. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "session": {
+          "type": "string",
+          "description": "Id from list_sessions or list_locks."
+        },
+        "whole": {
+          "type": "boolean",
+          "description": "End the session and undo its open transaction, instead of only canceling the query."
+        }
+      },
+      "required": [
+        "connection",
+        "session"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_users",
+    "description": "Lists the users and roles of the server.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "view_user",
+    "description": "Shows what a user can do.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "name": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string",
+          "description": "Of the MySQL account."
+        }
+      },
+      "required": [
+        "connection",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "change_user",
+    "description": "Creates or deletes a user, changes the password, or grants and revokes privileges and roles. The user of Sonda types the password in its window and confirms there.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "password",
+            "drop",
+            "grant",
+            "revoke",
+            "add_role",
+            "remove_role"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string",
+          "description": "Of the MySQL account, such as % or localhost."
+        },
+        "login": {
+          "type": "boolean",
+          "description": "For create: the user can sign in (true by default)."
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For create in PostgreSQL: CREATEDB, CREATEROLE."
+        },
+        "privileges": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For grant and revoke, such as SELECT."
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "server",
+            "database",
+            "schema",
+            "schema_tables",
+            "schema_sequences",
+            "table"
+          ],
+          "description": "For grant and revoke."
+        },
+        "object": {
+          "type": "string",
+          "description": "Name of the database, the schema, or schema.table."
+        },
+        "grantable": {
+          "type": "boolean",
+          "description": "The user can pass the privilege on."
+        },
+        "role": {
+          "type": "string",
+          "description": "For add_role and remove_role."
+        }
+      },
+      "required": [
+        "connection",
+        "action",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_scripts",
+    "description": "Lists the saved SQL scripts.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "search": {
+          "type": "string",
+          "description": "Part of the name or folder."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_script",
+    "description": "Shows a saved script.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "From list_scripts."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "save_script",
+    "description": "Creates a script or replaces its text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Such as sales/monthly.sql, inside the scripts folder."
+        },
+        "text": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection it uses."
+        }
+      },
+      "required": [
+        "path",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_script",
+    "description": "Renames a script, changes its connection or marks it as a favorite.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "new_path": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string",
+          "description": "Id or name."
+        },
+        "favorite": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_scripts",
+    "description": "Deletes saved scripts. The user confirms in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_favorites",
+    "description": "Lists the favorite tables and objects.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_favorite",
+    "description": "Adds an object to the favorites, or removes it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "name",
+        "on"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_tasks",
+    "description": "Lists the saved tasks (exports, backups and copies) and their last runs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "save_task",
+    "description": "Creates a task, or changes the one given, that exports a query, backs up a schema or copies tables. Use only one of export, backup and copy. The user confirms in the Sonda window, because tasks run by themselves.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "Id or name of the task to change."
+        },
+        "name": {
+          "type": "string"
+        },
+        "every_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 525600,
+          "description": "Run by itself while the app is open. 0 turns it off."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Absolute path where the files go."
+        },
+        "file_name": {
+          "type": "string",
+          "description": "In the name, {data} and {hora} become the date and time of the run."
+        },
+        "export": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string",
+              "description": "Id or name of the connection."
+            },
+            "sql": {
+              "type": "string"
+            },
+            "schema": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "tsv",
+                "json",
+                "sql",
+                "markdown",
+                "xlsx",
+                "html",
+                "xml",
+                "parquet"
+              ]
+            }
+          },
+          "required": [
+            "connection",
+            "sql",
+            "format"
+          ],
+          "additionalProperties": false,
+          "description": "Save the result of a query."
+        },
+        "backup": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string",
+              "description": "Id or name of the connection."
+            },
+            "schema": {
+              "type": "string"
+            },
+            "tables": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "structure": {
+              "type": "boolean"
+            },
+            "data": {
+              "type": "boolean"
+            },
+            "code": {
+              "type": "boolean"
+            },
+            "drop_first": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "connection",
+            "schema"
+          ],
+          "additionalProperties": false,
+          "description": "Save a schema as SQL."
+        },
+        "copy": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "source_schema": {
+              "type": "string"
+            },
+            "tables": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "target": {
+              "type": "string"
+            },
+            "target_schema": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "create",
+                "append",
+                "replace"
+              ]
+            }
+          },
+          "required": [
+            "source",
+            "source_schema",
+            "tables",
+            "target",
+            "target_schema"
+          ],
+          "additionalProperties": false,
+          "description": "Copy tables to another place."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "run_task",
+    "description": "Runs a saved task now. A copy waits for the user to confirm in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "Id or name."
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "delete_tasks",
+    "description": "Deletes saved tasks. The files stay. The user confirms in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "Ids or names."
+        }
+      },
+      "required": [
+        "tasks"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "debug_function",
+    "description": "Starts debugging a PL/pgSQL function or procedure, which really runs. What it writes is undone at the end, unless keep is used. The user confirms in the Sonda window. Without arguments for a function that needs them, it shows which ones.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string",
+          "description": "Which one, when there are several with the same name."
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "SQL expressions, in order, such as 'abc' or 10."
+        },
+        "keep": {
+          "type": "boolean",
+          "description": "Keep (COMMIT) what the function writes."
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "debug_step",
+    "description": "Advances the function being debugged and shows the line and the variables.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "enum": [
+            "into",
+            "over",
+            "continue"
+          ],
+          "description": "into enters the called functions, and continue goes to the next breakpoint."
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "debug_breakpoint",
+    "description": "Adds or removes a breakpoint in the function being debugged.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "line",
+        "on"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "debug_set_variable",
+    "description": "Changes a variable of the function being debugged.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "debug_stop",
+    "description": "Stops the function being debugged and undoes what it wrote.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "view_assistant",
+    "description": "Shows the assistant of Sonda (the Claude panel inside the app): its status, and with a connection, what it knows about that database and the conversation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_assistant",
+    "description": "Changes the assistant of Sonda. Choosing its program or the folders it reads waits for the user to confirm in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "claude_path": {
+          "type": "string",
+          "description": "Path of the claude program. Empty finds it."
+        },
+        "model": {
+          "type": "string",
+          "description": "Empty uses the default."
+        },
+        "connection": {
+          "type": "string",
+          "description": "Id or name, for the next two."
+        },
+        "notes": {
+          "type": "string",
+          "description": "What the assistant should know about the database. Replaces the text."
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Folders with code the assistant may read. Replaces the list."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "ask_assistant",
+    "description": "Asks the assistant of Sonda about a database, in the conversation the user sees in the app. To query the database yourself, use the other tools.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "question": {
+          "type": "string"
+        },
+        "new_conversation": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection",
+        "question"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_tabs",
+    "description": "Lists the tabs open in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "open_tab",
+    "description": "Opens something in the Sonda window, for the user to see.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "what": {
+          "type": "string",
+          "enum": [
+            "sql",
+            "table",
+            "design",
+            "diagram",
+            "search",
+            "compare",
+            "debug",
+            "dashboard",
+            "sessions",
+            "locks",
+            "users",
+            "backup",
+            "tasks",
+            "tree",
+            "scripts",
+            "assistant",
+            "script"
+          ],
+          "description": "design without a name starts a new table; tree and scripts are the side panel."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "Table, function, or path of the script."
+        },
+        "sql": {
+          "type": "string",
+          "description": "Text for the sql tab."
+        },
+        "where": {
+          "type": "string",
+          "description": "Filter for the table tab."
+        }
+      },
+      "required": [
+        "what"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_tab",
+    "description": "Shows the content of an open tab: the SQL and the results, or the table with its filter.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tab": {
+          "type": "string",
+          "description": "Id from list_tabs. The one on screen by default."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Rows (50 by default)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_tab",
+    "description": "Replaces the SQL of an editor tab, or shows that tab.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tab": {
+          "type": "string",
+          "description": "Id from list_tabs."
+        },
+        "sql": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "close_tab",
+    "description": "Closes a tab. If it has something not saved, the app asks the user.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tab": {
+          "type": "string",
+          "description": "Id from list_tabs."
+        }
+      },
+      "required": [
+        "tab"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "view_history",
+    "description": "Lists the last SQL statements that ran in the app.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "search": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string",
+          "description": "Id or name."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "(30 by default)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "view_settings",
+    "description": "Shows the preferences of the app, the themes and where passwords and scripts are kept.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_settings",
+    "description": "Changes the preferences of the app. Only the given ones change.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "type": "string",
+          "description": "Id of the theme, or auto."
+        },
+        "editor_font": {
+          "type": "number",
+          "minimum": 8,
+          "maximum": 32
+        },
+        "grid_font": {
+          "type": "number",
+          "minimum": 8,
+          "maximum": 32
+        },
+        "density": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "normal",
+            "comfortable"
+          ]
+        },
+        "row_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "manual_commit": {
+          "type": "boolean",
+          "description": "Start new editors in manual commit."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "undo",
+    "description": "Undoes the last thing asked from the terminal: all consecutive changes with less than a minute between them. It covers connections, scripts, favorites, tasks, the assistant and preferences. Changes in the databases are not undone.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  }
+]
