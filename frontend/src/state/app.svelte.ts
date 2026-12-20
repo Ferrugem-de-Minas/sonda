@@ -516,7 +516,7 @@ class AppState {
 
   needsPassword(id: string) {
     const c = this.conn(id);
-    return !!c && c.driver !== 'sqlite' && !c.hasPassword && !c.savePassword;
+    return !!c && c.driver !== 'sqlite' && !c.noPassword && !c.hasPassword && !c.savePassword;
   }
 
   async connect(id: string, password?: string) {

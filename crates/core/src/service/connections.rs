@@ -124,7 +124,10 @@ impl Service {
         if self.force_read_only {
             cfg.read_only = true;
         }
-        if let Some(p) = password.filter(|p| !p.is_empty()) {
+        if cfg.no_password {
+            // Not even one typed earlier: a stale one would be refused.
+            cfg.password = None;
+        } else if let Some(p) = password.filter(|p| !p.is_empty()) {
             self.typed_passwords
                 .lock()
                 .unwrap()
@@ -197,9 +200,26 @@ impl Service {
             cfg.id = uuid::Uuid::new_v4().to_string();
         }
         let previous = list.iter().find(|c| c.id == cfg.id).cloned();
-        // An empty password field keeps the saved one.
-        if cfg.password.as_deref().unwrap_or("").is_empty() {
-            cfg.password = previous.as_ref().and_then(|p| p.password.clone());
+        let typed = cfg.password.clone().filter(|p| !p.is_empty());
+        if typed.is_some() {
+            // A password typed now wins over "no password".
+            cfg.no_password = false;
+        } else if cfg.no_password {
+            // No password at all: forget the saved one and any typed earlier.
+            cfg.password = None;
+            self.typed_passwords.lock().unwrap().remove(&cfg.id);
+        } else {
+            // An empty password field keeps the saved one; asking to save the
+            // password keeps the one typed earlier in this run.
+            cfg.password = previous
+                .as_ref()
+                .and_then(|p| p.password.clone())
+                .filter(|p| !p.is_empty())
+                .or_else(|| {
+                    cfg.save_password
+                        .then(|| self.typed_passwords.lock().unwrap().get(&cfg.id).cloned())
+                        .flatten()
+                });
         }
         self.fill_ssh_secrets(&mut cfg, previous.as_ref());
         // A key learned for one SSH server says nothing about another.
@@ -237,7 +257,9 @@ impl Service {
     }
 
     pub(super) async fn test_connection(&self, mut cfg: ConnectionConfig) -> Result<ServerInfo> {
-        if cfg.password.as_deref().unwrap_or("").is_empty() && !cfg.id.is_empty() {
+        if cfg.no_password {
+            cfg.password = None;
+        } else if cfg.password.as_deref().unwrap_or("").is_empty() && !cfg.id.is_empty() {
             cfg.password = self
                 .find(&cfg.id)
                 .ok()

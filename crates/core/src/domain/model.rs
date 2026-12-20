@@ -20,6 +20,11 @@ pub struct ConnectionConfig {
     /// Only kept on disk when `save_password` is true.
     pub password: Option<String>,
     pub save_password: bool,
+    /// The user logs in without a password: an empty one is sent, and none
+    /// saved or typed earlier is used.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub no_password: bool,
     /// disable | prefer | require | verify-ca | verify-full
     pub ssl_mode: Option<String>,
     /// SQLite file path.

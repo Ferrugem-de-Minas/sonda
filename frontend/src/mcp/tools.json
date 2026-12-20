@@ -72,6 +72,10 @@
           "type": "boolean",
           "description": "Keep the password in this computer."
         },
+        "no_password": {
+          "type": "boolean",
+          "description": "The database user has no password: an empty one is sent and none is asked for. A password typed later turns this off."
+        },
         "ssh": {
           "type": "object",
           "properties": {
@@ -167,6 +171,10 @@
         "save_password": {
           "type": "boolean",
           "description": "Keep the password in this computer."
+        },
+        "no_password": {
+          "type": "boolean",
+          "description": "The database user has no password: an empty one is sent and none is asked for. A password typed later turns this off."
         },
         "ssh": {
           "type": "object",
