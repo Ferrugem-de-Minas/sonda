@@ -124,17 +124,23 @@ fn network_error(e: reqwest::Error) -> DbError {
         src = s.source();
     }
     if cause.contains("certificate") {
-        return err(format!(
-            "O certificado do servidor não foi aceito ({cause}). Se ele for próprio da empresa, escolha \"HTTPS sem verificar o certificado\" no SSL."
+        return err(crate::trf!(
+            "O certificado do servidor não foi aceito ({cause}). Se ele for próprio da empresa, escolha \"HTTPS sem verificar o certificado\" no SSL.", "The server certificate was not accepted ({cause}). If it is your company's own certificate, choose \"HTTPS without verifying the certificate\" under SSL."
         ));
     }
     if e.is_connect() {
-        return err(format!("Não consegui conectar ao ClickHouse: {cause}. Confira servidor, porta (8123 para HTTP, 8443 para HTTPS) e SSL."));
+        return err(crate::trf!("Não consegui conectar ao ClickHouse: {cause}. Confira servidor, porta (8123 para HTTP, 8443 para HTTPS) e SSL.", "Couldn't connect to ClickHouse: {cause}. Check the server, port (8123 for HTTP, 8443 for HTTPS) and SSL."));
     }
     if e.is_timeout() {
-        return err("Tempo esgotado ao falar com o ClickHouse.");
+        return err(crate::i18n::tr(
+            "Tempo esgotado ao falar com o ClickHouse.",
+            "Timed out talking to ClickHouse.",
+        ));
     }
-    err(format!("Falha de rede: {cause}"))
+    err(crate::trf!(
+        "Falha de rede: {cause}",
+        "Network failure: {cause}"
+    ))
 }
 
 /// Undoes TabSeparated escaping. `\N` alone is NULL.
@@ -338,7 +344,10 @@ impl Client {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
             if text.trim().is_empty() {
-                return Err(err(format!("O ClickHouse respondeu {status}")));
+                return Err(err(crate::trf!(
+                    "O ClickHouse respondeu {status}",
+                    "ClickHouse responded {status}"
+                )));
             }
             return Err(parse_error(&text));
         }
@@ -808,7 +817,7 @@ async fn ch_details(c: &Client, schema: &str, name: &str) -> Result<TableDetails
             .await?
             .into_iter()
             .next()
-            .ok_or_else(|| anyhow!("Objeto {schema}.{name} não encontrado"))?;
+            .ok_or_else(|| anyhow!("{}", crate::trf!("Objeto {schema}.{name} não encontrado", "Object {schema}.{name} not found")))?;
         return Ok(TableDetails {
             schema: schema.into(),
             name: name.into(),

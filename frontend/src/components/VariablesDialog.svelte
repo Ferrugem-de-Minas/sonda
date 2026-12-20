@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { app } from '../lib/state.svelte';
   import Icon from './Icon.svelte';
 
@@ -29,23 +30,23 @@
       close($state.snapshot(form));
     }}
   >
-    <h2 id="vartitle"><Icon name="braces" size={16} /> Valores das variáveis</h2>
-    <p class="lead">Cada valor entra no SQL do jeito que você escrever. Texto vai entre aspas: <code>'São Paulo'</code>.</p>
+    <h2 id="vartitle"><Icon name="braces" size={16} /> {tr('Valores das variáveis', 'Variable values')}</h2>
+    <p class="lead">{tr('Cada valor entra no SQL do jeito que você escrever. Texto vai entre aspas:', 'Each value goes into the SQL exactly as you type it. Text goes in quotes:')} <code>{tr("'São Paulo'", "'New York'")}</code>.</p>
     <div class="vars">
       {#each names as n, i (n)}
         <label>
           <span class="mono">{n}</span>
           {#if i === 0}
-            <input class="input mono" bind:this={first} bind:value={form[n]} spellcheck="false" placeholder="NULL, 42, 'texto'…" />
+            <input class="input mono" bind:this={first} bind:value={form[n]} spellcheck="false" placeholder={tr("NULL, 42, 'texto'…", "NULL, 42, 'text'…")} />
           {:else}
-            <input class="input mono" bind:value={form[n]} spellcheck="false" placeholder="NULL, 42, 'texto'…" />
+            <input class="input mono" bind:value={form[n]} spellcheck="false" placeholder={tr("NULL, 42, 'texto'…", "NULL, 42, 'text'…")} />
           {/if}
         </label>
       {/each}
     </div>
     <div class="actions">
-      <button type="button" class="btn ghost" onclick={() => close(null)}>Cancelar</button>
-      <button type="submit" class="btn primary"><Icon name="play" size={13} />Executar</button>
+      <button type="button" class="btn ghost" onclick={() => close(null)}>{tr('Cancelar', 'Cancel')}</button>
+      <button type="submit" class="btn primary"><Icon name="play" size={13} />{tr('Executar', 'Run')}</button>
     </div>
   </form>
 </div>

@@ -99,16 +99,25 @@ impl Scripts {
     fn resolve(&self, rel: &str) -> Result<PathBuf> {
         let p = Path::new(rel);
         if rel.is_empty() || p.is_absolute() {
-            bail!("Caminho de script inválido");
+            bail!(
+                "{}",
+                crate::trf!("Caminho de script inválido", "Invalid script path")
+            );
         }
         for c in p.components() {
             match c {
                 Component::Normal(_) => {}
-                _ => bail!("Caminho de script inválido"),
+                _ => bail!(
+                    "{}",
+                    crate::trf!("Caminho de script inválido", "Invalid script path")
+                ),
             }
         }
         if !rel.to_lowercase().ends_with(".sql") {
-            bail!("Scripts são arquivos .sql");
+            bail!(
+                "{}",
+                crate::trf!("Scripts são arquivos .sql", "Scripts are .sql files")
+            );
         }
         Ok(self.root.join(p))
     }
@@ -198,7 +207,8 @@ impl Scripts {
 
     pub fn read(&self, rel: &str) -> Result<String> {
         let p = self.resolve(rel)?;
-        std::fs::read_to_string(&p).with_context(|| format!("Não deu para ler {rel}"))
+        std::fs::read_to_string(&p)
+            .with_context(|| crate::trf!("Não deu para ler {rel}", "Couldn't read {rel}"))
     }
 
     /// Writes the text; `conn_id` (when given) becomes the script's connection.
@@ -218,7 +228,8 @@ impl Scripts {
                 self.write_index(&idx)?;
             }
         }
-        self.info(rel, &idx).ok_or_else(|| anyhow!("Script sumiu"))
+        self.info(rel, &idx)
+            .ok_or_else(|| anyhow!("{}", crate::trf!("Script sumiu", "The script is gone")))
     }
 
     /// A new empty script in the connection's folder: `Script.sql`, then
@@ -257,12 +268,21 @@ impl Scripts {
         let b = self.resolve(&to)?;
         if a == b {
             let idx = self.index();
-            return self
-                .info(from, &idx)
-                .ok_or_else(|| anyhow!("Script não encontrado"));
+            return self.info(from, &idx).ok_or_else(|| {
+                anyhow!(
+                    "{}",
+                    crate::trf!("Script não encontrado", "Script not found")
+                )
+            });
         }
         if b.exists() {
-            bail!("Já existe um script com esse nome");
+            bail!(
+                "{}",
+                crate::trf!(
+                    "Já existe um script com esse nome",
+                    "A script with this name already exists"
+                )
+            );
         }
         if let Some(dir) = b.parent() {
             std::fs::create_dir_all(dir)?;
@@ -274,8 +294,12 @@ impl Scripts {
             self.write_index(&idx)?;
         }
         self.remove_empty_dirs(&a);
-        self.info(&to, &idx)
-            .ok_or_else(|| anyhow!("Script não encontrado"))
+        self.info(&to, &idx).ok_or_else(|| {
+            anyhow!(
+                "{}",
+                crate::trf!("Script não encontrado", "Script not found")
+            )
+        })
     }
 
     pub fn delete(&self, rel: &str) -> Result<()> {
@@ -321,8 +345,12 @@ impl Scripts {
             m.conn_id = Some(c.to_string());
         }
         self.write_index(&idx)?;
-        self.info(rel, &idx)
-            .ok_or_else(|| anyhow!("Script não encontrado"))
+        self.info(rel, &idx).ok_or_else(|| {
+            anyhow!(
+                "{}",
+                crate::trf!("Script não encontrado", "Script not found")
+            )
+        })
     }
 
     // -------------------------------------------------------- favourites

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app } from '../lib/state.svelte';
   import { rpc, pickFile, decodeText } from '../lib/api';
   import type { CsvPreview } from '../lib/generated/CsvPreview';
@@ -76,13 +77,13 @@
 
   function cleanName(n: string) {
     const base = n.replace(/\.[^.]+$/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    return base.replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 't_$1') || 'importado';
+    return base.replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 't_$1') || tr('importado', 'imported');
   }
 
   async function choose(f: File | null) {
     if (!f) return;
     if (f.size > 200 * 1024 * 1024) {
-      error = 'O arquivo tem mais de 200 MB. Divida-o em partes menores.';
+      error = tr('O arquivo tem mais de 200 MB. Divida-o em partes menores.', 'The file is larger than 200 MB. Split it into smaller parts.');
       return;
     }
     error = null;
@@ -153,12 +154,12 @@
   const problems = $derived.by(() => {
     const p: string[] = [];
     if (!preview) return p;
-    if (!tableName.trim()) p.push('Dê um nome à tabela.');
-    if (!chosen.length) p.push('Escolha ao menos uma coluna.');
+    if (!tableName.trim()) p.push(tr('Dê um nome à tabela.', 'Give the table a name.'));
+    if (!chosen.length) p.push(tr('Escolha ao menos uma coluna.', 'Choose at least one column.'));
     const seen = new Set<string>();
     for (const c of chosen) {
       const k = c.target.trim().toLowerCase();
-      if (seen.has(k)) p.push(`A coluna ${c.target} aparece duas vezes.`);
+      if (seen.has(k)) p.push(tr(`A coluna ${c.target} aparece duas vezes.`, `The column ${c.target} appears twice.`));
       seen.add(k);
     }
     return p;
@@ -209,7 +210,7 @@
       const r = await rpc('importCsv', request(false));
       result = r;
       if (!r.error) {
-        app.notify(`${r.rows.toLocaleString('pt-BR')} ${r.rows === 1 ? 'linha importada' : 'linhas importadas'} em ${tableName}`, 'ok');
+        app.notify(`${r.rows.toLocaleString(locale)} ${r.rows === 1 ? tr('linha importada', 'row imported') : tr('linhas importadas', 'rows imported')} em ${tableName}`, 'ok');
         void app.loadObjects(connId, schema, true);
         for (const t of app.tabs) {
           if (t.kind === 'table' && t.connId === connId && t.schema === schema && t.name === tableName.trim()) void app.refreshTable(t);
@@ -229,9 +230,9 @@
     let where = '';
     if (r.failedRows) {
       const [a, b] = r.failedRows;
-      where = a === b ? `Na linha ${a} dos dados. ` : `No lote das linhas ${a.toLocaleString('pt-BR')} a ${b.toLocaleString('pt-BR')} dos dados. `;
+      where = a === b ? tr(`Na linha ${a} dos dados. `, `In data row ${a}. `) : tr(`No lote das linhas ${a.toLocaleString(locale)} a ${b.toLocaleString(locale)} dos dados. `, `In the batch of data rows ${a.toLocaleString(locale)} to ${b.toLocaleString(locale)}. `);
     }
-    const kept = r.partial ? `${r.rows.toLocaleString('pt-BR')} linhas anteriores ficaram gravadas, porque o ClickHouse não desfaz.` : 'Nada foi gravado.';
+    const kept = r.partial ? tr(`${r.rows.toLocaleString(locale)} linhas anteriores ficaram gravadas, porque o ClickHouse não desfaz.`, `${r.rows.toLocaleString(locale)} earlier rows were saved, because ClickHouse can't undo.`) : tr('Nada foi gravado.', 'Nothing was saved.');
     return { message: r.error.message, where, kept };
   });
 
@@ -246,12 +247,12 @@
     clickhouse: ['String', 'Int64', 'Int32', 'Float64', 'Decimal(18, 2)', 'Bool', 'Date32', 'DateTime64(6)', 'UUID', 'LowCardinality(String)'],
   };
   const GUESS_LABEL: Record<string, string> = {
-    integer: 'inteiro',
+    integer: tr('inteiro', 'integer'),
     decimal: 'decimal',
-    boolean: 'sim/não',
-    date: 'data',
-    timestamp: 'data e hora',
-    text: 'texto',
+    boolean: tr('sim/não', 'yes/no'),
+    date: tr('data', 'date'),
+    timestamp: tr('data e hora', 'date and time'),
+    text: tr('texto', 'text'),
   };
 </script>
 
@@ -260,9 +261,9 @@
 <div class="modal-backdrop" role="presentation" onclick={() => !running && close()}></div>
 <div class="modal imp" role="dialog" aria-modal="true" aria-labelledby="imptitle" style:--w="940px">
   <header>
-    <h2 id="imptitle"><Icon name="download" size={16} /> Importar arquivo</h2>
-    <span class="where">{conn?.name} · {schema} · {existing ? existing : 'nova tabela'}</span>
-    <button class="btn icon ghost sm x" aria-label="Fechar" onclick={close} disabled={running}><Icon name="close" size={14} /></button>
+    <h2 id="imptitle"><Icon name="download" size={16} /> {tr('Importar arquivo', 'Import file')}</h2>
+    <span class="where">{conn?.name} · {schema} · {existing ? existing : tr('nova tabela', 'new table')}</span>
+    <button class="btn icon ghost sm x" aria-label={tr('Fechar', 'Close')} onclick={close} disabled={running}><Icon name="close" size={14} /></button>
   </header>
 
   {#if !file}
@@ -282,8 +283,8 @@
       }}
     >
       <Icon name="folder" size={26} />
-      <strong>Escolha um arquivo CSV, JSON ou Excel</strong>
-      <span>ou arraste para cá. CSV com vírgula, ponto e vírgula, tabulação ou barra; JSON em lista ou um por linha; planilhas .xlsx, .xls e .ods.</span>
+      <strong>{tr('Escolha um arquivo CSV, JSON ou Excel', 'Choose a CSV, JSON or Excel file')}</strong>
+      <span>{tr('ou arraste para cá. CSV com vírgula, ponto e vírgula, tabulação ou barra; JSON em lista ou um por linha; planilhas .xlsx, .xls e .ods.', 'or drag it here. CSV with comma, semicolon, tab or pipe; JSON as a list or one per line; .xlsx, .xls and .ods spreadsheets.')}</span>
     </button>
     {#if error}<p class="err"><Icon name="warn" size={14} />{error}</p>{/if}
   {:else}
@@ -292,47 +293,47 @@
         <div class="fname">
           <Icon name="snippet" size={15} />
           <span class="mono">{file.name}</span>
-          <span class="muted">{size(file.size)}{preview ? ` · ${preview.totalRows.toLocaleString('pt-BR')} linhas` : ''}</span>
-          <button class="btn ghost sm" onclick={async () => choose(await pickFile(ACCEPT))}>Trocar arquivo</button>
+          <span class="muted">{size(file.size)}{preview ? tr(` · ${preview.totalRows.toLocaleString(locale)} linhas`, ` · ${preview.totalRows.toLocaleString(locale)} rows`) : ''}</span>
+          <button class="btn ghost sm" onclick={async () => choose(await pickFile(ACCEPT))}>{tr('Trocar arquivo', 'Change file')}</button>
         </div>
         {#if source === 'excel'}
           <div class="opts">
             <label>
-              <span>Aba</span>
+              <span>{tr('Aba', 'Sheet')}</span>
               <select class="input" bind:value={sheet}>{#each sheets as x (x)}<option value={x}>{x}</option>{/each}</select>
             </label>
-            <p class="conv">A primeira linha da aba vira o nome das colunas; células vazias viram NULL.</p>
+            <p class="conv">{tr('A primeira linha da aba vira o nome das colunas; células vazias viram NULL.', 'The first row of the sheet becomes the column names; empty cells become NULL.')}</p>
           </div>
         {:else if source === 'json'}
-          <p class="conv">{note ?? 'Cada objeto vira uma linha e cada chave, uma coluna.'} Valores aninhados entram como texto JSON; null vira NULL.</p>
+          <p class="conv">{note ?? tr('Cada objeto vira uma linha e cada chave, uma coluna.', 'Each object becomes a row and each key, a column.')} {tr('Valores aninhados entram como texto JSON; null vira NULL.', 'Nested values come in as JSON text; null becomes NULL.')}</p>
         {:else}
         <div class="opts">
           <label>
-            <span>Separador</span>
+            <span>{tr('Separador', 'Separator')}</span>
             <select class="input" bind:value={delimiter}>
-              <option value="">Automático{preview && !delimiter ? ` (${preview.delimiter === '\t' ? 'tabulação' : preview.delimiter})` : ''}</option>
-              <option value=",">Vírgula ,</option>
-              <option value=";">Ponto e vírgula ;</option>
-              <option value={'\t'}>Tabulação</option>
-              <option value="|">Barra |</option>
+              <option value="">{tr('Automático', 'Automatic')}{preview && !delimiter ? ` (${preview.delimiter === '\t' ? tr('tabulação', 'tab') : preview.delimiter})` : ''}</option>
+              <option value=",">{tr('Vírgula ,', 'Comma ,')}</option>
+              <option value=";">{tr('Ponto e vírgula ;', 'Semicolon ;')}</option>
+              <option value={'\t'}>{tr('Tabulação', 'Tab')}</option>
+              <option value="|">{tr('Barra |', 'Pipe |')}</option>
             </select>
           </label>
           <label>
-            <span>Codificação</span>
+            <span>{tr('Codificação', 'Encoding')}</span>
             <select class="input" bind:value={encoding}>
-              <option value="auto">Automática ({usedEncoding === 'utf-8' ? 'UTF-8' : 'Latin-1'})</option>
+              <option value="auto">{tr('Automática (', 'Automatic (')}{usedEncoding === 'utf-8' ? 'UTF-8' : 'Latin-1'})</option>
               <option value="utf-8">UTF-8</option>
               <option value="windows-1252">Latin-1 (Windows)</option>
             </select>
           </label>
           <label>
-            <span>Texto que vale NULL</span>
-            <input class="input mono" bind:value={nullText} placeholder="nenhum" spellcheck="false" />
+            <span>{tr('Texto que vale NULL', 'Text meaning NULL')}</span>
+            <input class="input mono" bind:value={nullText} placeholder={tr('nenhum', 'none')} spellcheck="false" />
           </label>
           <div class="checks">
-            <label class="ck"><input type="checkbox" bind:checked={header} /> Primeira linha tem os nomes</label>
-            <label class="ck"><input type="checkbox" bind:checked={emptyIsNull} /> Campo vazio vira NULL</label>
-            <label class="ck"><input type="checkbox" bind:checked={trim} /> Tirar espaços das pontas</label>
+            <label class="ck"><input type="checkbox" bind:checked={header} /> {tr('Primeira linha tem os nomes', 'First row has the names')}</label>
+            <label class="ck"><input type="checkbox" bind:checked={emptyIsNull} /> {tr('Campo vazio vira NULL', 'Empty field becomes NULL')}</label>
+            <label class="ck"><input type="checkbox" bind:checked={trim} /> {tr('Tirar espaços das pontas', 'Trim spaces at the ends')}</label>
           </div>
         </div>
         {/if}
@@ -341,48 +342,48 @@
       {#if preview}
         <section class="dest">
           {#if existing}
-            <div class="modes" role="radiogroup" aria-label="O que fazer com as linhas atuais">
+            <div class="modes" role="radiogroup" aria-label={tr('O que fazer com as linhas atuais', 'What to do with the current rows')}>
               <button class="mode" class:on={!replace} role="radio" aria-checked={!replace} onclick={() => (replace = false)}>
-                <strong>Adicionar</strong><span>As linhas atuais ficam</span>
+                <strong>Adicionar</strong><span>{tr('As linhas atuais ficam', 'The current rows stay')}</span>
               </button>
               <button class="mode" class:on={replace} role="radio" aria-checked={replace} onclick={() => (replace = true)}>
-                <strong>Substituir</strong><span>Apaga as linhas atuais antes</span>
+                <strong>{tr('Substituir', 'Replace')}</strong><span>{tr('Apaga as linhas atuais antes', 'Deletes the current rows first')}</span>
               </button>
             </div>
           {:else}
             <label class="tname">
-              <span>Nome da nova tabela</span>
+              <span>{tr('Nome da nova tabela', 'Name of the new table')}</span>
               <input class="input mono" bind:value={tableName} spellcheck="false" />
             </label>
           {/if}
         </section>
 
         <section>
-          <h3>Colunas <span class="count">{chosen.length} de {cols.length}</span></h3>
+          <h3>{tr('Colunas', 'Columns')} <span class="count">{chosen.length} {tr('de', 'of')} {cols.length}</span></h3>
           <div class="map">
             <div class="mh">
-              <span></span><span>No arquivo</span><span></span><span>{existing ? 'Coluna da tabela' : 'Nome na tabela'}</span>
-              {#if !existing}<span>Tipo</span>{/if}<span>Exemplos</span>
+              <span></span><span>{tr('No arquivo', 'In the file')}</span><span></span><span>{existing ? tr('Coluna da tabela', 'Table column') : tr('Nome na tabela', 'Name in the table')}</span>
+              {#if !existing}<span>{tr('Tipo', 'Type')}</span>{/if}<span>{tr('Exemplos', 'Examples')}</span>
             </div>
             {#each cols as c, i (i)}
               {@const pc = preview.columns[i]}
               <div class="mr" class:off={!c.include || !c.target}>
-                <input type="checkbox" bind:checked={c.include} aria-label="Importar {pc?.name}" />
+                <input type="checkbox" bind:checked={c.include} aria-label={tr(`Importar ${pc?.name}`, `Import ${pc?.name}`)} />
                 <span class="src">
                   <span class="mono">{pc?.name}</span>
-                  <span class="guess">{GUESS_LABEL[pc?.guessed ?? 'text']}{pc?.hasNull ? ' · tem vazios' : ''}</span>
+                  <span class="guess">{GUESS_LABEL[pc?.guessed ?? 'text']}{pc?.hasNull ? tr(' · tem vazios', ' · has empty values') : ''}</span>
                 </span>
                 <Icon name="chevron" size={12} />
                 {#if existing}
-                  <select class="input mono" bind:value={c.target} disabled={!c.include} aria-label="Coluna de destino de {pc?.name}">
-                    <option value="">— não importar —</option>
+                  <select class="input mono" bind:value={c.target} disabled={!c.include} aria-label={tr(`Coluna de destino de ${pc?.name}`, `Target column for ${pc?.name}`)}>
+                    <option value="">{tr('— não importar —', "— don't import —")}</option>
                     {#each details?.columns ?? [] as tc (tc.name)}
                       <option value={tc.name}>{tc.name} · {tc.dataType}</option>
                     {/each}
                   </select>
                 {:else}
-                  <input class="input mono" bind:value={c.target} disabled={!c.include} spellcheck="false" aria-label="Nome da coluna {pc?.name}" />
-                  <input class="input mono" bind:value={c.sqlType} disabled={!c.include} list="imp-types" spellcheck="false" title={c.sqlType} aria-label="Tipo da coluna {pc?.name}" />
+                  <input class="input mono" bind:value={c.target} disabled={!c.include} spellcheck="false" aria-label={tr(`Nome da coluna ${pc?.name}`, `Column name for ${pc?.name}`)} />
+                  <input class="input mono" bind:value={c.sqlType} disabled={!c.include} list="imp-types" spellcheck="false" title={c.sqlType} aria-label={tr(`Tipo da coluna ${pc?.name}`, `Column type for ${pc?.name}`)} />
                 {/if}
                 <span class="samples mono" title={preview.rows.slice(0, 5).map((r) => r[i] ?? 'NULL').join('  ·  ')}>
                   {#each preview.rows.slice(0, 3) as r, k (k)}
@@ -398,11 +399,11 @@
         </section>
 
         <section>
-          <h3>SQL <span class="count">o primeiro comando de dados mostra uma linha</span></h3>
+          <h3>SQL <span class="count">{tr('o primeiro comando de dados mostra uma linha', 'the first data command shows one row')}</span></h3>
           {#if sqlPreview}
             <pre class="sql">{sqlPreview}</pre>
           {:else}
-            <p class="muted small">{problems[0] ?? 'Calculando…'}</p>
+            <p class="muted small">{problems[0] ?? tr('Calculando…', 'Calculating…')}</p>
           {/if}
         </section>
       {/if}
@@ -411,7 +412,7 @@
         <div class="fail" role="alert">
           <Icon name="warn" size={15} />
           <div>
-            <strong>A importação parou.</strong>
+            <strong>{tr('A importação parou.', 'The import stopped.')}</strong>
             <p>{failure.where}{failure.message}</p>
             <p class="muted">{failure.kept}</p>
           </div>
@@ -423,11 +424,11 @@
 
     <footer>
       <span class="muted small">
-        {#if driver === 'clickhouse'}O ClickHouse não desfaz: se der erro no meio, as linhas anteriores ficam.{:else}Tudo numa transação: se uma linha falhar, nada é gravado.{/if}
+        {#if driver === 'clickhouse'}{tr('O ClickHouse não desfaz: se der erro no meio, as linhas anteriores ficam.', "ClickHouse can't undo: if there is an error midway, the earlier rows stay.")}{:else}{tr('Tudo numa transação: se uma linha falhar, nada é gravado.', 'All in one transaction: if a row fails, nothing is saved.')}{/if}
       </span>
-      <button class="btn ghost" onclick={close} disabled={running}>Cancelar</button>
+      <button class="btn ghost" onclick={close} disabled={running}>{tr('Cancelar', 'Cancel')}</button>
       <button class="btn primary" onclick={run} disabled={running || !preview || problems.length > 0}>
-        {#if running}<span class="spin"></span>Importando…{:else}<Icon name="download" size={13} />Importar {preview?.totalRows.toLocaleString('pt-BR')} linhas{/if}
+        {#if running}<span class="spin"></span>{tr('Importando…', 'Importing…')}{:else}<Icon name="download" size={13} />{tr('Importar', 'Import')} {preview?.totalRows.toLocaleString(locale)} {tr('linhas', 'rows')}{/if}
       </button>
     </footer>
   {/if}

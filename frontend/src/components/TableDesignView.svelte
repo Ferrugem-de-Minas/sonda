@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { app, type DesignTab } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
   import type { ColumnDesign } from '../lib/generated/ColumnDesign';
@@ -27,11 +28,11 @@
   };
   const ACTIONS = ['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL', 'SET DEFAULT'];
   const ACTION_LABEL: Record<string, string> = {
-    'NO ACTION': 'Não fazer nada',
-    RESTRICT: 'Impedir',
-    CASCADE: 'Em cascata',
-    'SET NULL': 'Deixar nulo',
-    'SET DEFAULT': 'Usar o padrão',
+    'NO ACTION': tr('Não fazer nada', 'Do nothing'),
+    RESTRICT: tr('Impedir', 'Prevent'),
+    CASCADE: tr('Em cascata', 'Cascade'),
+    'SET NULL': tr('Deixar nulo', 'Set null'),
+    'SET DEFAULT': tr('Usar o padrão', 'Set default'),
   };
   const hasComments = $derived(dialect !== 'sqlite');
   const hasIndexes = $derived(dialect !== 'clickhouse');
@@ -204,7 +205,7 @@
     if (!i.original || !details) return null;
     const meta = details.indexes.find((x) => x.name === i.original);
     if (!meta) return null;
-    if (details.constraints.some((c) => c.name === meta.name && c.kind !== 'foreign')) return 'Pertence a uma restrição UNIQUE; mude-a no editor SQL.';
+    if (details.constraints.some((c) => c.name === meta.name && c.kind !== 'foreign')) return tr('Pertence a uma restrição UNIQUE; mude-a no editor SQL.', 'Belongs to a UNIQUE constraint; change it in the SQL editor.');
     const def = meta.definition ?? '';
     if (/\bWHERE\b/i.test(def) || meta.columns.some((c) => c.startsWith('<') || c.includes('('))) return def;
     return null;
@@ -221,13 +222,13 @@
     const destroys = preview.statements.filter((s) => /\bDROP (COLUMN|TABLE)\b/i.test(s)).length;
     if (destroys) {
       app.confirm({
-        title: 'Excluir dados?',
+        title: tr('Excluir dados?', 'Delete data?'),
         body:
           removedCols.length
-            ? `As colunas ${removedCols.map((c) => c.name).join(', ')} e os dados delas serão apagados.`
-            : 'O SQLite vai recriar a tabela e copiar as linhas. Confira o SQL antes.',
+            ? tr(`As colunas ${removedCols.map((c) => c.name).join(', ')} e os dados delas serão apagados.`, `The columns ${removedCols.map((c) => c.name).join(', ')} and their data will be deleted.`)
+            : tr('O SQLite vai recriar a tabela e copiar as linhas. Confira o SQL antes.', 'SQLite will recreate the table and copy the rows. Check the SQL first.'),
         sql: preview.statements.join(';\n') + ';',
-        buttons: [{ label: 'Salvar estrutura', tone: 'danger', action: () => apply() }],
+        buttons: [{ label: tr('Salvar estrutura', 'Save structure'), tone: 'danger', action: () => apply() }],
       });
       return;
     }
@@ -243,13 +244,13 @@
       const r = await rpc('designTable', { id: tab.connId, design });
       lastRun = r;
       if (!r.saved) {
-        app.notify(r.error?.message ?? 'A estrutura não foi salva.', 'error');
+        app.notify(r.error?.message ?? tr('A estrutura não foi salva.', 'The structure was not saved.'), 'error');
         return;
       }
-      app.notify(isNew ? `Tabela ${design.name} criada` : 'Estrutura salva', 'ok');
+      app.notify(isNew ? tr(`Tabela ${design.name} criada`, `Table ${design.name} created`) : tr('Estrutura salva', 'Structure saved'), 'ok');
       const before = tab.original;
       tab.original = design.name;
-      tab.title = `Estrutura · ${design.name}`;
+      tab.title = tr(`Estrutura · ${design.name}`, `Structure · ${design.name}`);
       await app.loadObjects(tab.connId, tab.schema, true);
       for (const t of app.tabs) {
         if (t.kind === 'table' && t.connId === tab.connId && t.schema === tab.schema && (t.name === before || t.name === design.name)) {
@@ -280,14 +281,14 @@
   <div class="bar">
     <div class="title">
       <Icon name="table" size={16} />
-      <h2>{isNew ? 'Nova tabela' : 'Estrutura'}</h2>
+      <h2>{isNew ? tr('Nova tabela', 'New table') : tr('Estrutura', 'Structure')}</h2>
       <span class="where">{conn?.name} · {tab.schema}</span>
     </div>
     <span class="grow"></span>
-    {#if dirty}<span class="pending">{count ? `${count} ${count === 1 ? 'comando' : 'comandos'} a aplicar` : 'Mudanças sem efeito'}</span>{/if}
-    <button class="btn" onclick={discard} disabled={!dirty || saving}><Icon name="undo" size={14} />Descartar</button>
+    {#if dirty}<span class="pending">{count ? tr(`${count} ${count === 1 ? 'comando' : 'comandos'} a aplicar`, `${count} ${count === 1 ? 'command' : 'commands'} to apply`) : tr('Mudanças sem efeito', 'Changes without effect')}</span>{/if}
+    <button class="btn" onclick={discard} disabled={!dirty || saving}><Icon name="undo" size={14} />{tr('Descartar', 'Discard')}</button>
     <button class="btn primary" onclick={save} disabled={!dirty || saving || readOnly || !preview || !!preview.error || !count}>
-      <Icon name="save" size={14} />{isNew ? 'Criar tabela' : 'Salvar estrutura'}
+      <Icon name="save" size={14} />{isNew ? tr('Criar tabela', 'Create table') : tr('Salvar estrutura', 'Save structure')}
     </button>
   </div>
 
@@ -298,91 +299,91 @@
   {:else if d}
     <div class="body">
       <div class="form scroll-thin">
-        {#if readOnly}<div class="note warn"><Icon name="lock" size={14} />Conexão somente leitura: você pode ver o SQL, mas não salvar.</div>{/if}
+        {#if readOnly}<div class="note warn"><Icon name="lock" size={14} />{tr('Conexão somente leitura: você pode ver o SQL, mas não salvar.', 'Read-only connection: you can see the SQL, but not save.')}</div>{/if}
         <div class="head-fields">
           <label class="field name">
-            <span>Nome da tabela</span>
-            <input class="input mono" bind:value={d.name} placeholder="clientes" spellcheck="false" />
+            <span>{tr('Nome da tabela', 'Table name')}</span>
+            <input class="input mono" bind:value={d.name} placeholder={tr('clientes', 'customers')} spellcheck="false" />
           </label>
           {#if hasComments}
             <label class="field">
-              <span>Comentário</span>
-              <input class="input" value={d.comment ?? ''} oninput={(e) => (d.comment = e.currentTarget.value || null)} placeholder="Para que serve a tabela" />
+              <span>{tr('Comentário', 'Comment')}</span>
+              <input class="input" value={d.comment ?? ''} oninput={(e) => (d.comment = e.currentTarget.value || null)} placeholder={tr('Para que serve a tabela', 'What the table is for')} />
             </label>
           {/if}
         </div>
 
         <section>
           <header>
-            <h3>Colunas <small>{d.columns.length}</small></h3>
-            <button class="btn sm" onclick={addColumn}><Icon name="plus" size={13} />Coluna</button>
+            <h3>{tr('Colunas', 'Columns')} <small>{d.columns.length}</small></h3>
+            <button class="btn sm" onclick={addColumn}><Icon name="plus" size={13} />{tr('Coluna', 'Column')}</button>
           </header>
           <div class="cols" class:nocomment={!hasComments} bind:this={colList}>
             <div class="row head">
-              <span></span><span>Nome</span><span>Tipo</span><span class="c" title="Aceita valores nulos">Nulo</span><span>Padrão</span>{#if hasComments}<span>Comentário</span>{/if}<span class="c" title={dialect === 'clickhouse' ? 'Chave de ordenação (ORDER BY)' : 'Chave primária'}>Chave</span><span></span>
+              <span></span><span>{tr('Nome', 'Name')}</span><span>{tr('Tipo', 'Type')}</span><span class="c" title={tr('Aceita valores nulos', 'Accepts null values')}>{tr('Nulo', 'Null')}</span><span>{tr('Padrão', 'Default')}</span>{#if hasComments}<span>{tr('Comentário', 'Comment')}</span>{/if}<span class="c" title={dialect === 'clickhouse' ? tr('Chave de ordenação (ORDER BY)', 'Sorting key (ORDER BY)') : tr('Chave primária', 'Primary key')}>{tr('Chave', 'Key')}</span><span></span>
             </div>
             {#each d.columns as c, i (c)}
               <div class="row" class:new={!c.original}>
                 <span class="order">
                   {#if isNew}
-                    <button class="mv" aria-label="Subir {c.name}" disabled={i === 0} onclick={() => move(i, -1)}>▲</button>
-                    <button class="mv" aria-label="Descer {c.name}" disabled={i === d.columns.length - 1} onclick={() => move(i, 1)}>▼</button>
+                    <button class="mv" aria-label={tr(`Subir ${c.name}`, `Move ${c.name} up`)} disabled={i === 0} onclick={() => move(i, -1)}>▲</button>
+                    <button class="mv" aria-label={tr(`Descer ${c.name}`, `Move ${c.name} down`)} disabled={i === d.columns.length - 1} onclick={() => move(i, 1)}>▼</button>
                   {:else if !c.original}
-                    <span class="tag">nova</span>
+                    <span class="tag">{tr('nova', 'new')}</span>
                   {/if}
                 </span>
-                <input class="input mono name" class:changed={changedField(c, 'name')} value={c.name} oninput={(e) => rename(c, e.currentTarget.value)} aria-label="Nome da coluna" spellcheck="false" />
-                <input class="input mono" class:changed={changedField(c, 'dataType')} bind:value={c.dataType} title={c.dataType} list="types-{tab.id}" aria-label="Tipo de {c.name}" spellcheck="false" placeholder={dialect === 'sqlite' ? 'sem tipo' : ''} />
-                <span class="c"><input type="checkbox" class:changed={changedField(c, 'nullable')} bind:checked={c.nullable} aria-label="{c.name} aceita nulo" /></span>
-                <input class="input mono" class:changed={changedField(c, 'default')} value={c.default ?? ''} title={c.default ?? ''} oninput={(e) => (c.default = e.currentTarget.value || null)} aria-label="Padrão de {c.name}" placeholder="—" spellcheck="false" />
+                <input class="input mono name" class:changed={changedField(c, 'name')} value={c.name} oninput={(e) => rename(c, e.currentTarget.value)} aria-label={tr('Nome da coluna', 'Column name')} spellcheck="false" />
+                <input class="input mono" class:changed={changedField(c, 'dataType')} bind:value={c.dataType} title={c.dataType} list="types-{tab.id}" aria-label={tr(`Tipo de ${c.name}`, `Type of ${c.name}`)} spellcheck="false" placeholder={dialect === 'sqlite' ? tr('sem tipo', 'no type') : ''} />
+                <span class="c"><input type="checkbox" class:changed={changedField(c, 'nullable')} bind:checked={c.nullable} aria-label={tr(`${c.name} aceita nulo`, `${c.name} accepts null`)} /></span>
+                <input class="input mono" class:changed={changedField(c, 'default')} value={c.default ?? ''} title={c.default ?? ''} oninput={(e) => (c.default = e.currentTarget.value || null)} aria-label={tr(`Padrão de ${c.name}`, `Default of ${c.name}`)} placeholder="—" spellcheck="false" />
                 {#if hasComments}
-                  <input class="input" class:changed={changedField(c, 'comment')} value={c.comment ?? ''} title={c.comment ?? ''} oninput={(e) => (c.comment = e.currentTarget.value || null)} aria-label="Comentário de {c.name}" />
+                  <input class="input" class:changed={changedField(c, 'comment')} value={c.comment ?? ''} title={c.comment ?? ''} oninput={(e) => (c.comment = e.currentTarget.value || null)} aria-label={tr(`Comentário de ${c.name}`, `Comment of ${c.name}`)} />
                 {/if}
-                <span class="c"><button class="key" class:on={d.primaryKey.includes(c.name)} onclick={() => togglePk(c)} aria-pressed={d.primaryKey.includes(c.name)} aria-label="{c.name} na chave"><Icon name="key" size={13} /></button></span>
-                <button class="btn icon ghost sm del" title="Excluir coluna" aria-label="Excluir {c.name}" onclick={() => removeColumn(c)}><Icon name="trash" size={13} /></button>
+                <span class="c"><button class="key" class:on={d.primaryKey.includes(c.name)} onclick={() => togglePk(c)} aria-pressed={d.primaryKey.includes(c.name)} aria-label={tr(`${c.name} na chave`, `${c.name} in the key`)}><Icon name="key" size={13} /></button></span>
+                <button class="btn icon ghost sm del" title={tr('Excluir coluna', 'Delete column')} aria-label={tr(`Excluir ${c.name}`, `Delete ${c.name}`)} onclick={() => removeColumn(c)}><Icon name="trash" size={13} /></button>
               </div>
             {/each}
             {#if !d.columns.length}
-              <button class="first" onclick={addColumn}><Icon name="plus" size={14} />Adicionar a primeira coluna</button>
+              <button class="first" onclick={addColumn}><Icon name="plus" size={14} />{tr('Adicionar a primeira coluna', 'Add the first column')}</button>
             {/if}
           </div>
           {#if removedCols.length}
             <div class="removed">
               <Icon name="trash" size={13} />
-              <span>Serão excluídas:</span>
+              <span>{tr('Serão excluídas:', 'To be deleted:')}</span>
               {#each removedCols as o (o.original)}
-                <button class="chip gone" onclick={() => restoreColumn(o)} title="Desfazer">{o.name}<Icon name="undo" size={11} /></button>
+                <button class="chip gone" onclick={() => restoreColumn(o)} title={tr('Desfazer', 'Undo')}>{o.name}<Icon name="undo" size={11} /></button>
               {/each}
             </div>
           {/if}
-          {#if d.primaryKey.length > 1}<p class="hint">Chave composta, nesta ordem: {d.primaryKey.join(', ')}.</p>{/if}
+          {#if d.primaryKey.length > 1}<p class="hint">{tr('Chave composta, nesta ordem:', 'Composite key, in this order:')} {d.primaryKey.join(', ')}.</p>{/if}
         </section>
 
         {#if hasIndexes}
           <section>
             <header>
-              <h3>Índices <small>{d.indexes.length}</small></h3>
-              <button class="btn sm" onclick={addIndex} disabled={!d.columns.length}><Icon name="plus" size={13} />Índice</button>
+              <h3>{tr('Índices', 'Indexes')} <small>{d.indexes.length}</small></h3>
+              <button class="btn sm" onclick={addIndex} disabled={!d.columns.length}><Icon name="plus" size={13} />{tr('Índice', 'Index')}</button>
             </header>
-            {#if !d.indexes.length}<p class="none">Nenhum índice além da chave primária.</p>{/if}
+            {#if !d.indexes.length}<p class="none">{tr('Nenhum índice além da chave primária.', 'No indexes besides the primary key.')}</p>{/if}
             {#each d.indexes as ix, i (ix)}
               {@const sp = special(ix)}
               <div class="item" class:new={!ix.original}>
-                <input class="input mono iname" bind:value={ix.name} placeholder="nome gerado sozinho" aria-label="Nome do índice" spellcheck="false" disabled={!!sp} />
+                <input class="input mono iname" bind:value={ix.name} placeholder={tr('nome gerado sozinho', 'name generated automatically')} aria-label={tr('Nome do índice', 'Index name')} spellcheck="false" disabled={!!sp} />
                 <div class="chips">
                   {#each ix.columns as col, k (col + k)}
-                    <span class="chip">{col}{#if !sp}<button aria-label="Tirar {col}" onclick={() => ix.columns.splice(k, 1)}><Icon name="close" size={10} /></button>{/if}</span>
+                    <span class="chip">{col}{#if !sp}<button aria-label={tr(`Tirar ${col}`, `Remove ${col}`)} onclick={() => ix.columns.splice(k, 1)}><Icon name="close" size={10} /></button>{/if}</span>
                   {/each}
                   {#if !sp}
-                    <select class="add" aria-label="Adicionar coluna ao índice" onchange={(e) => { addTo(ix.columns, e.currentTarget.value); e.currentTarget.value = ''; }}>
-                      <option value="">+ coluna</option>
+                    <select class="add" aria-label={tr('Adicionar coluna ao índice', 'Add column to the index')} onchange={(e) => { addTo(ix.columns, e.currentTarget.value); e.currentTarget.value = ''; }}>
+                      <option value="">{tr('+ coluna', '+ column')}</option>
                       {#each d.columns.filter((c) => !ix.columns.includes(c.name)) as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
                     </select>
                   {/if}
                 </div>
-                <label class="check"><input type="checkbox" bind:checked={ix.unique} disabled={!!sp} />Único</label>
-                <button class="btn icon ghost sm del" title="Excluir índice" aria-label="Excluir índice {ix.name}" onclick={() => d.indexes.splice(i, 1)}><Icon name="trash" size={13} /></button>
-                {#if sp}<p class="special mono" title="Definição própria: o editor mantém ou exclui este índice">{sp}</p>{/if}
+                <label class="check"><input type="checkbox" bind:checked={ix.unique} disabled={!!sp} />{tr('Único', 'Unique')}</label>
+                <button class="btn icon ghost sm del" title={tr('Excluir índice', 'Delete index')} aria-label={tr(`Excluir índice ${ix.name}`, `Delete index ${ix.name}`)} onclick={() => d.indexes.splice(i, 1)}><Icon name="trash" size={13} /></button>
+                {#if sp}<p class="special mono" title={tr('Definição própria: o editor mantém ou exclui este índice', 'Custom definition: the editor keeps or deletes this index')}>{sp}</p>{/if}
               </div>
             {/each}
           </section>
@@ -391,50 +392,50 @@
         {#if hasFks}
           <section>
             <header>
-              <h3>Chaves estrangeiras <small>{d.foreignKeys.length}</small></h3>
-              <button class="btn sm" onclick={addFk} disabled={!d.columns.length}><Icon name="plus" size={13} />Chave estrangeira</button>
+              <h3>{tr('Chaves estrangeiras', 'Foreign keys')} <small>{d.foreignKeys.length}</small></h3>
+              <button class="btn sm" onclick={addFk} disabled={!d.columns.length}><Icon name="plus" size={13} />{tr('Chave estrangeira', 'Foreign key')}</button>
             </header>
-            {#if !d.foreignKeys.length}<p class="none">Nenhuma coluna aponta para outra tabela.</p>{/if}
+            {#if !d.foreignKeys.length}<p class="none">{tr('Nenhuma coluna aponta para outra tabela.', 'No column points to another table.')}</p>{/if}
             {#each d.foreignKeys as f, i (f)}
               <div class="fk" class:new={!f.original}>
                 <div class="line">
-                  <input class="input mono iname" bind:value={f.name} placeholder="nome gerado sozinho" aria-label="Nome da chave estrangeira" spellcheck="false" />
-                  <button class="btn icon ghost sm del" title="Excluir chave estrangeira" aria-label="Excluir chave {f.name}" onclick={() => d.foreignKeys.splice(i, 1)}><Icon name="trash" size={13} /></button>
+                  <input class="input mono iname" bind:value={f.name} placeholder={tr('nome gerado sozinho', 'name generated automatically')} aria-label={tr('Nome da chave estrangeira', 'Foreign key name')} spellcheck="false" />
+                  <button class="btn icon ghost sm del" title={tr('Excluir chave estrangeira', 'Delete foreign key')} aria-label={tr(`Excluir chave ${f.name}`, `Delete key ${f.name}`)} onclick={() => d.foreignKeys.splice(i, 1)}><Icon name="trash" size={13} /></button>
                 </div>
                 <div class="link">
                   <div class="side">
-                    <span class="lbl">Colunas desta tabela</span>
+                    <span class="lbl">{tr('Colunas desta tabela', 'Columns of this table')}</span>
                     <div class="chips">
-                      {#each f.columns as col, k (col + k)}<span class="chip">{col}<button aria-label="Tirar {col}" onclick={() => f.columns.splice(k, 1)}><Icon name="close" size={10} /></button></span>{/each}
-                      <select class="add" aria-label="Adicionar coluna à chave" onchange={(e) => { addTo(f.columns, e.currentTarget.value); e.currentTarget.value = ''; }}>
-                        <option value="">+ coluna</option>
+                      {#each f.columns as col, k (col + k)}<span class="chip">{col}<button aria-label={tr(`Tirar ${col}`, `Remove ${col}`)} onclick={() => f.columns.splice(k, 1)}><Icon name="close" size={10} /></button></span>{/each}
+                      <select class="add" aria-label={tr('Adicionar coluna à chave', 'Add column to the key')} onchange={(e) => { addTo(f.columns, e.currentTarget.value); e.currentTarget.value = ''; }}>
+                        <option value="">{tr('+ coluna', '+ column')}</option>
                         {#each d.columns.filter((c) => !f.columns.includes(c.name)) as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
                       </select>
                     </div>
                   </div>
                   <span class="arrow"><Icon name="link" size={14} /></span>
                   <div class="side">
-                    <span class="lbl">Apontam para</span>
-                    <select class="input mono" value={f.refTable} onchange={(e) => pickRef(f, e.currentTarget.value)} aria-label="Tabela de destino">
-                      {#if !tables.includes(f.refTable)}<option value={f.refTable}>{f.refTable || 'escolha a tabela'}</option>{/if}
+                    <span class="lbl">{tr('Apontam para', 'Point to')}</span>
+                    <select class="input mono" value={f.refTable} onchange={(e) => pickRef(f, e.currentTarget.value)} aria-label={tr('Tabela de destino', 'Target table')}>
+                      {#if !tables.includes(f.refTable)}<option value={f.refTable}>{f.refTable || tr('escolha a tabela', 'choose the table')}</option>{/if}
                       {#each tables as t (t)}<option value={t}>{t}</option>{/each}
                     </select>
                     <div class="chips">
-                      {#each f.refColumns as col, k (col + k)}<span class="chip">{col}<button aria-label="Tirar {col}" onclick={() => f.refColumns.splice(k, 1)}><Icon name="close" size={10} /></button></span>{/each}
-                      <select class="add" aria-label="Adicionar coluna de destino" onchange={(e) => { addTo(f.refColumns, e.currentTarget.value); e.currentTarget.value = ''; }}>
-                        <option value="">+ coluna</option>
+                      {#each f.refColumns as col, k (col + k)}<span class="chip">{col}<button aria-label={tr(`Tirar ${col}`, `Remove ${col}`)} onclick={() => f.refColumns.splice(k, 1)}><Icon name="close" size={10} /></button></span>{/each}
+                      <select class="add" aria-label={tr('Adicionar coluna de destino', 'Add target column')} onchange={(e) => { addTo(f.refColumns, e.currentTarget.value); e.currentTarget.value = ''; }}>
+                        <option value="">{tr('+ coluna', '+ column')}</option>
                         {#each colsOf(f.refTable).filter((c) => !f.refColumns.includes(c)) as c (c)}<option value={c}>{c}</option>{/each}
                       </select>
                     </div>
                   </div>
                 </div>
                 <div class="actions">
-                  <label>Ao excluir a linha de destino
+                  <label>{tr('Ao excluir a linha de destino', 'When the target row is deleted')}
                     <select class="input" value={f.onDelete ?? 'NO ACTION'} onchange={(e) => (f.onDelete = e.currentTarget.value)}>
                       {#each ACTIONS as a (a)}<option value={a}>{ACTION_LABEL[a]}</option>{/each}
                     </select>
                   </label>
-                  <label>Ao mudar a chave de destino
+                  <label>{tr('Ao mudar a chave de destino', 'When the target key changes')}
                     <select class="input" value={f.onUpdate ?? 'NO ACTION'} onchange={(e) => (f.onUpdate = e.currentTarget.value)}>
                       {#each ACTIONS as a (a)}<option value={a}>{ACTION_LABEL[a]}</option>{/each}
                     </select>
@@ -445,13 +446,13 @@
           </section>
         {/if}
         {#if dialect === 'clickhouse'}
-          <p class="hint">No ClickHouse a chave vira o ORDER BY da tabela, com o motor MergeTree. Ela só pode ser escolhida ao criar a tabela.</p>
+          <p class="hint">{tr('No ClickHouse a chave vira o ORDER BY da tabela, com o motor MergeTree. Ela só pode ser escolhida ao criar a tabela.', "In ClickHouse the key becomes the table's ORDER BY, with the MergeTree engine. It can only be chosen when creating the table.")}</p>
         {/if}
       </div>
 
       <aside class="sql">
         <header>
-          <h3>SQL que será executado</h3>
+          <h3>{tr('SQL que será executado', 'SQL to be run')}</h3>
           {#if previewing}<span class="spin small"></span>{/if}
         </header>
         <div class="stmts scroll-thin">
@@ -466,13 +467,13 @@
               <pre class="stmt mono" class:failed={shown.failed === i} class:done={lastRun && shown.failed != null && i < shown.failed}><span class="n">{i + 1}</span>{s};</pre>
             {/each}
           {:else if !shown?.error}
-            <p class="none">{isNew ? 'Dê um nome e adicione colunas para ver o CREATE TABLE.' : 'Nada mudou ainda. As alterações aparecem aqui como ALTER TABLE.'}</p>
+            <p class="none">{isNew ? tr('Dê um nome e adicione colunas para ver o CREATE TABLE.', 'Enter a name and add columns to see the CREATE TABLE.') : tr('Nada mudou ainda. As alterações aparecem aqui como ALTER TABLE.', 'Nothing has changed yet. Changes appear here as ALTER TABLE.')}</p>
           {/if}
         </div>
         {#if shown?.statements.length}
           <footer>
-            <span>{shown.transactional ? 'Tudo numa transação: se um comando falhar, nada muda.' : 'Cada comando vale na hora.'}</span>
-            <button class="btn ghost sm" onclick={() => app.newSqlTab(tab.connId, shown!.statements.join(';\n\n') + ';\n', tab.schema)}><Icon name="sql" size={13} />Abrir no editor</button>
+            <span>{shown.transactional ? tr('Tudo numa transação: se um comando falhar, nada muda.', 'All in one transaction: if a command fails, nothing changes.') : tr('Cada comando vale na hora.', 'Each command takes effect immediately.')}</span>
+            <button class="btn ghost sm" onclick={() => app.newSqlTab(tab.connId, shown!.statements.join(';\n\n') + ';\n', tab.schema)}><Icon name="sql" size={13} />{tr('Abrir no editor', 'Open in editor')}</button>
           </footer>
         {/if}
       </aside>

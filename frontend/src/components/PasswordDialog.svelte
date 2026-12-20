@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { app } from '../lib/state.svelte';
   import Icon from './Icon.svelte';
 
@@ -23,14 +24,14 @@
 <div class="backdrop" role="presentation" onclick={() => (app.dialog = null)}></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pwtitle"><form onsubmit={go}>
   <div class="icon"><Icon name="lock" size={18} /></div>
-  <h2 id="pwtitle">Senha para {conn?.name}</h2>
+  <h2 id="pwtitle">{tr('Senha para', 'Password for')} {conn?.name}</h2>
   <p class="who">{conn?.user}@{conn?.host}{conn?.port ? ':' + conn.port : ''}</p>
-  <input class="input mono" type="password" bind:this={input} bind:value={password} autocomplete="current-password" aria-label="Senha" />
+  <input class="input mono" type="password" bind:this={input} bind:value={password} autocomplete="current-password" aria-label={tr('Senha', 'Password')} />
   {#if app.connectErrors[connId]}<p class="err">{app.connectErrors[connId]}</p>{/if}
-  <p class="note">Fica só na memória até você fechar o programa.</p>
+  <p class="note">{tr('Fica só na memória até você fechar o programa.', 'Kept only in memory until you close the program.')}</p>
   <div class="actions">
-    <button type="button" class="btn ghost" onclick={() => (app.dialog = null)}>Cancelar</button>
-    <button type="submit" class="btn primary" disabled={busy}>{busy ? 'Conectando…' : 'Conectar'}</button>
+    <button type="button" class="btn ghost" onclick={() => (app.dialog = null)}>{tr('Cancelar', 'Cancel')}</button>
+    <button type="submit" class="btn primary" disabled={busy}>{busy ? tr('Conectando…', 'Connecting…') : tr('Conectar', 'Connect')}</button>
   </div>
 </form></div>
 

@@ -75,7 +75,7 @@ impl McpDb {
                 "protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "sonda", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Ferramentas para ler o banco de dados aberto no Sonda. Tudo roda só para leitura."
+                "instructions": "Tools to read the database open in Sonda. Everything runs read-only."
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools() })),
@@ -89,9 +89,7 @@ impl McpDb {
                     }
                 })
             }
-            _ => {
-                Err(json!({ "code": -32601, "message": format!("método desconhecido: {method}") }))
-            }
+            _ => Err(json!({ "code": -32601, "message": format!("unknown method: {method}") })),
         };
         Some(match result {
             Ok(r) => json!({ "jsonrpc": "2.0", "id": id, "result": r }),
@@ -107,7 +105,7 @@ impl McpDb {
                     json!({ "id": self.id, "password": self.password }),
                 )
                 .await
-                .context("Não consegui conectar no banco")?;
+                .context("Could not connect to the database")?;
             self.connected = true;
         }
         let list = self.svc.call("listConnections", json!({})).await?;
@@ -153,7 +151,7 @@ impl McpDb {
                             o["kind"].as_str().unwrap_or("")
                         );
                         if let Some(n) = o["rowEstimate"].as_i64() {
-                            line.push_str(&format!(", ~{n} linhas"));
+                            line.push_str(&format!(", ~{n} rows"));
                         }
                         if let Some(c) = o["comment"].as_str().filter(|c| !c.is_empty()) {
                             line.push_str(&format!(" — {c}"));
@@ -163,14 +161,14 @@ impl McpDb {
                     }
                 }
                 Ok(if out.is_empty() {
-                    "Nenhum esquema encontrado.".into()
+                    "No schema found.".into()
                 } else {
                     out
                 })
             }
             "describe_table" => {
-                let schema = args["schema"].as_str().context("falta schema")?;
-                let table = args["table"].as_str().context("falta table")?;
+                let schema = args["schema"].as_str().context("missing schema")?;
+                let table = args["table"].as_str().context("missing table")?;
                 let d = self
                     .svc
                     .call(
@@ -181,7 +179,7 @@ impl McpDb {
                 Ok(describe(&d))
             }
             "run_query" => {
-                let sql = args["sql"].as_str().context("falta sql")?;
+                let sql = args["sql"].as_str().context("missing sql")?;
                 let limit = args["limit"]
                     .as_u64()
                     .map(|n| n as usize)
@@ -191,7 +189,7 @@ impl McpDb {
                 self.read_only_query(dialect, sql, schema, limit).await
             }
             "explain_query" => {
-                let sql = args["sql"].as_str().context("falta sql")?;
+                let sql = args["sql"].as_str().context("missing sql")?;
                 let schema = args["schema"].as_str();
                 let body = sql.trim().trim_end_matches(';');
                 let plan = match dialect {
@@ -205,7 +203,7 @@ impl McpDb {
                 self.read_only_query_raw(dialect, body, &plan, schema, MAX_ROWS)
                     .await
             }
-            other => bail!("ferramenta desconhecida: {other}"),
+            other => bail!("unknown tool: {other}"),
         }
     }
 
@@ -232,12 +230,12 @@ impl McpDb {
     ) -> Result<String> {
         let stmts = split::split(check, dialect);
         if stmts.len() != 1 {
-            bail!("Mande um comando por vez.");
+            bail!("Send one statement at a time.");
         }
         let text = stmts[0].text.trim().trim_end_matches(';').to_string();
         if driver::is_write(&text, dialect) || driver::transaction_control(&text, dialect).is_some()
         {
-            bail!("Só posso rodar comandos de leitura. Este altera dados, estrutura ou transações; sugira o SQL para a pessoa rodar.");
+            bail!("Only statements that read can run. This one changes data, structure or transactions; suggest the SQL for the person to run.");
         }
         let run = if run == check {
             text.clone()
@@ -280,12 +278,14 @@ impl McpDb {
         let results = r["results"].as_array().cloned().unwrap_or_default();
         for rs in &results[..before.len().min(results.len())] {
             if let Some(m) = rs["error"]["message"].as_str() {
-                return Err(anyhow!("Não consegui abrir a transação só de leitura: {m}"));
+                return Err(anyhow!("Could not open the read-only transaction: {m}"));
             }
         }
-        let rs = results.get(before.len()).context("o banco não respondeu")?;
+        let rs = results
+            .get(before.len())
+            .context("the database did not respond")?;
         if let Some(m) = rs["error"]["message"].as_str() {
-            bail!("Erro do banco: {m}");
+            bail!("Database error: {m}");
         }
         Ok(table_text(rs))
     }
@@ -296,14 +296,14 @@ fn tools() -> Value {
     json!([
         {
             "name": "list_tables",
-            "description": "Lista as tabelas, views e outros objetos do banco, por esquema, com o número aproximado de linhas e os comentários.",
+            "description": "Lists the database's tables, views and other objects, by schema, with the approximate number of rows and the comments.",
             "inputSchema": { "type": "object", "properties": {
-                "schema": { "type": "string", "description": "Só este esquema (opcional)." }
+                "schema": { "type": "string", "description": "Only this schema (optional)." }
             }}
         },
         {
             "name": "describe_table",
-            "description": "Mostra as colunas (tipo, nulo, padrão, comentário), a chave primária, os índices e as chaves estrangeiras de uma tabela.",
+            "description": "Shows a table's columns (type, nullability, default, comment), primary key, indexes and foreign keys.",
             "inputSchema": { "type": "object", "required": ["schema", "table"], "properties": {
                 "schema": { "type": "string" },
                 "table": { "type": "string" }
@@ -311,16 +311,16 @@ fn tools() -> Value {
         },
         {
             "name": "run_query",
-            "description": "Roda UM comando SQL de leitura (SELECT, SHOW, DESCRIBE...) e devolve até 200 linhas. Comandos que alteram dados ou estrutura são recusados. Use LIMIT e agregações; evite trazer tabelas inteiras.",
+            "description": "Runs ONE SQL statement that reads (SELECT, SHOW, DESCRIBE...) and returns up to 200 rows. Statements that change data or structure are refused. Use LIMIT and aggregations; avoid fetching whole tables.",
             "inputSchema": { "type": "object", "required": ["sql"], "properties": {
                 "sql": { "type": "string" },
-                "schema": { "type": "string", "description": "Esquema onde nomes sem esquema são procurados." },
-                "limit": { "type": "integer", "description": "Linhas a devolver, até 200 (padrão 50)." }
+                "schema": { "type": "string", "description": "Schema where names without a schema are looked up." },
+                "limit": { "type": "integer", "description": "Rows to return, up to 200 (default 50)." }
             }}
         },
         {
             "name": "explain_query",
-            "description": "Mostra o plano de execução de um comando de leitura, sem executá-lo.",
+            "description": "Shows the execution plan of a statement that reads, without running it.",
             "inputSchema": { "type": "object", "required": ["sql"], "properties": {
                 "sql": { "type": "string" },
                 "schema": { "type": "string" }
@@ -359,8 +359,8 @@ fn table_text(rs: &Value) -> String {
         .collect();
     if cols.is_empty() {
         return match rs["rowsAffected"].as_u64() {
-            Some(n) => format!("Comando executado ({n} linhas)."),
-            None => "Comando executado, sem linhas.".into(),
+            Some(n) => format!("Statement executed ({n} rows)."),
+            None => "Statement executed, no rows.".into(),
         };
     }
     let rows = rs["rows"].as_array().cloned().unwrap_or_default();
@@ -371,9 +371,9 @@ fn table_text(rs: &Value) -> String {
         out.push_str(&line.join("\t"));
         out.push('\n');
     }
-    out.push_str(&format!("({} linhas", rows.len()));
+    out.push_str(&format!("({} rows", rows.len()));
     if rs["truncated"] == true {
-        out.push_str("; há mais linhas que não vieram");
+        out.push_str("; there are more rows that were not returned");
     }
     out.push(')');
     out
@@ -396,7 +396,7 @@ fn describe(d: &Value) -> String {
             }
         );
         if c["primaryKey"] == true {
-            line.push_str(" (chave primária)");
+            line.push_str(" (primary key)");
         }
         if let Some(v) = c["extra"].as_str().filter(|s| !s.is_empty()) {
             line.push_str(&format!(" [{v}]"));
@@ -419,7 +419,7 @@ fn describe(d: &Value) -> String {
         o.retain(|_, v| !v.is_null() && v != &json!([]) && v != &json!(""));
     }
     if rest.as_object().is_some_and(|o| !o.is_empty()) {
-        out.push_str("\nOutros detalhes: ");
+        out.push_str("\nOther details: ");
         out.push_str(&rest.to_string());
     }
     out

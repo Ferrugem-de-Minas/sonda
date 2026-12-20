@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { app } from '../lib/state.svelte';
   import { rpc, isTauri, isDemo } from '../lib/api';
   import type { ConnectionConfig, Dialect, SavedConnection, ServerInfo } from '../lib/types';
@@ -15,22 +16,22 @@
   const COLORS = ['#6273f2', '#4fc1c6', '#f7e463', '#ef5a3c', '#5ccf8e', '#c084fc', '#f59e0b', null];
   const DEFAULT_PORT: Record<Dialect, number | null> = { postgres: 5432, mysql: 3306, sqlite: null, clickhouse: 8123 };
   const DRIVERS: { id: Dialect; label: string; hint: string }[] = [
-    { id: 'postgres', label: 'PostgreSQL', hint: 'Também Supabase, Neon, RDS' },
-    { id: 'mysql', label: 'MySQL', hint: 'Também MariaDB, PlanetScale, Aurora' },
-    { id: 'clickhouse', label: 'ClickHouse', hint: 'Também ClickHouse Cloud' },
-    { id: 'sqlite', label: 'SQLite', hint: 'Um arquivo .db no seu computador' },
+    { id: 'postgres', label: 'PostgreSQL', hint: tr('Também Supabase, Neon, RDS', 'Also Supabase, Neon, RDS') },
+    { id: 'mysql', label: 'MySQL', hint: tr('Também MariaDB, PlanetScale, Aurora', 'Also MariaDB, PlanetScale, Aurora') },
+    { id: 'clickhouse', label: 'ClickHouse', hint: tr('Também ClickHouse Cloud', 'Also ClickHouse Cloud') },
+    { id: 'sqlite', label: 'SQLite', hint: tr('Um arquivo .db no seu computador', 'A .db file on your computer') },
   ];
   const SSL = [
-    ['prefer', 'Preferir'],
-    ['disable', 'Desligado'],
-    ['require', 'Exigir'],
-    ['verify-full', 'Exigir e verificar o certificado'],
+    ['prefer', tr('Preferir', 'Prefer')],
+    ['disable', tr('Desligado', 'Off')],
+    ['require', tr('Exigir', 'Require')],
+    ['verify-full', tr('Exigir e verificar o certificado', 'Require and verify the certificate')],
   ];
   // ClickHouse talks HTTP; SSL means HTTPS (port 8443).
   const CH_SSL = [
-    ['disable', 'Desligado (HTTP)'],
-    ['verify-full', 'HTTPS, verificando o certificado'],
-    ['require', 'HTTPS sem verificar o certificado'],
+    ['disable', tr('Desligado (HTTP)', 'Off (HTTP)')],
+    ['verify-full', tr('HTTPS, verificando o certificado', 'HTTPS, verifying the certificate')],
+    ['require', tr('HTTPS sem verificar o certificado', 'HTTPS without verifying the certificate')],
   ];
   const chHttps = (m: string | null | undefined) => m === 'require' || m === 'verify-full' || m === 'verify-ca';
 
@@ -135,7 +136,7 @@
       url = '';
       test = null;
     } catch {
-      test = { ok: false, text: 'Não reconheci esse endereço. Use algo como postgres://usuario@servidor:5432/banco' };
+      test = { ok: false, text: tr('Não reconheci esse endereço. Use algo como postgres://usuario@servidor:5432/banco', "Couldn't recognize this address. Use something like postgres://user@server:5432/database") };
     }
   }
 
@@ -186,7 +187,7 @@
   async function browse() {
     if (!isTauri) return;
     const { open } = await import('@tauri-apps/plugin-dialog');
-    const f = await open({ multiple: false, filters: [{ name: 'SQLite', extensions: ['db', 'sqlite', 'sqlite3', 'db3'] }, { name: 'Todos', extensions: ['*'] }] });
+    const f = await open({ multiple: false, filters: [{ name: 'SQLite', extensions: ['db', 'sqlite', 'sqlite3', 'db3'] }, { name: tr('Todos', 'All'), extensions: ['*'] }] });
     if (typeof f === 'string') {
       form.file = f;
       if (!form.name) form.name = f.split(/[\\/]/).pop() ?? '';
@@ -196,7 +197,7 @@
   async function browseKey() {
     if (!isTauri) return;
     const { open } = await import('@tauri-apps/plugin-dialog');
-    const f = await open({ multiple: false, title: 'Chave privada SSH' });
+    const f = await open({ multiple: false, title: tr('Chave privada SSH', 'SSH private key') });
     if (typeof f === 'string') ssh.keyFile = f;
   }
 
@@ -213,8 +214,8 @@
 <div class="backdrop" role="presentation" onclick={close}></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="cdtitle">
   <header>
-    <h2 id="cdtitle">{editing ? 'Editar conexão' : 'Nova conexão'}</h2>
-    <button class="btn icon ghost" aria-label="Fechar" onclick={close}><Icon name="close" /></button>
+    <h2 id="cdtitle">{editing ? tr('Editar conexão', 'Edit connection') : tr('Nova conexão', 'New connection')}</h2>
+    <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={close}><Icon name="close" /></button>
   </header>
 
   <form
@@ -234,50 +235,50 @@
 
     {#if !editing}
       <div class="urlrow">
-        <input class="input mono" placeholder={form.driver === 'mysql' ? 'mysql://usuario@servidor:3306/banco' : form.driver === 'sqlite' ? 'sqlite:///caminho/arquivo.db' : form.driver === 'clickhouse' ? 'https://usuario@servidor:8443/banco' : 'postgres://usuario@servidor:5432/banco'} bind:value={url} onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), pasteUrl())} aria-label="Endereço de conexão" />
-        <button type="button" class="btn" disabled={!url.trim()} onclick={pasteUrl}>Preencher</button>
+        <input class="input mono" placeholder={form.driver === 'mysql' ? 'mysql://'+tr('usuario@servidor:3306/banco', 'user@server:3306/database') : form.driver === 'sqlite' ? tr('sqlite:///caminho/arquivo.db', 'sqlite:///path/file.db') : form.driver === 'clickhouse' ? 'https://'+tr('usuario@servidor:8443/banco', 'user@server:8443/database') : 'postgres://'+tr('usuario@servidor:5432/banco', 'user@server:5432/database')} bind:value={url} onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), pasteUrl())} aria-label={tr('Endereço de conexão', 'Connection address')} />
+        <button type="button" class="btn" disabled={!url.trim()} onclick={pasteUrl}>{tr('Preencher', 'Fill in')}</button>
       </div>
-      <p class="or"><span>ou preencha os campos</span></p>
+      <p class="or"><span>{tr('ou preencha os campos', 'or fill in the fields')}</span></p>
     {/if}
 
     <div class="grid">
       <label class="full">
-        <span>Nome</span>
-        <input class="input" bind:this={firstInput} bind:value={form.name} placeholder="Produção, Local, Relatórios…" />
+        <span>{tr('Nome', 'Name')}</span>
+        <input class="input" bind:this={firstInput} bind:value={form.name} placeholder={tr('Produção, Local, Relatórios…', 'Production, Local, Reports…')} />
       </label>
 
       {#if form.driver === 'sqlite'}
         <label class="full">
-          <span>Arquivo</span>
+          <span>{tr('Arquivo', 'File')}</span>
           <div class="row">
-            <input class="input mono" bind:value={form.file} placeholder="/home/voce/dados/app.db" required />
+            <input class="input mono" bind:value={form.file} placeholder={tr('/home/voce/dados/app.db', '/home/you/data/app.db')} required />
             {#if isTauri}<button type="button" class="btn" onclick={browse}>Escolher…</button>{/if}
           </div>
         </label>
       {:else}
         <label class="host">
-          <span>Servidor</span>
+          <span>{tr('Servidor', 'Server')}</span>
           <input class="input mono" bind:value={form.host} required />
         </label>
         <label class="port">
-          <span>Porta</span>
+          <span>{tr('Porta', 'Port')}</span>
           <input class="input mono" type="number" bind:value={form.port} min="1" max="65535" />
         </label>
         <label>
-          <span>Banco</span>
-          <input class="input mono" bind:value={form.database} placeholder={form.driver === 'postgres' ? 'postgres' : form.driver === 'clickhouse' ? 'default' : 'opcional'} />
+          <span>{tr('Banco', 'Database')}</span>
+          <input class="input mono" bind:value={form.database} placeholder={form.driver === 'postgres' ? 'postgres' : form.driver === 'clickhouse' ? 'default' : tr('opcional', 'optional')} />
         </label>
         <label>
-          <span>Usuário</span>
+          <span>{tr('Usuário', 'User')}</span>
           <input class="input mono" bind:value={form.user} autocomplete="off" />
         </label>
         <label class="full">
-          <span>Senha</span>
-          <input class="input mono" type="password" bind:value={form.password} autocomplete="new-password" placeholder={hadPassword ? 'Deixe em branco para manter a salva' : ''} />
+          <span>{tr('Senha', 'Password')}</span>
+          <input class="input mono" type="password" bind:value={form.password} autocomplete="new-password" placeholder={hadPassword ? tr('Deixe em branco para manter a salva', 'Leave blank to keep the saved one') : ''} />
         </label>
         <label class="check full">
           <input type="checkbox" bind:checked={form.savePassword} />
-          <span>Lembrar a senha neste computador<small>{form.savePassword ? (vault?.keychain ? 'Fica no chaveiro do sistema, protegida pela sua sessão.' : 'Fica gravada no arquivo de conexões, visível só para o seu usuário.' + (vault?.problem ? ' O chaveiro do sistema não respondeu.' : '')) : 'Você digita a senha a cada vez que abrir o programa.'}</small></span>
+          <span>{tr('Lembrar a senha neste computador', 'Remember the password on this computer')}<small>{form.savePassword ? (vault?.keychain ? tr('Fica no chaveiro do sistema, protegida pela sua sessão.', 'Stored in the system keychain, protected by your session.') : tr('Fica gravada no arquivo de conexões, visível só para o seu usuário.', 'Stored in the connections file, visible only to your user.') + (vault?.problem ? tr(' O chaveiro do sistema não respondeu.', " The system keychain didn't respond.") : '')) : tr('Você digita a senha a cada vez que abrir o programa.', 'You type the password each time you open the program.')}</small></span>
         </label>
         <label class="full">
           <span>SSL</span>
@@ -290,53 +291,53 @@
       {#if form.driver !== 'sqlite'}
         <label class="check full">
           <input type="checkbox" bind:checked={sshOn} />
-          <span>Conectar por um túnel SSH<small>Para bancos que só aceitam conexões de dentro da rede, através de um servidor de acesso.</small></span>
+          <span>{tr('Conectar por um túnel SSH', 'Connect through an SSH tunnel')}<small>{tr('Para bancos que só aceitam conexões de dentro da rede, através de um servidor de acesso.', 'For databases that only accept connections from inside the network, through an access server.')}</small></span>
         </label>
         {#if sshOn}
           <fieldset class="full ssh">
-            <legend class="sr">Túnel SSH</legend>
+            <legend class="sr">{tr('Túnel SSH', 'SSH tunnel')}</legend>
             <label class="host">
-              <span>Servidor SSH</span>
-              <input class="input mono" bind:value={ssh.host} placeholder="bastiao.empresa.com" required />
+              <span>{tr('Servidor SSH', 'SSH server')}</span>
+              <input class="input mono" bind:value={ssh.host} placeholder={tr('bastiao.empresa.com', 'bastion.company.com')} required />
             </label>
             <label class="port">
-              <span>Porta</span>
+              <span>{tr('Porta', 'Port')}</span>
               <input class="input mono" type="number" bind:value={ssh.port} min="1" max="65535" />
             </label>
             <label class="full">
-              <span>Usuário SSH</span>
-              <input class="input mono" bind:value={ssh.user} autocomplete="off" placeholder={form.user ? `${form.user} (o mesmo do banco)` : 'o mesmo do banco'} />
+              <span>{tr('Usuário SSH', 'SSH user')}</span>
+              <input class="input mono" bind:value={ssh.user} autocomplete="off" placeholder={form.user ? tr(`${form.user} (o mesmo do banco)`, `${form.user} (same as the database)`) : tr('o mesmo do banco', 'same as the database')} />
             </label>
-            <div class="full seg" role="radiogroup" aria-label="Como entrar no servidor SSH">
-              <button type="button" role="radio" aria-checked={sshAuth === 'password'} class:on={sshAuth === 'password'} onclick={() => (sshAuth = 'password')}>Senha</button>
-              <button type="button" role="radio" aria-checked={sshAuth === 'key'} class:on={sshAuth === 'key'} onclick={() => (sshAuth = 'key')}>Chave privada</button>
+            <div class="full seg" role="radiogroup" aria-label={tr('Como entrar no servidor SSH', 'How to log in to the SSH server')}>
+              <button type="button" role="radio" aria-checked={sshAuth === 'password'} class:on={sshAuth === 'password'} onclick={() => (sshAuth = 'password')}>{tr('Senha', 'Password')}</button>
+              <button type="button" role="radio" aria-checked={sshAuth === 'key'} class:on={sshAuth === 'key'} onclick={() => (sshAuth = 'key')}>{tr('Chave privada', 'Private key')}</button>
             </div>
             {#if sshAuth === 'password'}
               <label class="full">
-                <span>Senha SSH</span>
-                <input class="input mono" type="password" bind:value={ssh.password} autocomplete="new-password" placeholder={hadSshSecret ? 'Deixe em branco para manter a salva' : ''} />
+                <span>{tr('Senha SSH', 'SSH password')}</span>
+                <input class="input mono" type="password" bind:value={ssh.password} autocomplete="new-password" placeholder={hadSshSecret ? tr('Deixe em branco para manter a salva', 'Leave blank to keep the saved one') : ''} />
               </label>
             {:else}
               <label class="full">
-                <span>Arquivo da chave</span>
+                <span>{tr('Arquivo da chave', 'Key file')}</span>
                 <div class="row">
                   <input class="input mono" bind:value={ssh.keyFile} placeholder="~/.ssh/id_ed25519" required />
                   {#if isTauri}<button type="button" class="btn" onclick={browseKey}>Escolher…</button>{/if}
                 </div>
               </label>
               <label class="full">
-                <span>Senha da chave</span>
-                <input class="input mono" type="password" bind:value={ssh.passphrase} autocomplete="new-password" placeholder={hadSshSecret ? 'Deixe em branco para manter a salva' : 'Só se a chave tiver uma'} />
+                <span>{tr('Senha da chave', 'Key password')}</span>
+                <input class="input mono" type="password" bind:value={ssh.passphrase} autocomplete="new-password" placeholder={hadSshSecret ? tr('Deixe em branco para manter a salva', 'Leave blank to keep the saved one') : tr('Só se a chave tiver uma', 'Only if the key has one')} />
               </label>
             {/if}
             <div class="full hostkey">
               {#if ssh.hostKey}
                 <Icon name="lock" size={13} />
-                <span>Chave do servidor conferida: <code>{ssh.hostKey}</code></span>
-                <button type="button" class="btn ghost small" title="Use se o servidor trocou de chave de propósito" onclick={() => (ssh.hostKey = null)}>Esquecer</button>
+                <span>{tr('Chave do servidor conferida:', 'Server key verified:')} <code>{ssh.hostKey}</code></span>
+                <button type="button" class="btn ghost small" title={tr('Use se o servidor trocou de chave de propósito', 'Use this if the server changed its key on purpose')} onclick={() => (ssh.hostKey = null)}>{tr('Esquecer', 'Forget')}</button>
               {:else}
                 <Icon name="info" size={13} />
-                <span>A chave do servidor fica guardada na primeira conexão. Se ela mudar depois, o Sonda avisa e não conecta.</span>
+                <span>{tr('A chave do servidor fica guardada na primeira conexão. Se ela mudar depois, o Sonda avisa e não conecta.', "The server key is saved on the first connection. If it changes later, Sonda warns you and doesn't connect.")}</span>
               {/if}
             </div>
           </fieldset>
@@ -344,30 +345,30 @@
       {/if}
 
       <div class="full colors">
-        <span>Cor</span>
+        <span>{tr('Cor', 'Color')}</span>
         <div class="swatches">
           {#each COLORS as c (c)}
-            <button type="button" class="sw" class:on={form.color === c} style:--c={c ?? 'transparent'} aria-label={c ?? 'Sem cor'} onclick={() => (form.color = c)}>{#if !c}<Icon name="close" size={11} />{/if}</button>
+            <button type="button" class="sw" class:on={form.color === c} style:--c={c ?? 'transparent'} aria-label={c ?? tr('Sem cor', 'No color')} onclick={() => (form.color = c)}>{#if !c}<Icon name="close" size={11} />{/if}</button>
           {/each}
         </div>
       </div>
 
       <label class="check full">
         <input type="checkbox" bind:checked={form.readOnly} />
-        <span>Somente leitura<small>Bloqueia INSERT, UPDATE, DELETE e alterações de estrutura. Bom para produção.</small></span>
+        <span>{tr('Somente leitura', 'Read-only')}<small>{tr('Bloqueia INSERT, UPDATE, DELETE e alterações de estrutura. Bom para produção.', 'Blocks INSERT, UPDATE, DELETE and structure changes. Good for production.')}</small></span>
       </label>
     </div>
 
     {#if test}
       <div class="test" class:ok={test.ok}><Icon name={test.ok ? 'info' : 'warn'} size={15} />{test.text}</div>
     {/if}
-    {#if isDemo}<p class="demo">Este protótipo usa dados de exemplo, então o teste e o salvamento são simulados.</p>{/if}
+    {#if isDemo}<p class="demo">{tr('Este protótipo usa dados de exemplo, então o teste e o salvamento são simulados.', 'This prototype uses sample data, so testing and saving are simulated.')}</p>{/if}
 
     <footer>
-      <button type="button" class="btn ghost" disabled={testing} onclick={runTest}><Icon name="plug" size={14} />{testing ? 'Testando…' : 'Testar'}</button>
+      <button type="button" class="btn ghost" disabled={testing} onclick={runTest}><Icon name="plug" size={14} />{testing ? tr('Testando…', 'Testing…') : tr('Testar', 'Test')}</button>
       <span class="grow"></span>
-      <button type="button" class="btn" disabled={saving} onclick={() => save(false)}>Salvar</button>
-      <button type="submit" class="btn primary" disabled={saving}>Salvar e conectar</button>
+      <button type="button" class="btn" disabled={saving} onclick={() => save(false)}>{tr('Salvar', 'Save')}</button>
+      <button type="submit" class="btn primary" disabled={saving}>{tr('Salvar e conectar', 'Save and connect')}</button>
     </footer>
   </form>
 </div>

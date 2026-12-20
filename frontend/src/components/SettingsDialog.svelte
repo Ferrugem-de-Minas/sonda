@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app, ROW_HEIGHT, type Settings } from '../lib/state.svelte';
   import { THEMES, swatch, applyTheme, themeById } from '../lib/themes';
   import Icon from './Icon.svelte';
@@ -11,7 +12,7 @@
     applyTheme(preview ?? app.settings.theme, systemDark());
   });
 
-  const options = [{ id: 'auto', name: 'Automático', note: 'Noite ou Dia, como o sistema' }, ...THEMES];
+  const options = [{ id: 'auto', name: tr('Automático', 'Automatic'), note: tr('Noite ou Dia, como o sistema', 'Night or Day, like the system') }, ...THEMES];
 
   function pick(id: string) {
     preview = null;
@@ -19,9 +20,9 @@
   }
 
   const density: { id: Settings['density']; label: string }[] = [
-    { id: 'compact', label: 'Compacta' },
+    { id: 'compact', label: tr('Compacta', 'Compact') },
     { id: 'normal', label: 'Normal' },
-    { id: 'comfortable', label: 'Folgada' },
+    { id: 'comfortable', label: tr('Folgada', 'Relaxed') },
   ];
   const limits = [200, 500, 1000, 2000, 5000, 10000];
 
@@ -36,15 +37,15 @@
 <div class="modal-backdrop" role="presentation" onclick={() => (app.dialog = null)}></div>
 <div class="modal settings" role="dialog" aria-modal="true" aria-labelledby="settitle" style:--w="720px">
   <header>
-    <h2 id="settitle"><Icon name="gear" size={17} />Aparência e preferências</h2>
-    <button class="btn icon ghost" aria-label="Fechar" onclick={() => (app.dialog = null)}><Icon name="close" size={14} /></button>
+    <h2 id="settitle"><Icon name="gear" size={17} />{tr('Aparência e preferências', 'Appearance and preferences')}</h2>
+    <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={() => (app.dialog = null)}><Icon name="close" size={14} /></button>
   </header>
 
   <div class="body scroll-thin">
     <section>
-      <h3>Tema</h3>
+      <h3>{tr('Tema', 'Theme')}</h3>
       <!-- svelte-ignore a11y_interactive_supports_focus -->
-      <div class="themes" role="radiogroup" aria-label="Tema" onpointerleave={() => (preview = null)}>
+      <div class="themes" role="radiogroup" aria-label={tr('Tema', 'Theme')} onpointerleave={() => (preview = null)}>
         {#each options as t (t.id)}
           {@const s = sw(t.id)}
           <button
@@ -81,39 +82,39 @@
 
     <section class="two">
       <div>
-        <h3>Texto</h3>
+        <h3>{tr('Texto', 'Text')}</h3>
         <label class="range">
-          <span>Editor SQL <b>{app.settings.editorFont}px</b></span>
+          <span>{tr('Editor SQL', 'SQL editor')} <b>{app.settings.editorFont}px</b></span>
           <input type="range" min="11" max="20" step="0.5" value={app.settings.editorFont} oninput={(e) => app.setSettings({ editorFont: Number((e.target as HTMLInputElement).value) })} />
         </label>
         <label class="range">
-          <span>Grade de resultados <b>{app.settings.gridFont}px</b></span>
+          <span>{tr('Grade de resultados', 'Results grid')} <b>{app.settings.gridFont}px</b></span>
           <input type="range" min="10.5" max="17" step="0.5" value={app.settings.gridFont} oninput={(e) => app.setSettings({ gridFont: Number((e.target as HTMLInputElement).value) })} />
         </label>
         <div class="sample" style:font-size="{app.settings.gridFont}px" style:--rh="{ROW_HEIGHT[app.settings.density]}px">
-          <span>id</span><span>nome</span><span class="n">total</span>
+          <span>id</span><span>{tr('nome', 'name')}</span><span class="n">total</span>
           <span>1</span><span>Ana Souza</span><span class="n">1.250,00</span>
           <span>2</span><span>Bruno Lima</span><span class="n">98,40</span>
         </div>
       </div>
       <div>
-        <h3>Grade</h3>
-        <div class="seg" role="radiogroup" aria-label="Altura das linhas">
+        <h3>{tr('Grade', 'Grid')}</h3>
+        <div class="seg" role="radiogroup" aria-label={tr('Altura das linhas', 'Row height')}>
           {#each density as o (o.id)}
             <button role="radio" aria-checked={app.settings.density === o.id} class:on={app.settings.density === o.id} onclick={() => app.setSettings({ density: o.id })}>{o.label}</button>
           {/each}
         </div>
         <label class="field">
-          <span>Linhas por consulta</span>
+          <span>{tr('Linhas por consulta', 'Rows per query')}</span>
           <select class="input" value={app.settings.rowLimit} onchange={(e) => app.setSettings({ rowLimit: Number((e.target as HTMLSelectElement).value) })}>
-            {#each limits as n (n)}<option value={n}>{n.toLocaleString('pt-BR')}</option>{/each}
+            {#each limits as n (n)}<option value={n}>{n.toLocaleString(locale)}</option>{/each}
           </select>
-          <small>O resto chega ao rolar ou em “Carregar mais”.</small>
+          <small>{tr('O resto chega ao rolar ou em “Carregar mais”.', 'The rest arrives as you scroll or with “Load more”.')}</small>
         </label>
-        <h3 class="gap">Transações</h3>
+        <h3 class="gap">{tr('Transações', 'Transactions')}</h3>
         <label class="check">
           <input type="checkbox" checked={app.settings.manualCommit} onchange={(e) => app.setSettings({ manualCommit: (e.target as HTMLInputElement).checked })} />
-          <span>Novos editores começam no modo manual<small>As alterações esperam Confirmar ou Desfazer. Não vale para o ClickHouse.</small></span>
+          <span>{tr('Novos editores começam no modo manual', 'New editors start in manual mode')}<small>{tr('As alterações esperam Confirmar ou Desfazer. Não vale para o ClickHouse.', "Changes wait for Commit or Roll back. Doesn't apply to ClickHouse.")}</small></span>
         </label>
       </div>
     </section>

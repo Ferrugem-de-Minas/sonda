@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from './lib/i18n';
   import logo from './assets/logo.svg';
   import { onMount } from 'svelte';
   import { app } from './lib/state.svelte';
@@ -77,7 +78,7 @@
         if (first && (await app.connect(first.id))) {
           app.newSqlTab(
             first.id,
-            `-- Bem-vindo ao Sonda. Este é um protótipo com dados de exemplo.\n-- Ctrl+Enter roda o comando sob o cursor; Ctrl+Shift+Enter roda tudo.\n\nselect cidade, count(*) as clientes\nfrom clientes\ngroup by cidade\norder by clientes desc;\n\nselect * from pedidos where status = 'pago' order by total desc limit 200;\n\nupdate clientes set ativo = false where id = 7;\n`,
+            tr(`-- Bem-vindo ao Sonda. Este é um protótipo com dados de exemplo.\n-- Ctrl+Enter roda o comando sob o cursor; Ctrl+Shift+Enter roda tudo.\n\nselect cidade, count(*) as clientes\nfrom clientes\ngroup by cidade\norder by clientes desc;\n\nselect * from pedidos where status = 'pago' order by total desc limit 200;\n\nupdate clientes set ativo = false where id = 7;\n`, "-- Welcome to Sonda. This is a prototype with sample data.\n-- Ctrl+Enter runs the command under the cursor; Ctrl+Shift+Enter runs everything.\n\nselect cidade, count(*) as clientes\nfrom clientes\ngroup by cidade\norder by clientes desc;\n\nselect * from pedidos where status = 'pago' order by total desc limit 200;\n\nupdate clientes set ativo = false where id = 7;\n"),
           );
         }
       } else await app.restoreScripts();
@@ -164,7 +165,7 @@
     <div class="brand">
       <img src={logo} width="22" height="22" alt="" draggable="false" />
       <span>Sonda</span>
-      {#if isDemo}<span class="demo">protótipo</span>{/if}
+      {#if isDemo}<span class="demo">{tr('protótipo', 'prototype')}</span>{/if}
     </div>
 
     <div class="where">
@@ -173,16 +174,16 @@
           <span class="led" class:live={!!server}></span>
           <b>{activeConn.name}</b>
           {#if server}<span class="ver">{server.version.split(/[ ,(]/).slice(0, 2).join(' ')}</span>{/if}
-          {#if activeConn.readOnly}<span class="ro" title="Somente leitura"><Icon name="lock" size={12} />leitura</span>{/if}
+          {#if activeConn.readOnly}<span class="ro" title={tr('Somente leitura', 'Read-only')}><Icon name="lock" size={12} />{tr('leitura', 'read')}</span>{/if}
         </span>
       {/if}
     </div>
 
     <div class="tools">
-      <button class="btn sm ghost" onclick={() => app.openTasks()} title="Exportações, backups e cópias guardados"><Icon name="event" size={14} />Tarefas{#if app.tasks.some((t) => t.runs[0] && !t.runs[0].ok)}<span class="taskbad" title="A última execução de uma tarefa falhou"></span>{/if}</button>
-      <button class="btn sm ghost" onclick={() => app.newSqlTab()} title="Novo editor SQL (Ctrl+T)"><Icon name="plus" size={14} />Editor SQL</button>
-      <button class="btn sm ghost aibtn" class:on={app.aiOpen} onclick={() => app.toggleAi()} title="Assistente com o Claude (Ctrl+J)" aria-pressed={app.aiOpen}><Icon name="sparkle" size={14} />Assistente</button>
-      <button class="btn icon ghost" aria-label="Tema e preferências" title="Tema e preferências (Ctrl+,)" onclick={() => (app.dialog = { kind: 'settings' })}>
+      <button class="btn sm ghost" onclick={() => app.openTasks()} title={tr('Exportações, backups e cópias guardados', 'Saved exports, backups and copies')}><Icon name="event" size={14} />{tr('Tarefas', 'Tasks')}{#if app.tasks.some((t) => t.runs[0] && !t.runs[0].ok)}<span class="taskbad" title={tr('A última execução de uma tarefa falhou', 'The last run of a task failed')}></span>{/if}</button>
+      <button class="btn sm ghost" onclick={() => app.newSqlTab()} title={tr('Novo editor SQL (Ctrl+T)', 'New SQL editor (Ctrl+T)')}><Icon name="plus" size={14} />{tr('Editor SQL', 'SQL editor')}</button>
+      <button class="btn sm ghost aibtn" class:on={app.aiOpen} onclick={() => app.toggleAi()} title={tr('Assistente com o Claude (Ctrl+J)', 'Assistant with Claude (Ctrl+J)')} aria-pressed={app.aiOpen}><Icon name="sparkle" size={14} />{tr('Assistente', 'Assistant')}</button>
+      <button class="btn icon ghost" aria-label={tr('Tema e preferências', 'Theme and preferences')} title={tr('Tema e preferências (Ctrl+,)', 'Theme and preferences (Ctrl+,)')} onclick={() => (app.dialog = { kind: 'settings' })}>
         <Icon name="gear" />
       </button>
     </div>
@@ -217,11 +218,11 @@
             <span class="ticon"><Icon name={tabIcon(t)} size={14} /></span>
             <span class="tname">{t.title}</span>
             {#if t.kind === 'sql' && t.running}<span class="spin"></span>{/if}
-            {#if (t.kind === 'sql' && t.inTransaction) || (t.kind === 'table' && (Object.keys(t.edits.changed).length || t.edits.deleted.length || t.edits.added.length)) || (t.kind === 'design' && !!t.design && JSON.stringify(t.design) !== t.saved)}<span class="unsaved" title="Alterações pendentes"></span>{:else if t.kind === 'sql' && t.dirty && t.filePath}<span class="unsaved file" title="Arquivo não salvo"></span>{/if}
-            <button class="x" aria-label="Fechar aba" onclick={(e) => (e.stopPropagation(), app.requestClose(t.id))}><Icon name="close" size={12} /></button>
+            {#if (t.kind === 'sql' && t.inTransaction) || (t.kind === 'table' && (Object.keys(t.edits.changed).length || t.edits.deleted.length || t.edits.added.length)) || (t.kind === 'design' && !!t.design && JSON.stringify(t.design) !== t.saved)}<span class="unsaved" title={tr('Alterações pendentes', 'Pending changes')}></span>{:else if t.kind === 'sql' && t.dirty && t.filePath}<span class="unsaved file" title={tr('Arquivo não salvo', 'Unsaved file')}></span>{/if}
+            <button class="x" aria-label={tr('Fechar aba', 'Close tab')} onclick={(e) => (e.stopPropagation(), app.requestClose(t.id))}><Icon name="close" size={12} /></button>
           </div>
         {/each}
-        <button class="newtab" aria-label="Novo editor" title="Novo editor SQL (Ctrl+T)" onclick={() => app.newSqlTab()}><Icon name="plus" size={15} /></button>
+        <button class="newtab" aria-label={tr('Novo editor', 'New editor')} title={tr('Novo editor SQL (Ctrl+T)', 'New SQL editor (Ctrl+T)')} onclick={() => app.newSqlTab()}><Icon name="plus" size={15} /></button>
       </div>
       <div class="view">
         {#each app.tabs as t (t.id)}
@@ -234,28 +235,28 @@
       <div class="welcome">
         <div class="rings" aria-hidden="true"><span></span><span></span><span></span></div>
         {#if loadError}
-          <h1>Não consegui iniciar</h1>
+          <h1>{tr('Não consegui iniciar', "Couldn't start")}</h1>
           <p>{loadError}</p>
         {:else if app.connections.length === 0}
-          <h1>Conecte seu primeiro banco</h1>
-          <p>PostgreSQL, MySQL, SQLite ou ClickHouse. Cole um endereço de conexão ou preencha os campos.</p>
-          <button class="btn primary lg" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" />Nova conexão</button>
+          <h1>{tr('Conecte seu primeiro banco', 'Connect your first database')}</h1>
+          <p>{tr('PostgreSQL, MySQL, SQLite ou ClickHouse. Cole um endereço de conexão ou preencha os campos.', 'PostgreSQL, MySQL, SQLite or ClickHouse. Paste a connection address or fill in the fields.')}</p>
+          <button class="btn primary lg" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" />{tr('Nova conexão', 'New connection')}</button>
         {:else}
-          <h1>Escolha uma conexão</h1>
-          <p>Clique duas vezes numa tabela para ver os dados, ou abra um editor SQL.</p>
-          <button class="btn primary lg" onclick={() => app.newSqlTab()}><Icon name="sql" />Novo editor SQL</button>
+          <h1>{tr('Escolha uma conexão', 'Choose a connection')}</h1>
+          <p>{tr('Clique duas vezes numa tabela para ver os dados, ou abra um editor SQL.', 'Double-click a table to see its data, or open an SQL editor.')}</p>
+          <button class="btn primary lg" onclick={() => app.newSqlTab()}><Icon name="sql" />{tr('Novo editor SQL', 'New SQL editor')}</button>
         {/if}
         <div class="hints">
-          <span><kbd>Ctrl</kbd> <kbd>T</kbd> novo editor</span>
-          <span><kbd>Ctrl</kbd> <kbd>W</kbd> fecha a aba</span>
-          <span><kbd>Ctrl</kbd> <kbd>Tab</kbd> próxima aba</span>
-          <span><kbd>Ctrl</kbd> <kbd>,</kbd> tema e preferências</span>
+          <span><kbd>Ctrl</kbd> <kbd>T</kbd> {tr('novo editor', 'new editor')}</span>
+          <span><kbd>Ctrl</kbd> <kbd>W</kbd> {tr('fecha a aba', 'closes the tab')}</span>
+          <span><kbd>Ctrl</kbd> <kbd>Tab</kbd> {tr('próxima aba', 'next tab')}</span>
+          <span><kbd>Ctrl</kbd> <kbd>,</kbd> {tr('tema e preferências', 'theme and preferences')}</span>
         </div>
       </div>
     {/if}
   </main>
   {#if app.aiOpen}
-    <div class="aidrag" role="separator" aria-orientation="vertical" aria-label="Largura do assistente" onpointerdown={dragAi}></div>
+    <div class="aidrag" role="separator" aria-orientation="vertical" aria-label={tr('Largura do assistente', 'Assistant width')} onpointerdown={dragAi}></div>
     <aside class="assist"><AiPanel /></aside>
   {/if}
 </div>
@@ -281,7 +282,7 @@
     <div class="toast {app.toast.tone}" role="status">
       <Icon name={app.toast.tone === 'error' ? 'warn' : 'info'} size={15} />
       <span>{app.toast.text}</span>
-      <button class="x" aria-label="Fechar aviso" onclick={() => (app.toast = null)}><Icon name="close" size={12} /></button>
+      <button class="x" aria-label={tr('Fechar aviso', 'Close notice')} onclick={() => (app.toast = null)}><Icon name="close" size={12} /></button>
     </div>
   {/key}
 {/if}

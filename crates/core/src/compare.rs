@@ -93,39 +93,50 @@ fn describe(src: &TableDesign, dst: &TableDesign, types: bool) -> Vec<String> {
     let scols: HashSet<&str> = src.columns.iter().map(|c| c.name.as_str()).collect();
     for c in &src.columns {
         match dcols.get(c.name.as_str()) {
-            None => out.push(format!(
+            None => out.push(crate::trf!(
                 "coluna {} ({}) falta no destino",
-                c.name, c.data_type
+                "column {} ({}) is missing at the target",
+                c.name,
+                c.data_type
             )),
             Some(d) => {
                 if types && norm_type(&c.data_type) != norm_type(&d.data_type) {
-                    out.push(format!(
+                    out.push(crate::trf!(
                         "coluna {}: tipo {} na origem, {} no destino",
-                        c.name, c.data_type, d.data_type
+                        "column {}: type {} at the source, {} at the target",
+                        c.name,
+                        c.data_type,
+                        d.data_type
                     ));
                 }
                 if c.nullable != d.nullable {
-                    out.push(format!(
+                    out.push(crate::trf!(
                         "coluna {}: {} na origem, {} no destino",
+                        "column {}: {} at the source, {} at the target",
                         c.name,
                         if c.nullable {
-                            "aceita NULL"
+                            crate::i18n::tr("aceita NULL", "accepts NULL")
                         } else {
                             "NOT NULL"
                         },
                         if d.nullable {
-                            "aceita NULL"
+                            crate::i18n::tr("aceita NULL", "accepts NULL")
                         } else {
                             "NOT NULL"
                         }
                     ));
                 }
                 if types && norm_default(&c.default) != norm_default(&d.default) {
-                    out.push(format!(
+                    out.push(crate::trf!(
                         "coluna {}: padrão {} na origem, {} no destino",
+                        "column {}: default {} at the source, {} at the target",
                         c.name,
-                        c.default.as_deref().unwrap_or("nenhum"),
-                        d.default.as_deref().unwrap_or("nenhum")
+                        c.default
+                            .as_deref()
+                            .unwrap_or(crate::i18n::tr("nenhum", "none")),
+                        d.default
+                            .as_deref()
+                            .unwrap_or(crate::i18n::tr("nenhum", "none"))
                     ));
                 }
             }
@@ -133,12 +144,17 @@ fn describe(src: &TableDesign, dst: &TableDesign, types: bool) -> Vec<String> {
     }
     for c in &dst.columns {
         if !scols.contains(c.name.as_str()) {
-            out.push(format!("coluna {} só existe no destino", c.name));
+            out.push(crate::trf!(
+                "coluna {} só existe no destino",
+                "column {} exists only at the target",
+                c.name
+            ));
         }
     }
     if src.primary_key != dst.primary_key {
-        out.push(format!(
+        out.push(crate::trf!(
             "chave primária ({}) na origem, ({}) no destino",
+            "primary key ({}) at the source, ({}) at the target",
             src.primary_key.join(", "),
             dst.primary_key.join(", ")
         ));
@@ -149,7 +165,11 @@ fn describe(src: &TableDesign, dst: &TableDesign, types: bool) -> Vec<String> {
             .map(|i| {
                 format!(
                     "{}{}",
-                    if i.unique { "único " } else { "" },
+                    if i.unique {
+                        crate::i18n::tr("único ", "unique ")
+                    } else {
+                        ""
+                    },
                     i.columns.join(", ")
                 )
             })
@@ -157,10 +177,16 @@ fn describe(src: &TableDesign, dst: &TableDesign, types: bool) -> Vec<String> {
     };
     let (si, di) = (idx(src), idx(dst));
     for i in si.difference(&di) {
-        out.push(format!("índice {i} falta no destino"));
+        out.push(crate::trf!(
+            "índice {i} falta no destino",
+            "index {i} is missing at the target"
+        ));
     }
     for i in di.difference(&si) {
-        out.push(format!("índice {i} só existe no destino"));
+        out.push(crate::trf!(
+            "índice {i} só existe no destino",
+            "index {i} exists only at the target"
+        ));
     }
     let fk = |t: &TableDesign| -> HashSet<String> {
         t.foreign_keys
@@ -177,10 +203,16 @@ fn describe(src: &TableDesign, dst: &TableDesign, types: bool) -> Vec<String> {
     };
     let (sf, df) = (fk(src), fk(dst));
     for f in sf.difference(&df) {
-        out.push(format!("chave estrangeira {f} falta no destino"));
+        out.push(crate::trf!(
+            "chave estrangeira {f} falta no destino",
+            "foreign key {f} is missing at the target"
+        ));
     }
     for f in df.difference(&sf) {
-        out.push(format!("chave estrangeira {f} só existe no destino"));
+        out.push(crate::trf!(
+            "chave estrangeira {f} só existe no destino",
+            "foreign key {f} exists only at the target"
+        ));
     }
     out
 }
@@ -346,9 +378,15 @@ pub async fn schemas(src: &Pool, a: &CompareArg, dst: &Pool) -> Result<SchemaDif
     });
     let mut notes = vec![];
     if !same_dialect {
-        notes.push("Os bancos são de tipos diferentes: comparei nomes, colunas, chaves e índices, mas não os tipos, e não escrevo SQL. Para levar tabelas que faltam, use Copiar tabelas.".into());
+        notes.push(crate::i18n::tr("Os bancos são de tipos diferentes: comparei nomes, colunas, chaves e índices, mas não os tipos, e não escrevo SQL. Para levar tabelas que faltam, use Copiar tabelas.", "The databases are of different types: I compared names, columns, keys and indexes, but not types, and I don't write SQL. To bring over missing tables, use Copy tables.").into());
     }
-    notes.push("Compara tabelas; views, funções e triggers ficam de fora.".into());
+    notes.push(
+        crate::i18n::tr(
+            "Compara tabelas; views, funções e triggers ficam de fora.",
+            "Compares tables; views, functions and triggers are left out.",
+        )
+        .into(),
+    );
     Ok(SchemaDiff {
         tables: out,
         same_dialect,
@@ -464,9 +502,9 @@ impl RowSink for Collect {
         self.count += 1;
         if self.rows.len() >= MAX_ROWS {
             return Err(anyhow!(
-                "O destino tem mais de {} mil linhas para comparar. Use um filtro para comparar uma parte.",
+                "{}", crate::trf!("O destino tem mais de {} mil linhas para comparar. Use um filtro para comparar uma parte.", "The target has more than {} thousand rows to compare. Use a filter to compare a part.",
                 MAX_ROWS / 1000
-            ));
+            )));
         }
         let k = key_of(cells, &self.key, &self.cols);
         self.rows.insert(k, cells.to_vec());
@@ -552,7 +590,10 @@ impl RowSink for Compare<'_> {
 /// Compares the rows of one table in two places, matched by the source's
 /// primary key (or a unique index), on the columns both sides have.
 pub async fn data(src: &Pool, a: &CompareArg, dst: &Pool) -> Result<DataDiff> {
-    let table = a.table.clone().ok_or_else(|| anyhow!("Escolha a tabela"))?;
+    let table = a
+        .table
+        .clone()
+        .ok_or_else(|| anyhow!("{}", crate::trf!("Escolha a tabela", "Choose the table")))?;
     let (ds, dd) = (src.dialect(), dst.dialect());
     let (l, r) = futures::join!(
         src.table_details(&a.source_schema, &table),
@@ -560,7 +601,15 @@ pub async fn data(src: &Pool, a: &CompareArg, dst: &Pool) -> Result<DataDiff> {
     );
     let (l, r) = (
         l?,
-        r.map_err(|e| anyhow!("A tabela {table} não existe no destino: {e:#}"))?,
+        r.map_err(|e| {
+            anyhow!(
+                "{}",
+                crate::trf!(
+                    "A tabela {table} não existe no destino: {e:#}",
+                    "The table {table} doesn't exist at the target: {e:#}"
+                )
+            )
+        })?,
     );
     let rnames: HashSet<&str> = r.columns.iter().map(|c| c.name.as_str()).collect();
     let lnames: HashSet<&str> = l.columns.iter().map(|c| c.name.as_str()).collect();
@@ -582,10 +631,16 @@ pub async fn data(src: &Pool, a: &CompareArg, dst: &Pool) -> Result<DataDiff> {
         }
     }
     if key.is_empty() {
-        return Err(anyhow!("{table} não tem chave primária nem índice único: não há como saber qual linha corresponde a qual."));
+        return Err(anyhow!("{}", crate::trf!("{table} não tem chave primária nem índice único: não há como saber qual linha corresponde a qual.", "{table} has no primary key or unique index: there is no way to tell which row matches which.")));
     }
     if let Some(k) = key.iter().find(|k| !columns.contains(k)) {
-        return Err(anyhow!("A coluna {k} da chave não existe no destino."));
+        return Err(anyhow!(
+            "{}",
+            crate::trf!(
+                "A coluna {k} da chave não existe no destino.",
+                "The key column {k} doesn't exist at the target."
+            )
+        ));
     }
     let key_idx: Vec<usize> = key
         .iter()
@@ -595,13 +650,13 @@ pub async fn data(src: &Pool, a: &CompareArg, dst: &Pool) -> Result<DataDiff> {
         .columns
         .iter()
         .filter(|c| !rnames.contains(c.name.as_str()))
-        .map(|c| format!("{} (só na origem)", c.name))
+        .map(|c| crate::trf!("{} (só na origem)", "{} (only at the source)", c.name))
         .collect();
     skipped.extend(
         r.columns
             .iter()
             .filter(|c| !lnames.contains(c.name.as_str()))
-            .map(|c| format!("{} (só no destino)", c.name)),
+            .map(|c| crate::trf!("{} (só no destino)", "{} (only at the target)", c.name)),
     );
 
     let select = |d: Dialect, schema: &str| {

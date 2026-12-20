@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   // Execution plan, drawn as a tree. PostgreSQL's JSON plan gets costs, row
   // estimates and (with ANALYZE) real times; the others show their own text.
   import type { ResultSet } from '../lib/types';
@@ -29,7 +30,7 @@
     const loops = typeof p['Actual Loops'] === 'number' ? (p['Actual Loops'] as number) : null;
     const actual = typeof p['Actual Total Time'] === 'number' ? (p['Actual Total Time'] as number) * (loops ?? 1) : null;
     const childMs = children.reduce((a, c) => a + (c.actualMs ?? 0), 0);
-    const target = [p['Relation Name'] && `${p['Schema'] ? p['Schema'] + '.' : ''}${p['Relation Name']}`, p['Alias'] && p['Alias'] !== p['Relation Name'] ? `como ${p['Alias']}` : '', p['Index Name'] && `índice ${p['Index Name']}`, p['CTE Name'] && `CTE ${p['CTE Name']}`, p['Function Name'] && `${p['Function Name']}()`]
+    const target = [p['Relation Name'] && `${p['Schema'] ? p['Schema'] + '.' : ''}${p['Relation Name']}`, p['Alias'] && p['Alias'] !== p['Relation Name'] ? tr(`como ${p['Alias']}`, `as ${p['Alias']}`) : '', p['Index Name'] && tr(`índice ${p['Index Name']}`, `index ${p['Index Name']}`), p['CTE Name'] && `CTE ${p['CTE Name']}`, p['Function Name'] && `${p['Function Name']}()`]
       .filter(Boolean)
       .join(' · ');
     const details: [string, string][] = [];
@@ -105,19 +106,19 @@
   const rootCost = $derived(parsed.kind === 'tree' ? Math.max(1, ...parsed.roots.map((r) => r.cost ?? 0)) : 1);
   const slowest = $derived(Math.max(0, ...flat.map((f) => f.n.selfMs ?? 0)));
 
-  const num = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: n < 10 ? 2 : 0 });
+  const num = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: n < 10 ? 2 : 0 });
 
   let open = $state<Record<number, boolean>>({});
 </script>
 
 <div class="plan">
   <header>
-    <span class="t"><Icon name="plan" size={15} />Plano de execução</span>
-    {#if parsed.kind === 'tree' && parsed.planning !== null}<span class="m">planejar {formatMs(parsed.planning)}</span>{/if}
-    {#if parsed.kind === 'tree' && parsed.execution !== null}<span class="m">executar <b>{formatMs(parsed.execution)}</b></span>{/if}
+    <span class="t"><Icon name="plan" size={15} />{tr('Plano de execução', 'Execution plan')}</span>
+    {#if parsed.kind === 'tree' && parsed.planning !== null}<span class="m">{tr('planejar', 'planning')} {formatMs(parsed.planning)}</span>{/if}
+    {#if parsed.kind === 'tree' && parsed.execution !== null}<span class="m">{tr('executar', 'execution')} <b>{formatMs(parsed.execution)}</b></span>{/if}
     <span class="grow"></span>
-    {#if parsed.kind === 'tree'}<span class="m legend">{parsed.execution !== null ? 'tempo próprio · linhas reais · ' : ''}~linhas estimadas · custo</span>{/if}
-    <button class="btn sm ghost" onclick={onClose}><Icon name="close" size={12} />Fechar plano</button>
+    {#if parsed.kind === 'tree'}<span class="m legend">{parsed.execution !== null ? tr('tempo próprio · linhas reais · ', 'own time · actual rows · ') : ''}{tr('~linhas estimadas · custo', '~estimated rows · cost')}</span>{/if}
+    <button class="btn sm ghost" onclick={onClose}><Icon name="close" size={12} />{tr('Fechar plano', 'Close plan')}</button>
   </header>
   {#if parsed.kind === 'text'}
     <pre class="text scroll-thin">{parsed.text}</pre>
@@ -133,10 +134,10 @@
               {#if n.target}<span class="target">{n.target}</span>{/if}
             </span>
             <span class="nums">
-              {#if n.actualMs !== null}<span class:hotv={hot} title="Tempo próprio, sem os filhos">{formatMs(n.selfMs ?? 0)}</span>{/if}
-              {#if n.actualRows !== null}<span title="Linhas reais{n.loops && n.loops > 1 ? ` por volta, ${n.loops} voltas` : ''}">{num(n.actualRows)} lin.{#if n.loops && n.loops > 1}<i> ×{n.loops}</i>{/if}</span>{/if}
-              {#if n.rows !== null}<span class="est" title="Linhas estimadas">~{num(n.rows)}</span>{/if}
-              {#if n.cost !== null}<span class="cost" title="Custo estimado"><span class="bar" style:width="{Math.max(2, (n.cost / rootCost) * 100)}%"></span>{num(n.cost)}</span>{/if}
+              {#if n.actualMs !== null}<span class:hotv={hot} title={tr('Tempo próprio, sem os filhos', 'Own time, without the children')}>{formatMs(n.selfMs ?? 0)}</span>{/if}
+              {#if n.actualRows !== null}<span title={tr(`Linhas reais${n.loops && n.loops > 1 ? ` por volta, ${n.loops} voltas` : ''}`, `Actual rows${n.loops && n.loops > 1 ? ` per loop, ${n.loops} loops` : ''}`)}>{num(n.actualRows)} lin.{#if n.loops && n.loops > 1}<i> ×{n.loops}</i>{/if}</span>{/if}
+              {#if n.rows !== null}<span class="est" title={tr('Linhas estimadas', 'Estimated rows')}>~{num(n.rows)}</span>{/if}
+              {#if n.cost !== null}<span class="cost" title={tr('Custo estimado', 'Estimated cost')}><span class="bar" style:width="{Math.max(2, (n.cost / rootCost) * 100)}%"></span>{num(n.cost)}</span>{/if}
             </span>
           </button>
           {#if open[i] && n.details.length}

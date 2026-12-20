@@ -3,6 +3,7 @@
 // WKB), ClickHouse (Point, Ring, Polygon... as tuples) and PostgreSQL's own
 // point, box, path, polygon and circle types.
 
+import { locale, tr } from './i18n';
 export type Pt = [number, number];
 export interface Part {
   kind: 'point' | 'line' | 'poly';
@@ -84,9 +85,9 @@ class Reader {
 const NAMES = ['', 'Point', 'LineString', 'Polygon', 'MultiPoint', 'MultiLineString', 'MultiPolygon', 'GeometryCollection'];
 
 function readWkb(r: Reader, out: Part[], depth = 0): { type: string; srid: number | null } {
-  if (depth > 8) throw new Error('aninhado demais');
+  if (depth > 8) throw new Error(tr('aninhado demais', 'nested too deeply'));
   const order = r.u8();
-  if (order > 1) throw new Error('ordem de bytes');
+  if (order > 1) throw new Error(tr('ordem de bytes', 'byte order'));
   r.le = order === 1;
   let t = r.u32();
   let srid: number | null = null;
@@ -108,7 +109,7 @@ function readWkb(r: Reader, out: Part[], depth = 0): { type: string; srid: numbe
   };
   const ring = (): Pt[] => {
     const n = r.u32();
-    if (n > 5_000_000) throw new Error('grande demais');
+    if (n > 5_000_000) throw new Error(tr('grande demais', 'too large'));
     const a: Pt[] = [];
     for (let i = 0; i < n; i++) a.push(pt());
     return a;
@@ -140,7 +141,7 @@ function readWkb(r: Reader, out: Part[], depth = 0): { type: string; srid: numbe
       break;
     }
     default:
-      throw new Error('tipo desconhecido ' + t);
+      throw new Error(tr('tipo desconhecido ', 'unknown type ') + t);
   }
   return { type: NAMES[t] ?? 'Geometry', srid };
 }
@@ -359,7 +360,7 @@ function fromTuples(s: string, typeName: string): Geo | null {
     const st = i;
     while (i < s.length && /[-\d.eE+]/.test(s[i])) i++;
     const n = Number(s.slice(st, i));
-    if (st === i || Number.isNaN(n)) throw new Error('número');
+    if (st === i || Number.isNaN(n)) throw new Error(tr('número', 'number'));
     return n;
   };
   const top: T[] = [];
@@ -441,6 +442,6 @@ export function mercator([lon, lat]: Pt): Pt {
 
 export function describe(g: Geo): string {
   const pts = g.parts.reduce((n, p) => n + p.rings.reduce((m, r) => m + r.length, 0), 0);
-  const kinds = g.parts.length === 1 ? '' : ` · ${g.parts.length} partes`;
-  return `${g.type}${kinds} · ${pts.toLocaleString('pt-BR')} ${pts === 1 ? 'ponto' : 'pontos'}${g.srid ? ` · SRID ${g.srid}` : ''}`;
+  const kinds = g.parts.length === 1 ? '' : tr(` · ${g.parts.length} partes`, ` · ${g.parts.length} parts`);
+  return `${g.type}${kinds} · ${pts.toLocaleString(locale)} ${pts === 1 ? tr('ponto', 'point') : tr('pontos', 'points')}${g.srid ? ` · SRID ${g.srid}` : ''}`;
 }

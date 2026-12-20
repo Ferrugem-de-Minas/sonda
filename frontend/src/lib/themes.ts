@@ -1,6 +1,7 @@
 // Colour themes. Each one sets the CSS variables of app.css on <html>; the
 // two built-in ones ("noite" and "dia") are app.css itself.
 
+import { tr } from './i18n';
 export interface Theme {
   id: string;
   name: string;
@@ -78,12 +79,12 @@ function make(b: Base, scheme: 'dark' | 'light'): Record<string, string> {
 }
 
 export const THEMES: Theme[] = [
-  { id: 'noite', name: 'Noite', note: 'Azul profundo, o padrão', scheme: 'dark', vars: {} },
-  { id: 'dia', name: 'Dia', note: 'Claro e frio', scheme: 'light', vars: {} },
+  { id: 'noite', name: tr('Noite', 'Night'), note: tr('Azul profundo, o padrão', 'Deep blue, the default'), scheme: 'dark', vars: {} },
+  { id: 'dia', name: tr('Dia', 'Day'), note: tr('Claro e frio', 'Light and cool'), scheme: 'light', vars: {} },
   {
     id: 'grafite',
-    name: 'Grafite',
-    note: 'Cinza neutro com laranja',
+    name: tr('Grafite', 'Graphite'),
+    note: tr('Cinza neutro com laranja', 'Neutral gray with orange'),
     scheme: 'dark',
     vars: make(
       { bg: '#141517', panel: '#1a1b1e', panel2: '#212226', panel3: '#2a2c31', line: '#2f3137', lineSoft: '#25272b', ink: '#ececec', ink2: '#c3c4c7', muted: '#8d8f96', faint: '#62646b', accent: '#f08a3c', accentInk: '#1a1003', teal: '#6cc6b4', yellow: '#e8c86a', red: '#ef6a5a', green: '#7fcf87', violet: '#c9a2f2', orange: '#f5a874' },
@@ -92,8 +93,8 @@ export const THEMES: Theme[] = [
   },
   {
     id: 'floresta',
-    name: 'Floresta',
-    note: 'Verde-escuro com menta',
+    name: tr('Floresta', 'Forest'),
+    note: tr('Verde-escuro com menta', 'Dark green with mint'),
     scheme: 'dark',
     vars: make(
       { bg: '#0b1712', panel: '#0f1d17', panel2: '#14261e', panel3: '#1b3227', line: '#21392d', lineSoft: '#192e24', ink: '#e3efe8', ink2: '#b7cbbf', muted: '#7f9a8b', faint: '#58705f', accent: '#3fc58f', accentInk: '#04170f', teal: '#7dd3e0', yellow: '#e4d77a', red: '#ee7a63', green: '#8fdc78', violet: '#c4a7f0', orange: '#f0a879' },
@@ -102,8 +103,8 @@ export const THEMES: Theme[] = [
   },
   {
     id: 'ameixa',
-    name: 'Ameixa',
-    note: 'Roxo escuro com rosa',
+    name: tr('Ameixa', 'Plum'),
+    note: tr('Roxo escuro com rosa', 'Dark purple with pink'),
     scheme: 'dark',
     vars: make(
       { bg: '#160f1e', panel: '#1b1325', panel2: '#23192f', panel3: '#2d213c', line: '#352745', lineSoft: '#2a1f37', ink: '#f1e9f7', ink2: '#cdbfd9', muted: '#9a88ab', faint: '#6c5b7d', accent: '#e9629e', accentInk: '#ffffff', teal: '#78d0d6', yellow: '#f2d479', red: '#ff7a6b', green: '#86d9a0', violet: '#b9a0ff', orange: '#ffa27a' },
@@ -112,8 +113,8 @@ export const THEMES: Theme[] = [
   },
   {
     id: 'papel',
-    name: 'Papel',
-    note: 'Creme quente, tinta sépia',
+    name: tr('Papel', 'Paper'),
+    note: tr('Creme quente, tinta sépia', 'Warm cream, sepia ink'),
     scheme: 'light',
     vars: make(
       { bg: '#f1ebe0', panel: '#fbf8f2', panel2: '#f5efe4', panel3: '#ebe3d4', line: '#ddd2bf', lineSoft: '#e9e1d2', ink: '#2b2118', ink2: '#4a3d30', muted: '#7a6a58', faint: '#a8977f', accent: '#b4432c', accentInk: '#ffffff', teal: '#2f7f74', yellow: '#946c00', red: '#b8321e', green: '#3d7d34', violet: '#8c3d8f', orange: '#b85a12' },
@@ -122,8 +123,8 @@ export const THEMES: Theme[] = [
   },
   {
     id: 'areia',
-    name: 'Areia',
-    note: 'Claro e quente com petróleo',
+    name: tr('Areia', 'Sand'),
+    note: tr('Claro e quente com petróleo', 'Light and warm with teal'),
     scheme: 'light',
     vars: make(
       { bg: '#ece7dc', panel: '#ffffff', panel2: '#f7f4ee', panel3: '#ede8dd', line: '#dcd5c6', lineSoft: '#ebe6db', ink: '#1d2a2e', ink2: '#38494f', muted: '#66767b', faint: '#9aa5a7', accent: '#0f7c86', accentInk: '#ffffff', teal: '#1a7f5a', yellow: '#8a6a00', red: '#c0412b', green: '#2f8540', violet: '#7a45b0', orange: '#b8540f' },
@@ -132,8 +133,8 @@ export const THEMES: Theme[] = [
   },
   {
     id: 'contraste',
-    name: 'Alto contraste',
-    note: 'Preto e branco, foco amarelo',
+    name: tr('Alto contraste', 'High contrast'),
+    note: tr('Preto e branco, foco amarelo', 'Black and white, yellow focus'),
     scheme: 'dark',
     vars: make(
       { bg: '#000000', panel: '#000000', panel2: '#0d0d0d', panel3: '#1f1f1f', line: '#6b6b6b', lineSoft: '#3a3a3a', ink: '#ffffff', ink2: '#ffffff', muted: '#d0d0d0', faint: '#a8a8a8', accent: '#ffe14d', accentInk: '#000000', teal: '#5ef2ff', yellow: '#ffe14d', red: '#ff6b5e', green: '#6cff8f', violet: '#e0a8ff', orange: '#ffb066' },

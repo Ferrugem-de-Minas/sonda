@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { app, type AdminView, type SessionsTab } from '../lib/state.svelte';
   import Icon from './Icon.svelte';
   import SessionsTabView from './SessionsTabView.svelte';
@@ -13,11 +14,11 @@
   const driver = $derived(conn?.driver ?? 'postgres');
 
   const SECTIONS: { id: AdminView; label: string; icon: string; hint: string }[] = [
-    { id: 'painel', label: 'Painel', icon: 'gauge', hint: 'Conexões, cache, volume de trabalho e tamanhos' },
-    { id: 'sessoes', label: 'Sessões', icon: 'activity', hint: 'Quem está conectado e o que está rodando' },
-    { id: 'travas', label: 'Travas', icon: 'lock', hint: 'Quem espera por quem' },
-    { id: 'usuarios', label: 'Usuários', icon: 'users', hint: 'Contas, papéis e permissões' },
-    { id: 'backup', label: 'Backup', icon: 'save', hint: 'Salvar um esquema em SQL e carregar de volta' },
+    { id: 'painel', label: tr('Painel', 'Dashboard'), icon: 'gauge', hint: tr('Conexões, cache, volume de trabalho e tamanhos', 'Connections, cache, workload and sizes') },
+    { id: 'sessoes', label: tr('Sessões', 'Sessions'), icon: 'activity', hint: tr('Quem está conectado e o que está rodando', 'Who is connected and what is running') },
+    { id: 'travas', label: tr('Travas', 'Locks'), icon: 'lock', hint: tr('Quem espera por quem', 'Who is waiting for whom') },
+    { id: 'usuarios', label: tr('Usuários', 'Users'), icon: 'users', hint: tr('Contas, papéis e permissões', 'Accounts, roles and permissions') },
+    { id: 'backup', label: 'Backup', icon: 'save', hint: tr('Salvar um esquema em SQL e carregar de volta', 'Save a schema as SQL and load it back') },
   ];
   // SQLite is a file: no sessions, locks or accounts to manage.
   const sections = $derived(driver === 'sqlite' ? SECTIONS.filter((s) => s.id === 'painel' || s.id === 'backup') : SECTIONS);
@@ -42,11 +43,11 @@
     <div class="who">
       <span class="badge"><Icon name="gear" size={15} /></span>
       <div>
-        <h2>Administração</h2>
-        <small>{conn?.name ?? ''} · {DRIVER[driver] ?? driver}{#if conn?.readOnly} · somente leitura{/if}</small>
+        <h2>{tr('Administração', 'Administration')}</h2>
+        <small>{conn?.name ?? ''} · {DRIVER[driver] ?? driver}{#if conn?.readOnly} {tr('· somente leitura', '· read-only')}{/if}</small>
       </div>
     </div>
-    <div class="nav" role="tablist" tabindex="-1" aria-label="Seções da administração" onkeydown={keys}>
+    <div class="nav" role="tablist" tabindex="-1" aria-label={tr('Seções da administração', 'Administration sections')} onkeydown={keys}>
       {#each sections as s (s.id)}
         <button
           role="tab"

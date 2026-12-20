@@ -166,7 +166,13 @@ impl Vault {
             Self::with(Box::new(Keychain))
         } else {
             let v = Self::file();
-            *v.failed.lock().unwrap() = Some("nenhum chaveiro do sistema respondeu".into());
+            *v.failed.lock().unwrap() = Some(
+                crate::i18n::tr(
+                    "nenhum chaveiro do sistema respondeu",
+                    "no system keychain responded",
+                )
+                .into(),
+            );
             v
         }
     }

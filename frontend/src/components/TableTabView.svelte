@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app, editCount, formatBytes, formatCount, noEdits, quoteIdent, type TableTab } from '../lib/state.svelte';
   import { rpc, FORMATS } from '../lib/api';
   import { sqlLiteral, type SelectionStats } from '../lib/format';
@@ -16,27 +17,27 @@
   const d = $derived(tab.details);
   const isRoutine = $derived(['function', 'procedure', 'trigger', 'sequence', 'event', 'extension'].includes(tab.objKind));
   const KIND: Record<string, string> = {
-    table: 'Tabela',
-    partitioned: 'Tabela particionada',
+    table: tr('Tabela', 'Table'),
+    partitioned: tr('Tabela particionada', 'Partitioned table'),
     view: 'View',
     matview: 'View materializada',
-    dictionary: 'Dicionário',
-    foreign: 'Tabela estrangeira',
-    function: 'Função',
-    procedure: 'Procedimento',
-    sequence: 'Sequência',
+    dictionary: tr('Dicionário', 'Dictionary'),
+    foreign: tr('Tabela estrangeira', 'Foreign table'),
+    function: tr('Função', 'Function'),
+    procedure: tr('Procedimento', 'Procedure'),
+    sequence: tr('Sequência', 'Sequence'),
     trigger: 'Trigger',
-    system: 'Tabela do sistema',
+    system: tr('Tabela do sistema', 'System table'),
   };
 
   const views = $derived(
     isRoutine
-      ? ([['ddl', 'Definição']] as const)
+      ? ([['ddl', tr('Definição', 'Definition')]] as const)
       : ([
-          ['data', 'Dados'],
-          ['columns', `Colunas ${d ? d.columns.length : ''}`],
-          ['indexes', `Índices ${d ? d.indexes.length : ''}`],
-          ['constraints', `Restrições ${d ? d.constraints.length : ''}`],
+          ['data', tr('Dados', 'Data')],
+          ['columns', tr(`Colunas ${d ? d.columns.length : ''}`, `Columns ${d ? d.columns.length : ''}`)],
+          ['indexes', tr(`Índices ${d ? d.indexes.length : ''}`, `Indexes ${d ? d.indexes.length : ''}`)],
+          ['constraints', tr(`Restrições ${d ? d.constraints.length : ''}`, `Constraints ${d ? d.constraints.length : ''}`)],
           ['ddl', 'DDL'],
         ] as const),
   );
@@ -81,9 +82,9 @@
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
-      app.notify('Copiado', 'ok');
+      app.notify(tr('Copiado', 'Copied'), 'ok');
     } catch {
-      app.notify('Não foi possível copiar', 'error');
+      app.notify(tr('Não foi possível copiar', "Couldn't copy"), 'error');
     }
   }
 
@@ -111,9 +112,9 @@
 
   /** Why the grid is read-only, or null when it can be edited. */
   const readOnlyReason = $derived.by(() => {
-    if (conn?.readOnly) return 'A conexão é somente leitura.';
-    if (dialect === 'clickhouse') return 'O ClickHouse não altera linhas uma a uma; use o editor SQL.';
-    if (!['table', 'partitioned', 'foreign'].includes(tab.objKind)) return 'Views e tabelas do sistema não são editáveis aqui.';
+    if (conn?.readOnly) return tr('A conexão é somente leitura.', 'The connection is read-only.');
+    if (dialect === 'clickhouse') return tr('O ClickHouse não altera linhas uma a uma; use o editor SQL.', "ClickHouse doesn't change rows one by one; use the SQL editor.");
+    if (!['table', 'partitioned', 'foreign'].includes(tab.objKind)) return tr('Views e tabelas do sistema não são editáveis aqui.', "Views and system tables can't be edited here.");
     return null;
   });
 
@@ -240,17 +241,17 @@
       const r = await rpc('saveChanges', { id: tab.connId, schema: tab.schema, table: tab.name, columns: cols, changes: changes(), dryRun });
       if (dryRun) {
         app.confirm({
-          title: `SQL de ${pending} ${pending === 1 ? 'alteração' : 'alterações'}`,
+          title: tr(`SQL de ${pending} ${pending === 1 ? 'alteração' : 'alterações'}`, `SQL for ${pending} ${pending === 1 ? 'change' : 'changes'}`),
           body: keyInfo.weak
-            ? `${tab.name} não tem chave primária, então cada linha é achada por todas as colunas. Se houver linhas iguais, o salvamento para sem mudar nada.`
-            : 'Tudo roda numa transação: se um comando falhar ou mudar mais de uma linha, nada é salvo.',
+            ? tr(`${tab.name} não tem chave primária, então cada linha é achada por todas as colunas. Se houver linhas iguais, o salvamento para sem mudar nada.`, `${tab.name} has no primary key, so each row is matched by all its columns. If there are identical rows, saving stops without changing anything.`)
+            : tr('Tudo roda numa transação: se um comando falhar ou mudar mais de uma linha, nada é salvo.', 'Everything runs in one transaction: if a command fails or changes more than one row, nothing is saved.'),
           sql: r.statements.join(';\n') + ';',
-          buttons: [{ label: 'Salvar', tone: 'primary', action: () => save() }],
+          buttons: [{ label: tr('Salvar', 'Save'), tone: 'primary', action: () => save() }],
         });
         return;
       }
       if (r.saved) {
-        app.notify(`${pending} ${pending === 1 ? 'alteração salva' : 'alterações salvas'} em ${tab.name}`, 'ok');
+        app.notify(`${pending} ${pending === 1 ? tr('alteração salva', 'change saved') : tr('alterações salvas', 'changes saved')} em ${tab.name}`, 'ok');
         await app.reloadTableData(tab);
       } else if (r.error) {
         app.notify(r.error.message, 'error');
@@ -264,7 +265,7 @@
 
   function blockedByEdits() {
     if (!pending) return false;
-    app.notify('Salve ou descarte as alterações antes de filtrar ou ordenar.', 'error');
+    app.notify(tr('Salve ou descarte as alterações antes de filtrar ou ordenar.', 'Save or discard the changes before filtering or sorting.'), 'error');
     return true;
   }
 
@@ -319,7 +320,7 @@
           action: () => tab.data && app.exportResult(tab.connId, { ...tab.data, statement: app.tableSql(tab) }, f.id, tab.name, undefined, quoted),
         })),
         '-',
-        { label: 'Salvar como tarefa…', icon: 'event', hint: 'Para exportar de novo depois', action: () => app.openTasks(app.exportTask(tab.connId, app.tableSql(tab), null, tab.name)) },
+        { label: tr('Salvar como tarefa…', 'Save as task…'), icon: 'event', hint: tr('Para exportar de novo depois', 'To export again later'), action: () => app.openTasks(app.exportTask(tab.connId, app.tableSql(tab), null, tab.name)) },
       ],
     };
   }
@@ -332,7 +333,7 @@
     void app.reloadTableData(tab);
   }
 
-  const CONSTRAINT: Record<string, string> = { primary: 'Chave primária', foreign: 'Chave estrangeira', unique: 'Única', check: 'Verificação', exclusion: 'Exclusão' };
+  const CONSTRAINT: Record<string, string> = { primary: tr('Chave primária', 'Primary key'), foreign: tr('Chave estrangeira', 'Foreign key'), unique: tr('Única', 'Unique'), check: tr('Verificação', 'Check'), exclusion: tr('Exclusão', 'Exclusion') };
 </script>
 
 <section class="tt">
@@ -344,7 +345,7 @@
         <p>
           {KIND[tab.objKind] ?? tab.objKind}
           {#if d?.engine && d.engine !== 'View' && d.engine !== 'Dictionary'}· {d.engine}{/if}
-          {#if d?.rowEstimate != null}· ~{formatCount(d.rowEstimate)} linhas{/if}
+          {#if d?.rowEstimate != null}· ~{formatCount(d.rowEstimate)} {tr('linhas', 'rows')}{/if}
           {#if d?.sizeBytes != null}· {formatBytes(d.sizeBytes)}{/if}
           {#if conn}· <span class="connname" style:--c={conn.color ?? 'var(--faint)'}>{conn.name}</span>{/if}
           {#if d?.comment}<span class="comment">— {d.comment}</span>{/if}
@@ -353,10 +354,10 @@
     </div>
     <div class="actions">
       {#if ['table', 'partitioned'].includes(tab.objKind)}
-        <button class="btn sm" onclick={() => app.openDesign(tab.connId, tab.schema, tab.name)}><Icon name="edit" size={14} />{app.conn(tab.connId)?.readOnly ? 'Ver estrutura' : 'Editar estrutura'}</button>
+        <button class="btn sm" onclick={() => app.openDesign(tab.connId, tab.schema, tab.name)}><Icon name="edit" size={14} />{app.conn(tab.connId)?.readOnly ? tr('Ver estrutura', 'View structure') : tr('Editar estrutura', 'Edit structure')}</button>
       {/if}
-      <button class="btn sm" onclick={openInEditor}><Icon name="sql" size={14} />Abrir no editor</button>
-      <button class="btn sm icon ghost" title="Atualizar" aria-label="Atualizar" onclick={() => app.refreshTable(tab, tab.view === 'data')}><Icon name="refresh" size={15} /></button>
+      <button class="btn sm" onclick={openInEditor}><Icon name="sql" size={14} />{tr('Abrir no editor', 'Open in editor')}</button>
+      <button class="btn sm icon ghost" title={tr('Atualizar', 'Refresh')} aria-label={tr('Atualizar', 'Refresh')} onclick={() => app.refreshTable(tab, tab.view === 'data')}><Icon name="refresh" size={15} /></button>
     </div>
   </header>
 
@@ -370,7 +371,7 @@
     {#if tab.error}
       <div class="err"><Icon name="warn" size={16} />{tab.error}</div>
     {:else if !d && tab.loading}
-      <div class="loading"><span class="pulse"></span>Carregando…</div>
+      <div class="loading"><span class="pulse"></span>{tr('Carregando…', 'Loading…')}</div>
     {:else if tab.view === 'data'}
       <div class="filter">
         <label class="f where">
@@ -381,7 +382,7 @@
           <span>ORDER BY</span>
           <input class="mono" placeholder={d?.columns.find((c) => c.primaryKey)?.name ?? d?.columns[0]?.name ?? ''} bind:value={orderDraft} onkeydown={key} spellcheck="false" />
         </label>
-        <button class="btn sm primary" onclick={applyFilter} disabled={tab.loading}><Icon name="filter" size={13} />Aplicar</button>
+        <button class="btn sm primary" onclick={applyFilter} disabled={tab.loading}><Icon name="filter" size={13} />{tr('Aplicar', 'Apply')}</button>
       </div>
       <div class="gridwrap">
         {#if tab.data?.error}
@@ -418,45 +419,45 @@
       {#if tab.data && !tab.data.error}
         <footer class="foot">
           {#if pending}
-            <span class="pending"><b>{pending}</b> {pending === 1 ? 'alteração pendente' : 'alterações pendentes'}</span>
-            <button class="btn sm primary" onclick={() => save()} disabled={saving}><Icon name="save" size={13} />Salvar</button>
+            <span class="pending"><b>{pending}</b> {pending === 1 ? tr('alteração pendente', 'pending change') : tr('alterações pendentes', 'pending changes')}</span>
+            <button class="btn sm primary" onclick={() => save()} disabled={saving}><Icon name="save" size={13} />{tr('Salvar', 'Save')}</button>
             <button class="btn sm" onclick={() => save(true)} disabled={saving}><Icon name="sql" size={13} />Ver SQL</button>
-            <button class="btn sm ghost" onclick={discard} disabled={saving}><Icon name="undo" size={13} />Descartar</button>
+            <button class="btn sm ghost" onclick={discard} disabled={saving}><Icon name="undo" size={13} />{tr('Descartar', 'Discard')}</button>
           {:else}
-            <span><b>{tab.data.rows.length.toLocaleString('pt-BR')}</b> {tab.data.rows.length === 1 ? 'carregada' : 'carregadas'}{d?.rowEstimate != null ? ` de ~${formatCount(d.rowEstimate)}` : ''}</span>
+            <span><b>{tab.data.rows.length.toLocaleString(locale)}</b> {tab.data.rows.length === 1 ? tr('carregada', 'loaded') : tr('carregadas', 'loaded')}{d?.rowEstimate != null ? ` de ~${formatCount(d.rowEstimate)}` : ''}</span>
             <span class="muted">{tab.data.durationMs < 1 ? '<1 ms' : `${Math.round(tab.data.durationMs)} ms`}</span>
-            {#if tab.data.truncated}<button class="btn sm ghost" onclick={more} disabled={tab.loading}>Carregar mais</button>{/if}
-            {#if tab.where || tab.sort}<button class="btn sm ghost" onclick={clearFilter}><Icon name="close" size={12} />{tab.where ? (tab.sort ? 'Limpar filtro e ordem' : 'Limpar filtro') : 'Limpar ordem'}</button>{/if}
+            {#if tab.data.truncated}<button class="btn sm ghost" onclick={more} disabled={tab.loading}>{tr('Carregar mais', 'Load more')}</button>{/if}
+            {#if tab.where || tab.sort}<button class="btn sm ghost" onclick={clearFilter}><Icon name="close" size={12} />{tab.where ? (tab.sort ? tr('Limpar filtro e ordem', 'Clear filter and order') : tr('Limpar filtro', 'Clear filter')) : tr('Limpar ordem', 'Clear order')}</button>{/if}
           {/if}
           <span class="grow"></span>
           <StatsBar {stats} />
           {#if editable}
-            <button class="btn sm ghost" onclick={addRow} title="Nova linha"><Icon name="plus" size={13} />Linha</button>
+            <button class="btn sm ghost" onclick={addRow} title={tr('Nova linha', 'New row')}><Icon name="plus" size={13} />{tr('Linha', 'Row')}</button>
           {:else if readOnlyReason}
             <span class="muted ro" title={readOnlyReason}><Icon name="lock" size={12} />somente leitura</span>
           {/if}
           {#if editable && keyInfo.weak && pending}
-            <span class="weak" title="Sem chave primária, cada linha é achada por todas as colunas."><Icon name="warn" size={12} />sem chave</span>
+            <span class="weak" title={tr('Sem chave primária, cada linha é achada por todas as colunas.', 'Without a primary key, each row is matched by all its columns.')}><Icon name="warn" size={12} />{tr('sem chave', 'no key')}</span>
           {/if}
-          <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title="Ver uma linha por vez"><Icon name="record" size={13} />Registro</button>
-          <button class="btn sm" onclick={exportMenu}><Icon name="download" size={14} />Exportar</button>
+          <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title={tr('Ver uma linha por vez', 'View one row at a time')}><Icon name="record" size={13} />{tr('Registro', 'Record')}</button>
+          <button class="btn sm" onclick={exportMenu}><Icon name="download" size={14} />{tr('Exportar', 'Export')}</button>
         </footer>
       {/if}
     {:else if tab.view === 'columns' && d}
       <div class="tablewrap scroll-thin">
         <table>
-          <thead><tr><th class="n">#</th><th>Coluna</th><th>Tipo</th><th>Nulo</th><th>Padrão</th><th>Comentário</th></tr></thead>
+          <thead><tr><th class="n">#</th><th>{tr('Coluna', 'Column')}</th><th>{tr('Tipo', 'Type')}</th><th>{tr('Nulo', 'Null')}</th><th>{tr('Padrão', 'Default')}</th><th>{tr('Comentário', 'Comment')}</th></tr></thead>
           <tbody>
             {#each d.columns as c (c.name)}
               <tr>
                 <td class="n">{c.position}</td>
                 <td class="name">
-                  {#if c.primaryKey}<span class="pk" title="Chave primária"><Icon name="key" size={13} /></span>{:else if fkByColumn[c.name]}<span class="fk" title="Referencia {fkByColumn[c.name]}"><Icon name="link" size={13} /></span>{/if}
-                  <button class="copyable" title="Copiar nome" onclick={() => copy(quoteIdent(c.name, conn?.driver))}>{c.name}</button>
+                  {#if c.primaryKey}<span class="pk" title={tr('Chave primária', 'Primary key')}><Icon name="key" size={13} /></span>{:else if fkByColumn[c.name]}<span class="fk" title={tr(`Referencia ${fkByColumn[c.name]}`, `References ${fkByColumn[c.name]}`)}><Icon name="link" size={13} /></span>{/if}
+                  <button class="copyable" title={tr('Copiar nome', 'Copy name')} onclick={() => copy(quoteIdent(c.name, conn?.driver))}>{c.name}</button>
                   {#if fkByColumn[c.name]}<span class="ref">→ {fkByColumn[c.name]}</span>{/if}
                 </td>
                 <td class="mono type">{c.dataType}{#if c.extra}<span class="extra">{c.extra}</span>{/if}</td>
-                <td>{#if c.nullable}<span class="muted">sim</span>{:else}<b class="nn">não</b>{/if}</td>
+                <td>{#if c.nullable}<span class="muted">{tr('sim', 'yes')}</span>{:else}<b class="nn">{tr('não', 'no')}</b>{/if}</td>
                 <td class="mono dim">{c.default ?? ''}</td>
                 <td class="dim">{c.comment ?? ''}</td>
               </tr>
@@ -466,16 +467,16 @@
       </div>
     {:else if tab.view === 'indexes' && d}
       <div class="tablewrap scroll-thin">
-        {#if d.indexes.length === 0}<p class="none">Esta tabela não tem índices.</p>{:else}
+        {#if d.indexes.length === 0}<p class="none">{tr('Esta tabela não tem índices.', 'This table has no indexes.')}</p>{:else}
           <table>
-            <thead><tr><th>Índice</th><th>Colunas</th><th>Tipo</th><th>Definição</th></tr></thead>
+            <thead><tr><th>{tr('Índice', 'Index')}</th><th>{tr('Colunas', 'Columns')}</th><th>{tr('Tipo', 'Type')}</th><th>{tr('Definição', 'Definition')}</th></tr></thead>
             <tbody>
               {#each d.indexes as ix (ix.name)}
                 <tr>
                   <td class="name">{ix.name}</td>
                   <td class="mono">{ix.columns.join(', ')}</td>
                   <td>
-                    {#if ix.primary}<span class="tag pk">primária</span>{:else if ix.unique}<span class="tag">única</span>{/if}
+                    {#if ix.primary}<span class="tag pk">{tr('primária', 'primary')}</span>{:else if ix.unique}<span class="tag">{tr('única', 'unique')}</span>{/if}
                     {#if ix.method}<span class="muted">{ix.method}</span>{/if}
                   </td>
                   <td class="mono dim def">{ix.definition ?? ''}</td>
@@ -487,9 +488,9 @@
       </div>
     {:else if tab.view === 'constraints' && d}
       <div class="tablewrap scroll-thin">
-        {#if d.constraints.length === 0}<p class="none">Esta tabela não tem restrições.</p>{:else}
+        {#if d.constraints.length === 0}<p class="none">{tr('Esta tabela não tem restrições.', 'This table has no constraints.')}</p>{:else}
           <table>
-            <thead><tr><th>Restrição</th><th>Tipo</th><th>Colunas</th><th>Referência</th><th>Definição</th></tr></thead>
+            <thead><tr><th>{tr('Restrição', 'Constraint')}</th><th>{tr('Tipo', 'Type')}</th><th>{tr('Colunas', 'Columns')}</th><th>{tr('Referência', 'Reference')}</th><th>{tr('Definição', 'Definition')}</th></tr></thead>
             <tbody>
               {#each d.constraints as c (c.name)}
                 <tr>
@@ -498,7 +499,7 @@
                   <td class="mono">{c.columns.join(', ')}</td>
                   <td class="mono">
                     {#if c.refTable}{c.refSchema ? c.refSchema + '.' : ''}{c.refTable}({c.refColumns.join(', ')})
-                      {#if c.onDelete && c.onDelete !== 'NO ACTION'}<span class="muted"> · ao excluir {c.onDelete.toLowerCase()}</span>{/if}
+                      {#if c.onDelete && c.onDelete !== 'NO ACTION'}<span class="muted"> {tr('· ao excluir', '· on delete')} {c.onDelete.toLowerCase()}</span>{/if}
                     {/if}
                   </td>
                   <td class="mono dim def">{c.definition ?? ''}</td>
@@ -510,8 +511,8 @@
       </div>
     {:else if tab.view === 'ddl'}
       <div class="ddl">
-        <button class="btn sm copybtn" onclick={() => copy(d?.ddl ?? '')}><Icon name="copy" size={13} />Copiar</button>
-        <pre class="scroll-thin">{d?.ddl ?? 'Definição indisponível.'}</pre>
+        <button class="btn sm copybtn" onclick={() => copy(d?.ddl ?? '')}><Icon name="copy" size={13} />{tr('Copiar', 'Copy')}</button>
+        <pre class="scroll-thin">{d?.ddl ?? tr('Definição indisponível.', 'Definition unavailable.')}</pre>
       </div>
     {/if}
   </div>

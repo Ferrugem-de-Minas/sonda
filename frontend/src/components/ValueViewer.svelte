@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import type { Cell, ColumnInfo } from '../lib/types';
   import { describe, isSpatialType, parseGeometry, type Geo } from '../lib/geo';
   import { byteSize, cellBytes, dataUrl, fileKind, hexDump, imageMime } from '../lib/binary';
@@ -53,10 +54,10 @@
 
   const tabs = $derived.by(() => {
     const t: { id: Tab; label: string; icon: string }[] = [];
-    if (geo) t.push({ id: 'mapa', label: 'Mapa', icon: 'map' });
-    if (image) t.push({ id: 'imagem', label: 'Imagem', icon: 'image' });
+    if (geo) t.push({ id: 'mapa', label: tr('Mapa', 'Map'), icon: 'map' });
+    if (image) t.push({ id: 'imagem', label: tr('Imagem', 'Image'), icon: 'image' });
     if (parsedJson) t.push({ id: 'json', label: 'JSON', icon: 'braces' });
-    t.push({ id: 'texto', label: 'Texto', icon: 'sql' });
+    t.push({ id: 'texto', label: tr('Texto', 'Text'), icon: 'sql' });
     if (bytes) t.push({ id: 'hex', label: 'Hex', icon: 'hex' });
     return t;
   });
@@ -87,7 +88,7 @@
   let mapAll = $state(false);
   const mapItems = $derived.by(() => {
     if (!geo) return [];
-    const label = (r: number) => `${col.name} · linha ${r + 1}`;
+    const label = (r: number) => tr(`${col.name} · linha ${r + 1}`, `${col.name} · row ${r + 1}`);
     const idx = mapAll ? column.map((_, i) => i) : selected.length > 1 ? selected : [row];
     const out: { geo: Geo; current: boolean; label: string }[] = [];
     for (const r of idx.slice(0, 5000)) {
@@ -102,8 +103,8 @@
     if (!bytes) return;
     const k = fileKind(bytes);
     try {
-      const where = await saveMadeFile({ dataUrl: dataUrl(bytes, k.mime) }, `${col.name}-linha-${row + 1}.${k.ext}`, k.label);
-      if (where) app.notify(`Arquivo salvo: ${where}`, 'ok');
+      const where = await saveMadeFile({ dataUrl: dataUrl(bytes, k.mime) }, tr(`${col.name}-linha-${row + 1}.${k.ext}`, `${col.name}-row-${row + 1}.${k.ext}`), k.label);
+      if (where) app.notify(tr(`Arquivo salvo: ${where}`, `File saved: ${where}`), 'ok');
     } catch (e) {
       app.notify(String((e as Error).message ?? e), 'error');
     }
@@ -135,20 +136,20 @@
 
 <aside class="viewer" style:width="{width}px">
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div class="handle" role="separator" aria-orientation="vertical" aria-label="Largura do painel" tabindex="0" onpointerdown={startResize} onkeydown={resizeKey}></div>
+  <div class="handle" role="separator" aria-orientation="vertical" aria-label={tr('Largura do painel', 'Panel width')} tabindex="0" onpointerdown={startResize} onkeydown={resizeKey}></div>
   <header>
     <div class="who">
       <strong>{col.name}</strong>
-      <span class="mono vt">{showType(col.typeName)} · linha {row + 1}{#if bytes} · {byteSize(bytes.length)}{/if}</span>
+      <span class="mono vt">{showType(col.typeName)} {tr('· linha', '· row')} {row + 1}{#if bytes} · {byteSize(bytes.length)}{/if}</span>
     </div>
     <div class="vbtns">
-      {#if bytes}<button class="btn sm" onclick={saveFile} title="Salvar o conteúdo como arquivo"><Icon name="download" size={14} />Salvar</button>{/if}
-      <button class="btn sm" onclick={() => onCopy(isNull ? '' : tab === 'texto' || tab === 'json' ? text : String(value))}><Icon name="copy" size={14} />Copiar</button>
-      <button class="btn sm icon ghost" aria-label="Fechar" title="Fechar (Esc)" onclick={onClose}><Icon name="close" size={14} /></button>
+      {#if bytes}<button class="btn sm" onclick={saveFile} title={tr('Salvar o conteúdo como arquivo', 'Save the content as a file')}><Icon name="download" size={14} />{tr('Salvar', 'Save')}</button>{/if}
+      <button class="btn sm" onclick={() => onCopy(isNull ? '' : tab === 'texto' || tab === 'json' ? text : String(value))}><Icon name="copy" size={14} />{tr('Copiar', 'Copy')}</button>
+      <button class="btn sm icon ghost" aria-label={tr('Fechar', 'Close')} title={tr('Fechar (Esc)', 'Close (Esc)')} onclick={onClose}><Icon name="close" size={14} /></button>
     </div>
   </header>
   {#if tabs.length > 1}
-    <div class="tabs" role="tablist" aria-label="Como ver o valor">
+    <div class="tabs" role="tablist" aria-label={tr('Como ver o valor', 'How to view the value')}>
       {#each tabs as t (t.id)}
         <button role="tab" aria-selected={tab === t.id} class:on={tab === t.id} onclick={() => (chosen = t.id)}><Icon name={t.icon} size={13} />{t.label}</button>
       {/each}
@@ -160,21 +161,21 @@
       <span class="mono">{describe(geo)}</span>
       <span class="grow"></span>
       {#if column.length > 1}
-        <label class="tg" title="Mostra no mesmo mapa os valores das outras linhas já carregadas"><input type="checkbox" bind:checked={mapAll} />Todas as linhas carregadas</label>
+        <label class="tg" title={tr('Mostra no mesmo mapa os valores das outras linhas já carregadas', 'Shows the values of the other loaded rows on the same map')}><input type="checkbox" bind:checked={mapAll} />{tr('Todas as linhas carregadas', 'All loaded rows')}</label>
       {/if}
     </div>
-    {#if mapCount > 1}<p class="hint">{mapCount.toLocaleString('pt-BR')} valores no mapa; o desta linha está em destaque.</p>{/if}
+    {#if mapCount > 1}<p class="hint">{mapCount.toLocaleString(locale)} {tr('valores no mapa; o desta linha está em destaque.', "values on the map; this row's value is highlighted.")}</p>{/if}
     <GeoMap items={mapItems} />
   {:else if tab === 'imagem' && image}
     <div class="imgbar">
       <span>{mime?.split('/')[1].toUpperCase().replace('SVG+XML', 'SVG').replace('X-ICON', 'ICO')}{#if dims} · {dims}{/if}</span>
       <span class="grow"></span>
-      <label class="tg"><input type="checkbox" bind:checked={zoomFit} />Caber no painel</label>
+      <label class="tg"><input type="checkbox" bind:checked={zoomFit} />{tr('Caber no painel', 'Fit to panel')}</label>
     </div>
     <div class="img scroll-thin" class:fit={zoomFit}>
       <img
         src={image}
-        alt="Conteúdo de {col.name}"
+        alt={tr(`Conteúdo de ${col.name}`, `Content of ${col.name}`)}
         onload={(e) => {
           const i = e.currentTarget as HTMLImageElement;
           dims = `${i.naturalWidth} × ${i.naturalHeight} px`;
@@ -183,20 +184,20 @@
     </div>
   {:else if tab === 'json' && parsedJson}
     <div class="imgbar">
-      <span>{Array.isArray(parsedJson.v) ? `lista de ${(parsedJson.v as unknown[]).length}` : `objeto com ${Object.keys(parsedJson.v as object).length} chaves`}</span>
+      <span>{Array.isArray(parsedJson.v) ? tr(`lista de ${(parsedJson.v as unknown[]).length}`, `list of ${(parsedJson.v as unknown[]).length}`) : tr(`objeto com ${Object.keys(parsedJson.v as object).length} chaves`, `object with ${Object.keys(parsedJson.v as object).length} keys`)}</span>
       <span class="grow"></span>
-      <button class="link" onclick={() => expand(99)}>expandir tudo</button>
-      <button class="link" onclick={() => expand(1)}>recolher</button>
+      <button class="link" onclick={() => expand(99)}>{tr('expandir tudo', 'expand all')}</button>
+      <button class="link" onclick={() => expand(1)}>{tr('recolher', 'collapse')}</button>
     </div>
     <div class="tree scroll-thin">
       {#key treeKey}
-        <JsonTree value={parsedJson.v} {openDepth} onPick={(p) => onCopy(p, `Caminho copiado: ${p}`)} />
+        <JsonTree value={parsedJson.v} {openDepth} onPick={(p) => onCopy(p, tr(`Caminho copiado: ${p}`, `Path copied: ${p}`))} />
       {/key}
     </div>
-    <p class="hint foot">Clique numa chave para copiar o caminho dela.</p>
+    <p class="hint foot">{tr('Clique numa chave para copiar o caminho dela.', 'Click a key to copy its path.')}</p>
   {:else if tab === 'hex' && bytes}
     <pre class="hex scroll-thin">{hexDump(bytes)}</pre>
-    {#if bytes.length > 4096}<p class="hint foot">Mostrando os primeiros 4 KB de {byteSize(bytes.length)}. Use Salvar para o arquivo inteiro.</p>{/if}
+    {#if bytes.length > 4096}<p class="hint foot">{tr('Mostrando os primeiros 4 KB de', 'Showing the first 4 KB of')} {byteSize(bytes.length)}{tr('. Use Salvar para o arquivo inteiro.', '. Use Save for the whole file.')}</p>{/if}
   {:else}
     <pre class="scroll-thin" class:isnull={isNull}>{text}</pre>
   {/if}

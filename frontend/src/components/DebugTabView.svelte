@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { onDestroy } from 'svelte';
   import { app, type DebugTab } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
@@ -34,7 +35,7 @@
         if (!(await app.ensureConnected(tab.connId))) return;
         support = await rpc('debugSupport', { id: tab.connId });
         targets = await rpc('debugTargets', { id: tab.connId, schema: tab.schema, name: tab.name });
-        if (!targets.length) error = `${tab.name} não é uma função em PL/pgSQL: o depurador só entra nessas.`;
+        if (!targets.length) error = tr(`${tab.name} não é uma função em PL/pgSQL: o depurador só entra nessas.`, `${tab.name} is not a PL/pgSQL function: the debugger can only step into those.`);
       } catch (e) {
         error = String((e as Error).message ?? e);
       }
@@ -86,7 +87,7 @@
       /* already gone */
     }
     delete app.debugRuns[tab.id];
-    st = { ...st, finished: true, error: 'Parada. O que a função tinha feito foi desfeito.' };
+    st = { ...st, finished: true, error: tr('Parada. O que a função tinha feito foi desfeito.', 'Stopped. What the function had done was undone.') };
   }
 
   async function toggle(line: number) {
@@ -134,7 +135,7 @@
   function cell(v: unknown) {
     return v === null || v === undefined ? 'NULL' : typeof v === 'object' ? JSON.stringify(v) : String(v);
   }
-  const CLASS: Record<string, string> = { A: 'argumento', L: 'local', P: 'parâmetro' };
+  const CLASS: Record<string, string> = { A: tr('argumento', 'argument'), L: 'local', P: tr('parâmetro', 'parameter') };
 </script>
 
 <svelte:window onkeydown={key} />
@@ -144,16 +145,16 @@
     <div class="title">
       <span class="ic"><Icon name="bug" size={18} /></span>
       <div>
-        <h2>Depurar <span class="mono">{tab.schema}.{tab.name}</span></h2>
-        <p>{app.conn(tab.connId)?.name ?? ''} · PL/pgSQL, pela extensão pldebugger</p>
+        <h2>{tr('Depurar', 'Debug')} <span class="mono">{tab.schema}.{tab.name}</span></h2>
+        <p>{app.conn(tab.connId)?.name ?? ''} {tr('· PL/pgSQL, pela extensão pldebugger', '· PL/pgSQL, through the pldebugger extension')}</p>
       </div>
     </div>
     {#if running}
-      <div class="ctl" role="toolbar" aria-label="Passos">
-        <button class="btn sm" onclick={() => step('over')} disabled={busy} title="Passar por cima (F10)"><Icon name="stepover" size={14} />Passar</button>
-        <button class="btn sm" onclick={() => step('into')} disabled={busy} title="Entrar na chamada (F11)"><Icon name="stepinto" size={14} />Entrar</button>
-        <button class="btn sm primary" onclick={() => step('continue')} disabled={busy} title="Continuar até a próxima parada (F5)"><Icon name="play" size={13} />Continuar</button>
-        <button class="btn sm danger" onclick={stop} title="Parar e desfazer (Shift+F5)"><Icon name="stop" size={13} />Parar</button>
+      <div class="ctl" role="toolbar" aria-label={tr('Passos', 'Steps')}>
+        <button class="btn sm" onclick={() => step('over')} disabled={busy} title={tr('Passar por cima (F10)', 'Step over (F10)')}><Icon name="stepover" size={14} />{tr('Passar', 'Step over')}</button>
+        <button class="btn sm" onclick={() => step('into')} disabled={busy} title={tr('Entrar na chamada (F11)', 'Step into the call (F11)')}><Icon name="stepinto" size={14} />{tr('Entrar', 'Step into')}</button>
+        <button class="btn sm primary" onclick={() => step('continue')} disabled={busy} title={tr('Continuar até a próxima parada (F5)', 'Continue to the next breakpoint (F5)')}><Icon name="play" size={13} />{tr('Continuar', 'Continue')}</button>
+        <button class="btn sm danger" onclick={stop} title={tr('Parar e desfazer (Shift+F5)', 'Stop and undo (Shift+F5)')}><Icon name="stop" size={13} />{tr('Parar', 'Stop')}</button>
       </div>
     {/if}
   </header>
@@ -162,26 +163,26 @@
 
   {#if support && !support.ok}
     <section class="setup">
-      <h3>Este servidor ainda não deixa depurar</h3>
+      <h3>{tr('Este servidor ainda não deixa depurar', "This server doesn't allow debugging yet")}</h3>
       <ul>{#each support.missing as m (m)}<li>{m}</li>{/each}</ul>
-      <p class="muted">Quem administra o servidor faz isso uma vez. Depois, abra esta aba de novo.</p>
-      <pre class="snip">{`# postgresql.conf (depois, reiniciar o PostgreSQL)
+      <p class="muted">{tr('Quem administra o servidor faz isso uma vez. Depois, abra esta aba de novo.', 'Whoever administers the server does this once. Then open this tab again.')}</p>
+      <pre class="snip">{tr(`# postgresql.conf (depois, reiniciar o PostgreSQL)
 shared_preload_libraries = 'plugin_debugger'
 
 -- no banco, como superusuário
-CREATE EXTENSION IF NOT EXISTS pldbgapi;`}</pre>
+CREATE EXTENSION IF NOT EXISTS pldbgapi;`, "# postgresql.conf (then restart PostgreSQL)\nshared_preload_libraries = 'plugin_debugger'\n\n-- in the database, as superuser\nCREATE EXTENSION IF NOT EXISTS pldbgapi;")}</pre>
     </section>
   {:else if !st}
     {#if target}
       <section class="setup">
         {#if targets.length > 1}
-          <label class="f">Versão
+          <label class="f">{tr('Versão', 'Version')}
             <select class="input" bind:value={pick}>{#each targets as t, i (t.oid)}<option value={i}>{t.name}({t.signature})</option>{/each}</select>
           </label>
         {/if}
-        <h3>{target.procedure ? 'Procedimento' : 'Função'} {target.name}({target.signature}){#if target.returns}<span class="ret"> → {target.returns}</span>{/if}</h3>
+        <h3>{target.procedure ? tr('Procedimento', 'Procedure') : tr('Função', 'Function')} {target.name}({target.signature}){#if target.returns}<span class="ret"> → {target.returns}</span>{/if}</h3>
         {#if inputs.length}
-          <p class="muted">Valores dos argumentos, como expressões SQL: <code>42</code>, <code>'texto'</code>, <code>NULL</code>, <code>now()</code>.</p>
+          <p class="muted">{tr('Valores dos argumentos, como expressões SQL:', 'Argument values, as SQL expressions:')} <code>42</code>, <code>{tr("'texto'", "'text'")}</code>, <code>NULL</code>, <code>now()</code>.</p>
           <div class="args">
             {#each inputs as a, i (a.name + i)}
               <label><span class="mono">{a.name || `arg${i + 1}`}</span><small>{a.dataType}</small>
@@ -190,25 +191,25 @@ CREATE EXTENSION IF NOT EXISTS pldbgapi;`}</pre>
             {/each}
           </div>
         {:else}
-          <p class="muted">Sem argumentos.</p>
+          <p class="muted">{tr('Sem argumentos.', 'No arguments.')}</p>
         {/if}
-        {#if readOnly}<p class="err inline"><Icon name="lock" size={14} />Esta conexão é somente leitura, e o depurador roda a função de verdade. Use uma conexão com escrita.</p>{/if}
-        <label class="keep"><input type="checkbox" bind:checked={keep} />Manter o que a função gravar (COMMIT no fim)</label>
-        <p class="muted small">{keep ? 'As mudanças feitas pela função ficam no banco.' : 'A função roda numa transação desfeita no fim: nada do que ela gravar fica.'}</p>
+        {#if readOnly}<p class="err inline"><Icon name="lock" size={14} />{tr('Esta conexão é somente leitura, e o depurador roda a função de verdade. Use uma conexão com escrita.', 'This connection is read-only, and the debugger really runs the function. Use a connection that can write.')}</p>{/if}
+        <label class="keep"><input type="checkbox" bind:checked={keep} />{tr('Manter o que a função gravar (COMMIT no fim)', 'Keep what the function writes (COMMIT at the end)')}</label>
+        <p class="muted small">{keep ? tr('As mudanças feitas pela função ficam no banco.', 'The changes made by the function stay in the database.') : tr('A função roda numa transação desfeita no fim: nada do que ela gravar fica.', 'The function runs in a transaction that is undone at the end: nothing it writes stays.')}</p>
         <button class="btn primary" onclick={start} disabled={busy || readOnly || (support !== null && !support.ok)}>
-          {#if busy}<span class="spin"></span>Esperando a primeira linha…{:else}<Icon name="bug" size={14} />Começar a depurar{/if}
+          {#if busy}<span class="spin"></span>{tr('Esperando a primeira linha…', 'Waiting for the first line…')}{:else}<Icon name="bug" size={14} />{tr('Começar a depurar', 'Start debugging')}{/if}
         </button>
       </section>
     {:else if !error}
-      <p class="muted pad"><span class="spin"></span>Lendo a função…</p>
+      <p class="muted pad"><span class="spin"></span>{tr('Lendo a função…', 'Reading the function…')}</p>
     {/if}
   {:else}
     <div class="run">
-      <div class="code scroll-thin" bind:this={codeEl} role="list" aria-label="Código da função">
+      <div class="code scroll-thin" bind:this={codeEl} role="list" aria-label={tr('Código da função', 'Function code')}>
         {#each lines as l, i (i)}
           {@const n = i + 1}
           <div class="ln" class:cur={!st.finished && st.line === n} class:bp={st.breakpoints.includes(n)} data-line={n} role="listitem">
-            <button class="gut" onclick={() => toggle(n)} disabled={!running} aria-label="{st.breakpoints.includes(n) ? 'Tirar' : 'Pôr'} parada na linha {n}" title="Parada nesta linha">
+            <button class="gut" onclick={() => toggle(n)} disabled={!running} aria-label={tr(`${st.breakpoints.includes(n) ? 'Tirar' : 'Pôr'} parada na linha ${n}`, `${st.breakpoints.includes(n) ? 'Remove' : 'Set'} breakpoint on line ${n}`)} title={tr('Parada nesta linha', 'Breakpoint on this line')}>
               <span class="dot"></span>{n}
             </button>
             <span class="src">{l || ' '}</span>
@@ -218,9 +219,9 @@ CREATE EXTENSION IF NOT EXISTS pldbgapi;`}</pre>
       <aside class="panel scroll-thin">
         {#if st.finished}
           <section>
-            <h4>{st.error ? 'Terminou com erro' : 'Terminou'}</h4>
+            <h4>{st.error ? tr('Terminou com erro', 'Ended with an error') : tr('Terminou', 'Ended')}</h4>
             {#if st.error}<p class="errtext">{st.error}</p>{/if}
-            {#if !st.error}<p class="muted small">{ranKeep ? 'O que a função gravou ficou no banco.' : 'O que a função gravou foi desfeito.'}</p>{/if}
+            {#if !st.error}<p class="muted small">{ranKeep ? tr('O que a função gravou ficou no banco.', 'What the function wrote stayed in the database.') : tr('O que a função gravou foi desfeito.', 'What the function wrote was undone.')}</p>{/if}
             {#if st.columns.length}
               <div class="res scroll-thin">
                 <table>
@@ -229,11 +230,11 @@ CREATE EXTENSION IF NOT EXISTS pldbgapi;`}</pre>
                 </table>
               </div>
             {/if}
-            <button class="btn sm" onclick={() => (st = null)}><Icon name="refresh" size={13} />Depurar de novo</button>
+            <button class="btn sm" onclick={() => (st = null)}><Icon name="refresh" size={13} />{tr('Depurar de novo', 'Debug again')}</button>
           </section>
         {:else}
           <section>
-            <h4>Variáveis <small>clique duas vezes no valor para trocar</small></h4>
+            <h4>{tr('Variáveis', 'Variables')} <small>{tr('clique duas vezes no valor para trocar', 'double-click a value to change it')}</small></h4>
             <table class="vars">
               <tbody>
                 {#each st.variables as v (v.name)}
@@ -248,16 +249,16 @@ CREATE EXTENSION IF NOT EXISTS pldbgapi;`}</pre>
                     </td>
                   </tr>
                 {:else}
-                  <tr><td class="muted">Nenhuma variável nesta linha.</td></tr>
+                  <tr><td class="muted">{tr('Nenhuma variável nesta linha.', 'No variables on this line.')}</td></tr>
                 {/each}
               </tbody>
             </table>
           </section>
           <section>
-            <h4>Pilha</h4>
+            <h4>{tr('Pilha', 'Stack')}</h4>
             <ol class="stack">
               {#each st.stack as f (f.level)}
-                <li class:top={f.level === 0}><span class="mono">{f.name}</span><small>linha {f.line}{f.args ? ` · ${f.args}` : ''}</small></li>
+                <li class:top={f.level === 0}><span class="mono">{f.name}</span><small>{tr('linha', 'line')} {f.line}{f.args ? ` · ${f.args}` : ''}</small></li>
               {/each}
             </ol>
           </section>

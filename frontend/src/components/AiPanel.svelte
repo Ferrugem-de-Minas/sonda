@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { app, type AiMessage } from '../lib/state.svelte';
   import { parse, type Inline } from '../lib/markdown';
   import { isTauri, pickFolder } from '../lib/api';
@@ -111,7 +112,7 @@
       folders = [...k.folders];
       notes = k.notes;
       savedKnow = JSON.stringify({ folders, notes });
-      app.notify('Conhecimento guardado. Vale para as próximas conversas.', 'ok');
+      app.notify(tr('Conhecimento guardado. Vale para as próximas conversas.', 'Knowledge saved. It applies to the next conversations.'), 'ok');
     } catch (e) {
       knowError = String((e as Error).message ?? e);
     } finally {
@@ -122,7 +123,7 @@
   async function saveSettings() {
     try {
       await app.saveAiConfig(claudePath.trim(), model.trim());
-      app.notify(app.aiStatus?.found ? 'Configurações do assistente guardadas.' : 'Guardado, mas o Claude Code ainda não foi encontrado.', app.aiStatus?.found ? 'ok' : 'error');
+      app.notify(app.aiStatus?.found ? tr('Configurações do assistente guardadas.', 'Assistant settings saved.') : tr('Guardado, mas o Claude Code ainda não foi encontrado.', 'Saved, but Claude Code has not been found yet.'), app.aiStatus?.found ? 'ok' : 'error');
     } catch (e) {
       app.notify(String((e as Error).message ?? e), 'error');
     }
@@ -137,21 +138,21 @@
     const name = (e.tool ?? '').replace(/^mcp__sonda__/, '');
     switch (name) {
       case 'Read':
-        return { icon: 'script', label: `Leu ${base(e.text)}`, detail: e.text, sql: false };
+        return { icon: 'script', label: tr(`Leu ${base(e.text)}`, `Read ${base(e.text)}`), detail: e.text, sql: false };
       case 'Glob':
-        return { icon: 'folder', label: 'Procurou arquivos', detail: e.text, sql: false };
+        return { icon: 'folder', label: tr('Procurou arquivos', 'Searched for files'), detail: e.text, sql: false };
       case 'Grep':
-        return { icon: 'search', label: `Buscou “${e.text.split(' em ')[0]}”`, detail: e.text, sql: false };
+        return { icon: 'search', label: tr(`Buscou “${e.text.split(' · ')[0]}”`, `Searched for “${e.text.split(' · ')[0]}”`), detail: e.text, sql: false };
       case 'run_query':
-        return { icon: 'play', label: 'Consultou o banco', detail: e.text, sql: true };
+        return { icon: 'play', label: tr('Consultou o banco', 'Queried the database'), detail: e.text, sql: true };
       case 'explain_query':
-        return { icon: 'plan', label: 'Viu o plano de uma consulta', detail: e.text, sql: true };
+        return { icon: 'plan', label: tr('Viu o plano de uma consulta', "Looked at a query's plan"), detail: e.text, sql: true };
       case 'describe_table':
-        return { icon: 'table', label: `Olhou a tabela ${e.text}`, detail: '', sql: false };
+        return { icon: 'table', label: tr(`Olhou a tabela ${e.text}`, `Looked at the table ${e.text}`), detail: '', sql: false };
       case 'list_tables':
-        return { icon: 'schema', label: e.text ? `Listou as tabelas de ${e.text}` : 'Listou as tabelas', detail: '', sql: false };
+        return { icon: 'schema', label: e.text ? tr(`Listou as tabelas de ${e.text}`, `Listed the tables of ${e.text}`) : tr('Listou as tabelas', 'Listed the tables'), detail: '', sql: false };
       default:
-        return { icon: 'dots', label: name || 'Usou uma ferramenta', detail: e.text, sql: false };
+        return { icon: 'dots', label: name || tr('Usou uma ferramenta', 'Used a tool'), detail: e.text, sql: false };
     }
   }
 
@@ -162,18 +163,18 @@
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
-      app.notify('Copiado.', 'ok');
+      app.notify(tr('Copiado.', 'Copied.'), 'ok');
     } catch {
-      app.notify('Não consegui copiar.', 'error');
+      app.notify(tr('Não consegui copiar.', "Couldn't copy."), 'error');
     }
   }
 
   const sqlTab = $derived(app.activeTab?.kind === 'sql' && app.activeTab.connId === connId);
 
   const SUGGESTIONS = [
-    'O que tem neste banco? Resuma as tabelas principais.',
-    'De onde vêm os dados das tabelas mais importantes?',
-    'Quais consultas eu deveria ter prontas para acompanhar este banco?',
+    tr('O que tem neste banco? Resuma as tabelas principais.', 'What is in this database? Summarize the main tables.'),
+    tr('De onde vêm os dados das tabelas mais importantes?', 'Where does the data in the most important tables come from?'),
+    tr('Quais consultas eu deveria ter prontas para acompanhar este banco?', 'Which queries should I have ready to keep track of this database?'),
   ];
 </script>
 
@@ -199,122 +200,122 @@
         <pre class="scroll-thin">{b.text}</pre>
         {#if actions}<div class="codebar">
           {#if b.lang === 'sql' || b.lang === ''}
-            {#if sqlTab}<button class="btn sm ghost" onclick={() => connId && app.useAiSql(connId, b.text, 'insert')} title="Colar no cursor do editor aberto"><Icon name="sql" size={13} />Inserir no editor</button>{/if}
-            <button class="btn sm ghost" onclick={() => connId && app.useAiSql(connId, b.text, 'new')} title="Abrir num editor SQL novo"><Icon name="plus" size={13} />Abrir em novo editor</button>
+            {#if sqlTab}<button class="btn sm ghost" onclick={() => connId && app.useAiSql(connId, b.text, 'insert')} title={tr('Colar no cursor do editor aberto', 'Paste at the cursor of the open editor')}><Icon name="sql" size={13} />{tr('Inserir no editor', 'Insert in editor')}</button>{/if}
+            <button class="btn sm ghost" onclick={() => connId && app.useAiSql(connId, b.text, 'new')} title={tr('Abrir num editor SQL novo', 'Open in a new SQL editor')}><Icon name="plus" size={13} />{tr('Abrir em novo editor', 'Open in new editor')}</button>
           {/if}
-          <button class="btn sm ghost" onclick={() => copy(b.text)}><Icon name="copy" size={13} />Copiar</button>
+          <button class="btn sm ghost" onclick={() => copy(b.text)}><Icon name="copy" size={13} />{tr('Copiar', 'Copy')}</button>
         </div>{/if}
       </div>
     {/if}
   {/each}
 {/snippet}
 
-<section class="ai" aria-label="Assistente">
+<section class="ai" aria-label={tr('Assistente', 'Assistant')}>
   <header class="head">
     <div class="title">
       <span class="spark"><Icon name="sparkle" size={16} /></span>
       <div class="tt">
-        <b>Assistente</b>
-        <small>{conn ? conn.name : 'Escolha uma conexão'}{#if connId && app.currentSchema(connId)}{' · '}{app.currentSchema(connId)}{/if}</small>
+        <b>{tr('Assistente', 'Assistant')}</b>
+        <small>{conn ? conn.name : tr('Escolha uma conexão', 'Choose a connection')}{#if connId && app.currentSchema(connId)}{' · '}{app.currentSchema(connId)}{/if}</small>
       </div>
     </div>
     <div class="acts">
-      <button class="btn icon sm ghost" class:on={view === 'knowledge'} aria-label="Conhecimento deste banco" title="Pastas e notas que a IA lê sobre este banco" onclick={() => (view = view === 'knowledge' ? 'chat' : 'knowledge')} disabled={!connId}>
+      <button class="btn icon sm ghost" class:on={view === 'knowledge'} aria-label={tr('Conhecimento deste banco', 'Knowledge about this database')} title={tr('Pastas e notas que a IA lê sobre este banco', 'Folders and notes the AI reads about this database')} onclick={() => (view = view === 'knowledge' ? 'chat' : 'knowledge')} disabled={!connId}>
         <Icon name="book" size={15} />{#if connId && (app.aiKnowledge[connId]?.folders.length ?? 0) > 0}<span class="count">{app.aiKnowledge[connId].folders.length}</span>{/if}
       </button>
-      <button class="btn icon sm ghost" aria-label="Nova conversa" title="Nova conversa" onclick={() => connId && (app.newAiChat(connId), (view = 'chat'))} disabled={!connId || !chat?.messages.length}><Icon name="plus" size={15} /></button>
-      <button class="btn icon sm ghost" class:on={view === 'settings'} aria-label="Configurações do assistente" title="Claude Code e modelo" onclick={() => (view = view === 'settings' ? 'chat' : 'settings')}><Icon name="gear" size={15} /></button>
-      <button class="btn icon sm ghost" aria-label="Fechar o assistente" title="Fechar (Ctrl+J)" onclick={() => app.toggleAi(false)}><Icon name="close" size={14} /></button>
+      <button class="btn icon sm ghost" aria-label={tr('Nova conversa', 'New conversation')} title={tr('Nova conversa', 'New conversation')} onclick={() => connId && (app.newAiChat(connId), (view = 'chat'))} disabled={!connId || !chat?.messages.length}><Icon name="plus" size={15} /></button>
+      <button class="btn icon sm ghost" class:on={view === 'settings'} aria-label={tr('Configurações do assistente', 'Assistant settings')} title={tr('Claude Code e modelo', 'Claude Code and model')} onclick={() => (view = view === 'settings' ? 'chat' : 'settings')}><Icon name="gear" size={15} /></button>
+      <button class="btn icon sm ghost" aria-label={tr('Fechar o assistente', 'Close the assistant')} title={tr('Fechar (Ctrl+J)', 'Close (Ctrl+J)')} onclick={() => app.toggleAi(false)}><Icon name="close" size={14} /></button>
     </div>
   </header>
 
   {#if status && !status.found && view !== 'settings'}
     <div class="setup">
-      <b>O assistente usa o Claude Code deste computador</b>
+      <b>{tr('O assistente usa o Claude Code deste computador', 'The assistant uses Claude Code on this computer')}</b>
       <p>{status.problem}</p>
       <ol>
-        <li>Instale o Claude Code (claude.com/claude-code).</li>
-        <li>Num terminal, rode <code>claude</code> e entre com a sua conta do Claude.</li>
-        <li>Volte aqui e verifique de novo.</li>
+        <li>{tr('Instale o Claude Code (claude.com/claude-code).', 'Install Claude Code (claude.com/claude-code).')}</li>
+        <li>{tr('Num terminal, rode', 'In a terminal, run')} <code>claude</code> {tr('e entre com a sua conta do Claude.', 'and log in to your Claude account.')}</li>
+        <li>{tr('Volte aqui e verifique de novo.', 'Come back here and check again.')}</li>
       </ol>
       <div class="row">
-        <button class="btn sm" onclick={() => app.loadAiStatus()}><Icon name="refresh" size={13} />Verificar de novo</button>
-        <button class="btn sm ghost" onclick={() => (view = 'settings')}>Indicar o caminho</button>
+        <button class="btn sm" onclick={() => app.loadAiStatus()}><Icon name="refresh" size={13} />{tr('Verificar de novo', 'Check again')}</button>
+        <button class="btn sm ghost" onclick={() => (view = 'settings')}>{tr('Indicar o caminho', 'Set the path')}</button>
       </div>
     </div>
   {/if}
 
   {#if view === 'knowledge' && connId}
     <div class="pane scroll-thin">
-      <h3>Conhecimento de {conn?.name}</h3>
-      <p class="muted">A IA lê estas pastas para entender de onde os dados vêm e o que significam, por exemplo o código que carrega o banco. Ela só lê: não altera arquivos nem o banco.</p>
+      <h3>{tr('Conhecimento de', 'Knowledge about')} {conn?.name}</h3>
+      <p class="muted">{tr('A IA lê estas pastas para entender de onde os dados vêm e o que significam, por exemplo o código que carrega o banco. Ela só lê: não altera arquivos nem o banco.', "The AI reads these folders to understand where the data comes from and what it means, for example the code that loads the database. It only reads: it doesn't change files or the database.")}</p>
       <div class="folders">
         {#each folders as f (f)}
           <div class="folder">
             <Icon name="folder" size={14} />
             <span class="path" title={f}><span dir="ltr">{f}</span></span>
-            <button class="btn icon sm ghost" aria-label="Tirar a pasta {f}" onclick={() => (folders = folders.filter((x) => x !== f))}><Icon name="close" size={12} /></button>
+            <button class="btn icon sm ghost" aria-label={tr(`Tirar a pasta ${f}`, `Remove the folder ${f}`)} onclick={() => (folders = folders.filter((x) => x !== f))}><Icon name="close" size={12} /></button>
           </div>
         {:else}
-          <p class="empty">Nenhuma pasta ainda.</p>
+          <p class="empty">{tr('Nenhuma pasta ainda.', 'No folders yet.')}</p>
         {/each}
       </div>
       {#if isTauri}
-        <button class="btn sm" onclick={addFolder}><Icon name="plus" size={13} />Adicionar pasta</button>
+        <button class="btn sm" onclick={addFolder}><Icon name="plus" size={13} />{tr('Adicionar pasta', 'Add folder')}</button>
       {:else}
         <form class="addrow" onsubmit={(e) => (e.preventDefault(), addFolder())}>
-          <input class="input sm mono" bind:value={typedFolder} placeholder="/caminho/da/pasta no servidor do Sonda" spellcheck="false" />
+          <input class="input sm mono" bind:value={typedFolder} placeholder={tr('/caminho/da/pasta no servidor do Sonda', '/path/to/folder on the Sonda server')} spellcheck="false" />
           <button class="btn sm" disabled={!typedFolder.trim()}>Adicionar</button>
         </form>
       {/if}
       <label class="notes">
-        <span>Notas sobre este banco</span>
-        <textarea class="input" rows="6" bind:value={notes} placeholder="Ex.: as tabelas fato_* são recarregadas toda noite pelo job em etl/carga.py; valores em centavos; datas em UTC."></textarea>
+        <span>{tr('Notas sobre este banco', 'Notes about this database')}</span>
+        <textarea class="input" rows="6" bind:value={notes} placeholder={tr('Ex.: as tabelas fato_* são recarregadas toda noite pelo job em etl/carga.py; valores em centavos; datas em UTC.', 'E.g. the fact_* tables are reloaded every night by the job in etl/load.py; amounts in cents; dates in UTC.')}></textarea>
       </label>
       {#if knowError}<p class="err">{knowError}</p>{/if}
       <div class="row end">
-        <button class="btn sm ghost" onclick={() => (view = 'chat')}>Voltar</button>
-        <button class="btn sm primary" onclick={saveKnowledge} disabled={!knowDirty || saving}>{saving ? 'Guardando…' : 'Guardar'}</button>
+        <button class="btn sm ghost" onclick={() => (view = 'chat')}>{tr('Voltar', 'Back')}</button>
+        <button class="btn sm primary" onclick={saveKnowledge} disabled={!knowDirty || saving}>{saving ? tr('Guardando…', 'Saving…') : tr('Guardar', 'Save')}</button>
       </div>
     </div>
   {:else if view === 'settings'}
     <div class="pane scroll-thin">
       <h3>Claude Code</h3>
       {#if status?.found}
-        <p class="ok"><Icon name="check" size={14} />Encontrado: <span class="mono">{status.version}</span></p>
+        <p class="ok"><Icon name="check" size={14} />{tr('Encontrado:', 'Found:')} <span class="mono">{status.version}</span></p>
         <p class="muted mono small">{status.path}</p>
       {:else if status}
         <p class="err">{status.problem}</p>
       {/if}
-      <p class="muted">O Sonda roda o Claude Code com a conta em que você entrou nele, e o uso conta no limite do seu plano. O Sonda nunca vê o seu login.</p>
+      <p class="muted">{tr('O Sonda roda o Claude Code com a conta em que você entrou nele, e o uso conta no limite do seu plano. O Sonda nunca vê o seu login.', "Sonda runs Claude Code with the account you logged in to there, and the usage counts toward your plan's limit. Sonda never sees your login.")}</p>
       <label class="field">
-        <span>Caminho do programa</span>
-        <input class="input sm mono" bind:value={claudePath} placeholder="Encontrar sozinho" spellcheck="false" />
+        <span>{tr('Caminho do programa', 'Program path')}</span>
+        <input class="input sm mono" bind:value={claudePath} placeholder={tr('Encontrar sozinho', 'Find automatically')} spellcheck="false" />
       </label>
       <label class="field">
-        <span>Modelo</span>
-        <input class="input sm mono" bind:value={model} placeholder="O padrão do Claude Code (ex.: opus, sonnet)" spellcheck="false" />
+        <span>{tr('Modelo', 'Model')}</span>
+        <input class="input sm mono" bind:value={model} placeholder={tr('O padrão do Claude Code (ex.: opus, sonnet)', "Claude Code's default (e.g. opus, sonnet)")} spellcheck="false" />
       </label>
-      <p class="muted small">O que vai para o Claude: suas perguntas, as consultas que você mandar, os nomes de tabelas e colunas, o resultado das consultas que a IA rodar e os arquivos das pastas que ela ler.</p>
+      <p class="muted small">{tr('O que vai para o Claude: suas perguntas, as consultas que você mandar, os nomes de tabelas e colunas, o resultado das consultas que a IA rodar e os arquivos das pastas que ela ler.', 'What goes to Claude: your questions, the queries you send, the names of tables and columns, the results of the queries the AI runs and the files it reads from the folders.')}</p>
       <div class="row end">
-        <button class="btn sm ghost" onclick={() => app.loadAiStatus()}><Icon name="refresh" size={13} />Verificar</button>
-        <button class="btn sm primary" onclick={saveSettings}>Guardar</button>
+        <button class="btn sm ghost" onclick={() => app.loadAiStatus()}><Icon name="refresh" size={13} />{tr('Verificar', 'Check')}</button>
+        <button class="btn sm primary" onclick={saveSettings}>{tr('Guardar', 'Save')}</button>
       </div>
     </div>
   {:else}
     <div class="msgs scroll-thin" bind:this={scroller} onscroll={onScroll}>
       {#if !connId}
-        <p class="hint">Abra uma conexão para conversar sobre ela.</p>
+        <p class="hint">{tr('Abra uma conexão para conversar sobre ela.', 'Open a connection to talk about it.')}</p>
       {:else if !chat?.messages.length}
         <div class="intro">
-          <p>Pergunte qualquer coisa sobre <b>{conn?.name}</b>, ou cole uma consulta para eu analisar. Eu consulto o banco só para leitura{#if (app.aiKnowledge[connId]?.folders.length ?? 0) > 0}{' e leio as pastas de conhecimento'}{/if}.</p>
+          <p>{tr('Pergunte qualquer coisa sobre', 'Ask anything about')} <b>{conn?.name}</b>{tr(', ou cole uma consulta para eu analisar. Eu consulto o banco só para leitura', ', or paste a query for me to analyze. I query the database read-only')}{#if (app.aiKnowledge[connId]?.folders.length ?? 0) > 0}{tr(' e leio as pastas de conhecimento', ' and read the knowledge folders')}{/if}.</p>
           {#if !(app.aiKnowledge[connId]?.folders.length) && !app.aiKnowledge[connId]?.notes}
-            <button class="know" onclick={() => (view = 'knowledge')}><Icon name="book" size={14} /><span><b>Ensine sobre este banco</b><small>Aponte a pasta do código que monta os dados.</small></span></button>
+            <button class="know" onclick={() => (view = 'knowledge')}><Icon name="book" size={14} /><span><b>{tr('Ensine sobre este banco', 'Teach it about this database')}</b><small>{tr('Aponte a pasta do código que monta os dados.', 'Point to the folder with the code that builds the data.')}</small></span></button>
           {/if}
           <div class="sugg">
             {#each SUGGESTIONS as s (s)}<button onclick={() => send(s)} disabled={status?.found === false}>{s}</button>{/each}
           </div>
-          <p class="tip">No editor SQL, escreva <code>@ai</code> e o que quer numa linha e aperte <kbd>Ctrl</kbd> <kbd>Enter</kbd>.</p>
+          <p class="tip">{tr('No editor SQL, escreva', 'In the SQL editor, write')} <code>@ai</code> {tr('e o que quer numa linha e aperte', 'and what you want on one line, and press')} <kbd>Ctrl</kbd> <kbd>Enter</kbd>.</p>
         </div>
       {:else}
         {#each chat.messages as m, mi (mi)}
@@ -344,9 +345,9 @@
                 {/if}
               {/each}
               {#if m.running}
-                <div class="thinking" aria-label="Trabalhando"><span></span><span></span><span></span></div>
+                <div class="thinking" aria-label={tr('Trabalhando', 'Working')}><span></span><span></span><span></span></div>
               {:else if textOf(m) && !m.events?.some((e) => e.kind === 'error')}
-                <div class="msgacts"><button class="btn sm ghost" onclick={() => copy(textOf(m))} title="Copiar a resposta"><Icon name="copy" size={12} /></button></div>
+                <div class="msgacts"><button class="btn sm ghost" onclick={() => copy(textOf(m))} title={tr('Copiar a resposta', 'Copy the answer')}><Icon name="copy" size={12} /></button></div>
               {/if}
             </div>
           {/if}
@@ -361,14 +362,14 @@
         value={draft}
         oninput={(e) => connId && (app.aiDraft[connId] = e.currentTarget.value)}
         onkeydown={keydown}
-        placeholder={connId ? 'Pergunte ou cole uma consulta…' : 'Abra uma conexão primeiro'}
+        placeholder={connId ? tr('Pergunte ou cole uma consulta…', 'Ask or paste a query…') : tr('Abra uma conexão primeiro', 'Open a connection first')}
         disabled={!connId}
         spellcheck="false"
       ></textarea>
       {#if running}
-        <button type="button" class="btn icon stop" aria-label="Parar" title="Parar (Esc)" onclick={() => connId && app.stopAi(connId)}><Icon name="stop" size={14} /></button>
+        <button type="button" class="btn icon stop" aria-label={tr('Parar', 'Stop')} title={tr('Parar (Esc)', 'Stop (Esc)')} onclick={() => connId && app.stopAi(connId)}><Icon name="stop" size={14} /></button>
       {:else}
-        <button class="btn icon primary" aria-label="Enviar" title="Enviar (Enter)" disabled={!draft.trim() || !connId}><Icon name="send" size={15} /></button>
+        <button class="btn icon primary" aria-label={tr('Enviar', 'Send')} title={tr('Enviar (Enter)', 'Send (Enter)')} disabled={!draft.trim() || !connId}><Icon name="send" size={15} /></button>
       {/if}
     </form>
   {/if}

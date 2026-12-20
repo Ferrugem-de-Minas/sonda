@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../lib/i18n';
   import { app, formatCount, quoteIdent } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
   import type { ObjectInfo, SavedConnection } from '../lib/types';
@@ -8,18 +9,18 @@
   import ScriptsPanel from './ScriptsPanel.svelte';
 
   const GROUPS: { kinds: string[]; label: string; icon: string }[] = [
-    { kinds: ['table', 'partitioned'], label: 'Tabelas', icon: 'table' },
+    { kinds: ['table', 'partitioned'], label: tr('Tabelas', 'Tables'), icon: 'table' },
     { kinds: ['view'], label: 'Views', icon: 'view' },
-    { kinds: ['matview'], label: 'Views materializadas', icon: 'matview' },
-    { kinds: ['dictionary'], label: 'Dicionários', icon: 'dictionary' },
-    { kinds: ['foreign'], label: 'Tabelas estrangeiras', icon: 'foreign' },
-    { kinds: ['function'], label: 'Funções', icon: 'function' },
-    { kinds: ['procedure'], label: 'Procedimentos', icon: 'procedure' },
-    { kinds: ['sequence'], label: 'Sequências', icon: 'sequence' },
+    { kinds: ['matview'], label: tr('Views materializadas', 'Materialized views'), icon: 'matview' },
+    { kinds: ['dictionary'], label: tr('Dicionários', 'Dictionaries'), icon: 'dictionary' },
+    { kinds: ['foreign'], label: tr('Tabelas estrangeiras', 'Foreign tables'), icon: 'foreign' },
+    { kinds: ['function'], label: tr('Funções', 'Functions'), icon: 'function' },
+    { kinds: ['procedure'], label: tr('Procedimentos', 'Procedures'), icon: 'procedure' },
+    { kinds: ['sequence'], label: tr('Sequências', 'Sequences'), icon: 'sequence' },
     { kinds: ['trigger'], label: 'Triggers', icon: 'trigger' },
-    { kinds: ['event'], label: 'Eventos agendados', icon: 'event' },
-    { kinds: ['extension'], label: 'Extensões', icon: 'extension' },
-    { kinds: ['system'], label: 'Tabelas do sistema', icon: 'table' },
+    { kinds: ['event'], label: tr('Eventos agendados', 'Scheduled events'), icon: 'event' },
+    { kinds: ['extension'], label: tr('Extensões', 'Extensions'), icon: 'extension' },
+    { kinds: ['system'], label: tr('Tabelas do sistema', 'System tables'), icon: 'table' },
   ];
   const DRIVER: Record<string, string> = { postgres: 'PG', mysql: 'MY', sqlite: 'SQ', clickhouse: 'CH' };
 
@@ -99,15 +100,15 @@
 
   async function generate(c: SavedConnection, schema: string, name: string, kind: 'insert' | 'update' | 'delete' | 'ddl') {
     const d = await app.tableDetails(c.id, schema, name).catch(() => null);
-    if (!d) return app.notify('Não consegui ler as colunas dessa tabela.', 'error');
+    if (!d) return app.notify(tr('Não consegui ler as colunas dessa tabela.', "Couldn't read this table's columns."), 'error');
     if (kind === 'ddl') {
-      app.newSqlTab(c.id, (d.ddl ?? '-- Sem DDL disponível para este objeto.').trim() + '\n', schema);
+      app.newSqlTab(c.id, (d.ddl ?? tr('-- Sem DDL disponível para este objeto.', '-- No DDL available for this object.')).trim() + '\n', schema);
       return;
     }
     const qi = (n: string) => quoteIdent(n, c.driver);
     const q = `${qi(schema)}.${qi(name)}`;
     const keys = d.columns.filter((x) => x.primaryKey).map((x) => x.name);
-    const where = keys.length ? keys.map((k) => `${qi(k)} = ${param(k)}`).join('\n  AND ') : '/* condição */';
+    const where = keys.length ? keys.map((k) => `${qi(k)} = ${param(k)}`).join('\n  AND ') : tr('/* condição */', '/* condition */');
     let sql: string;
     if (kind === 'insert') {
       const cols = d.columns.filter((x) => !(x.default && /nextval|identity|auto_increment/i.test(x.default)) && !(x.extra && /identity|auto_increment|generated/i.test(x.extra)));
@@ -144,7 +145,7 @@
   }
 
   const DROP: Record<string, string> = { table: 'TABLE', partitioned: 'TABLE', view: 'VIEW', matview: 'MATERIALIZED VIEW', dictionary: 'DICTIONARY', foreign: 'FOREIGN TABLE' };
-  const NOUN: Record<string, string> = { table: 'a tabela', partitioned: 'a tabela', view: 'a view', matview: 'a view materializada', dictionary: 'o dicionário', foreign: 'a tabela estrangeira' };
+  const NOUN: Record<string, string> = { table: tr('a tabela', 'the table'), partitioned: tr('a tabela', 'the table'), view: tr('a view', 'the view'), matview: tr('a view materializada', 'the materialized view'), dictionary: tr('o dicionário', 'the dictionary'), foreign: tr('a tabela estrangeira', 'the foreign table') };
 
   function dropObject(c: SavedConnection, schema: string, o: ObjectInfo) {
     const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
@@ -152,22 +153,22 @@
     const sql = `DROP ${what} ${q};`;
     const tables = o.kind === 'table' || o.kind === 'partitioned';
     app.confirm({
-      title: `Excluir ${o.name}?`,
-      body: `${NOUN[o.kind][0].toUpperCase() + NOUN[o.kind].slice(1)} sai do banco${tables ? ' com todos os dados' : ''}. Não dá para desfazer.${c.driver === 'postgres' ? ' Se outros objetos dependerem dela, o banco recusa.' : ''}`,
+      title: tr(`Excluir ${o.name}?`, `Delete ${o.name}?`),
+      body: tr(`${NOUN[o.kind][0].toUpperCase() + NOUN[o.kind].slice(1)} sai do banco${tables ? ' com todos os dados' : ''}. Não dá para desfazer.${c.driver === 'postgres' ? ' Se outros objetos dependerem dela, o banco recusa.' : ''}`, `${NOUN[o.kind][0].toUpperCase() + NOUN[o.kind].slice(1)} is removed from the database${tables ? ' with all its data' : ''}. This can't be undone.${c.driver === 'postgres' ? ' If other objects depend on it, the database refuses.' : ''}`),
       sql,
-      buttons: [{ label: 'Excluir', tone: 'danger', action: () => runChange(c, schema, sql, `${o.name} foi excluída.`, o.name) }],
+      buttons: [{ label: tr('Excluir', 'Delete'), tone: 'danger', action: () => runChange(c, schema, sql, tr(`${o.name} foi excluída.`, `${o.name} was deleted.`), o.name) }],
     });
   }
 
   function truncateObject(c: SavedConnection, schema: string, o: ObjectInfo) {
     const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
     const sql = c.driver === 'sqlite' ? `DELETE FROM ${q};` : `TRUNCATE TABLE ${q};`;
-    const n = o.rowEstimate ? ` (cerca de ${formatCount(o.rowEstimate)})` : '';
+    const n = o.rowEstimate ? tr(` (cerca de ${formatCount(o.rowEstimate)})`, ` (about ${formatCount(o.rowEstimate)})`) : '';
     app.confirm({
-      title: `Esvaziar ${o.name}?`,
-      body: `Todas as linhas${n} são apagadas e a estrutura fica. Não dá para desfazer.`,
+      title: tr(`Esvaziar ${o.name}?`, `Empty ${o.name}?`),
+      body: tr(`Todas as linhas${n} são apagadas e a estrutura fica. Não dá para desfazer.`, `All rows${n} are deleted and the structure stays. This can't be undone.`),
       sql,
-      buttons: [{ label: 'Esvaziar', tone: 'danger', action: () => runChange(c, schema, sql, `${o.name} foi esvaziada.`) }],
+      buttons: [{ label: tr('Esvaziar', 'Empty'), tone: 'danger', action: () => runChange(c, schema, sql, tr(`${o.name} foi esvaziada.`, `${o.name} was emptied.`)) }],
     });
   }
 
@@ -182,17 +183,17 @@
 
   function renameObject(c: SavedConnection, schema: string, o: ObjectInfo) {
     app.confirm({
-      title: `Renomear ${o.name}`,
-      body: 'Consultas, views e programas que usam o nome antigo deixam de funcionar.',
-      input: { label: 'Novo nome', value: o.name },
+      title: tr(`Renomear ${o.name}`, `Rename ${o.name}`),
+      body: tr('Consultas, views e programas que usam o nome antigo deixam de funcionar.', 'Queries, views and programs that use the old name stop working.'),
+      input: { label: tr('Novo nome', 'New name'), value: o.name },
       buttons: [
         {
-          label: 'Renomear',
+          label: tr('Renomear', 'Rename'),
           tone: 'primary',
           action: (to) => {
             to = to.trim();
             if (!to || to === o.name) return;
-            return runChange(c, schema, renameSql(c, schema, o, to), `${o.name} agora se chama ${to}.`, o.name);
+            return runChange(c, schema, renameSql(c, schema, o, to), tr(`${o.name} agora se chama ${to}.`, `${o.name} is now called ${to}.`), o.name);
           },
         },
       ],
@@ -206,17 +207,17 @@
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: 'Novo editor SQL', icon: 'sql', hint: 'Ctrl T', action: () => app.newSqlTab(c.id) },
-        ...(on ? [{ label: 'Buscar no banco…', icon: 'search', hint: 'Ctrl Shift F', action: () => app.openSearch(c.id) }] : []),
-        on ? { label: 'Desconectar', icon: 'unplug', action: () => app.disconnect(c.id) } : { label: 'Conectar', icon: 'plug', action: () => clickConnection(c) },
-        on ? { label: 'Atualizar', icon: 'refresh', action: () => app.loadSchemas(c.id) } : '-',
-        ...(on ? [{ label: 'Administração', icon: 'gear', action: () => app.openAdmin(c.id) }] : []),
-        ...(on && c.driver !== 'sqlite' ? [{ label: 'Sessões do servidor', icon: 'activity', action: () => app.openSessions(c.id) }] : []),
-        ...(on ? [{ label: 'Backup e restauração', icon: 'save', action: () => app.openAdmin(c.id, 'backup') }] : []),
+        { label: tr('Novo editor SQL', 'New SQL editor'), icon: 'sql', hint: 'Ctrl T', action: () => app.newSqlTab(c.id) },
+        ...(on ? [{ label: tr('Buscar no banco…', 'Search the database…'), icon: 'search', hint: 'Ctrl Shift F', action: () => app.openSearch(c.id) }] : []),
+        on ? { label: tr('Desconectar', 'Disconnect'), icon: 'unplug', action: () => app.disconnect(c.id) } : { label: tr('Conectar', 'Connect'), icon: 'plug', action: () => clickConnection(c) },
+        on ? { label: tr('Atualizar', 'Refresh'), icon: 'refresh', action: () => app.loadSchemas(c.id) } : '-',
+        ...(on ? [{ label: tr('Administração', 'Administration'), icon: 'gear', action: () => app.openAdmin(c.id) }] : []),
+        ...(on && c.driver !== 'sqlite' ? [{ label: tr('Sessões do servidor', 'Server sessions'), icon: 'activity', action: () => app.openSessions(c.id) }] : []),
+        ...(on ? [{ label: tr('Backup e restauração', 'Backup and restore'), icon: 'save', action: () => app.openAdmin(c.id, 'backup') }] : []),
         '-',
-        { label: 'Editar conexão', icon: 'edit', action: () => (app.dialog = { kind: 'connection', config: { ...c } }) },
-        { label: 'Duplicar', icon: 'copy', action: () => (app.dialog = { kind: 'connection', config: { ...c, id: '', name: c.name + ' (cópia)' } }) },
-        { label: 'Excluir conexão', icon: 'trash', danger: true, action: () => confirmDelete(c) },
+        { label: tr('Editar conexão', 'Edit connection'), icon: 'edit', action: () => (app.dialog = { kind: 'connection', config: { ...c } }) },
+        { label: tr('Duplicar', 'Duplicate'), icon: 'copy', action: () => (app.dialog = { kind: 'connection', config: { ...c, id: '', name: c.name + tr(' (cópia)', ' (copy)') } }) },
+        { label: tr('Excluir conexão', 'Delete connection'), icon: 'trash', danger: true, action: () => confirmDelete(c) },
       ],
     };
   }
@@ -231,48 +232,48 @@
     const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
     const items: (MenuItem | '-')[] = [];
     if (hasColumns(o.kind)) {
-      items.push({ label: 'Abrir dados', icon: 'table', action: () => app.openTable(c.id, schema, o.name, o.kind) });
+      items.push({ label: tr('Abrir dados', 'Open data'), icon: 'table', action: () => app.openTable(c.id, schema, o.name, o.kind) });
       items.push({ label: 'Gerar SELECT', icon: 'sql', action: async () => {
         await app.tableDetails(c.id, schema, o.name).catch(() => {});
         app.newSqlTab(c.id, selectSql(c, schema, o.name), schema);
       } });
-      items.push({ label: 'Contar linhas', icon: 'sql', action: () => {
+      items.push({ label: tr('Contar linhas', 'Count rows'), icon: 'sql', action: () => {
         const t = app.newSqlTab(c.id, `SELECT count(*) FROM ${q};`, schema);
         if (t) void app.run(t, 'all', 0);
       } });
       items.push('-');
       const writable = ['table', 'partitioned', 'foreign'].includes(o.kind);
       if (writable) {
-        items.push({ label: 'Gerar INSERT', icon: 'snippet', action: () => generate(c, schema, o.name, 'insert') });
+        items.push({ label: tr('Gerar INSERT', 'Generate INSERT'), icon: 'snippet', action: () => generate(c, schema, o.name, 'insert') });
         items.push({ label: 'Gerar UPDATE', icon: 'snippet', action: () => generate(c, schema, o.name, 'update') });
         items.push({ label: 'Gerar DELETE', icon: 'snippet', action: () => generate(c, schema, o.name, 'delete') });
       }
-      items.push({ label: 'Abrir DDL no editor', icon: 'braces', action: () => generate(c, schema, o.name, 'ddl') });
+      items.push({ label: tr('Abrir DDL no editor', 'Open DDL in editor'), icon: 'braces', action: () => generate(c, schema, o.name, 'ddl') });
       if (writable && (o.kind !== 'partitioned' || c.driver === 'postgres')) {
-        items.push({ label: c.readOnly ? 'Ver estrutura' : 'Editar estrutura…', icon: 'edit', action: () => app.openDesign(c.id, schema, o.name) });
+        items.push({ label: c.readOnly ? tr('Ver estrutura', 'View structure') : tr('Editar estrutura…', 'Edit structure…'), icon: 'edit', action: () => app.openDesign(c.id, schema, o.name) });
       }
       items.push('-');
       if (writable && !c.readOnly && o.kind !== 'foreign')
-        items.push({ label: 'Importar CSV, JSON ou Excel…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: o.name }) });
-      items.push({ label: 'Copiar para outra conexão…', icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [o.name] }) });
-      if (o.kind === 'table' || o.kind === 'partitioned') items.push({ label: 'Comparar dados com…', icon: 'compare', action: () => app.openCompare(c.id, schema, o.name) });
+        items.push({ label: tr('Importar CSV, JSON ou Excel…', 'Import CSV, JSON or Excel…'), icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: o.name }) });
+      items.push({ label: tr('Copiar para outra conexão…', 'Copy to another connection…'), icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [o.name] }) });
+      if (o.kind === 'table' || o.kind === 'partitioned') items.push({ label: tr('Comparar dados com…', 'Compare data with…'), icon: 'compare', action: () => app.openCompare(c.id, schema, o.name) });
     } else {
-      items.push({ label: 'Ver definição', icon: 'braces', action: () => app.openTable(c.id, schema, o.name, o.kind) });
+      items.push({ label: tr('Ver definição', 'View definition'), icon: 'braces', action: () => app.openTable(c.id, schema, o.name, o.kind) });
       if ((o.kind === 'function' || o.kind === 'procedure') && !c.readOnly && c.driver !== 'sqlite') {
-        items.push({ label: 'Editar código', icon: 'edit', action: () => editRoutine(c, schema, o) });
-        if (c.driver === 'postgres') items.push({ label: 'Depurar…', icon: 'bug', action: () => app.openDebug(c.id, schema, o.name) });
+        items.push({ label: tr('Editar código', 'Edit code'), icon: 'edit', action: () => editRoutine(c, schema, o) });
+        if (c.driver === 'postgres') items.push({ label: tr('Depurar…', 'Debug…'), icon: 'bug', action: () => app.openDebug(c.id, schema, o.name) });
       }
     }
     items.push('-');
-    items.push({ label: app.isFavorite(c.id, schema, o.name) ? 'Tirar dos favoritos' : 'Adicionar aos favoritos', icon: 'star', action: () => app.toggleFavorite(c.id, schema, o.name, o.kind) });
-    items.push({ label: 'Copiar nome', icon: 'copy', action: () => navigator.clipboard?.writeText(q).catch(() => {}) });
+    items.push({ label: app.isFavorite(c.id, schema, o.name) ? tr('Tirar dos favoritos', 'Remove from favorites') : tr('Adicionar aos favoritos', 'Add to favorites'), icon: 'star', action: () => app.toggleFavorite(c.id, schema, o.name, o.kind) });
+    items.push({ label: tr('Copiar nome', 'Copy name'), icon: 'copy', action: () => navigator.clipboard?.writeText(q).catch(() => {}) });
     if (o.kind === 'matview' && c.driver === 'postgres')
-      items.push({ label: 'Atualizar view materializada', icon: 'refresh', action: () => app.newSqlTab(c.id, `REFRESH MATERIALIZED VIEW ${q};`, schema) });
+      items.push({ label: tr('Atualizar view materializada', 'Refresh materialized view'), icon: 'refresh', action: () => app.newSqlTab(c.id, `REFRESH MATERIALIZED VIEW ${q};`, schema) });
     if (!c.readOnly && o.kind in DROP && !(o.kind === 'matview' && c.driver !== 'postgres' && c.driver !== 'clickhouse')) {
       items.push('-');
-      if (o.kind !== 'dictionary' || c.driver === 'clickhouse') items.push({ label: 'Renomear…', icon: 'edit', action: () => renameObject(c, schema, o) });
-      if (o.kind === 'table' || o.kind === 'partitioned') items.push({ label: 'Esvaziar…', icon: 'undo', danger: true, action: () => truncateObject(c, schema, o) });
-      items.push({ label: 'Excluir…', icon: 'trash', danger: true, action: () => dropObject(c, schema, o) });
+      if (o.kind !== 'dictionary' || c.driver === 'clickhouse') items.push({ label: tr('Renomear…', 'Rename…'), icon: 'edit', action: () => renameObject(c, schema, o) });
+      if (o.kind === 'table' || o.kind === 'partitioned') items.push({ label: tr('Esvaziar…', 'Empty…'), icon: 'undo', danger: true, action: () => truncateObject(c, schema, o) });
+      items.push({ label: tr('Excluir…', 'Delete…'), icon: 'trash', danger: true, action: () => dropObject(c, schema, o) });
     }
     menu = { x: e.clientX, y: e.clientY, items };
   }
@@ -288,20 +289,20 @@
     }
     const ddl = (d.ddl ?? '').trim();
     if (!ddl || ddl.startsWith('--')) {
-      app.notify(ddl.replace(/^--\s*/gm, '') || 'O servidor não mostrou o código deste objeto.', 'error');
+      app.notify(ddl.replace(/^--\s*/gm, '') || tr('O servidor não mostrou o código deste objeto.', "The server didn't show this object's code."), 'error');
       return;
     }
     const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
     let sql = ddl;
     if (c.driver === 'mysql') {
       const what = o.kind === 'procedure' ? 'PROCEDURE' : 'FUNCTION';
-      sql = `-- O MySQL não tem CREATE OR REPLACE para rotinas: rodar o script todo (Ctrl+Shift+Enter)\n-- apaga a versão atual e cria a nova.\nDROP ${what} IF EXISTS ${q};\n\n${ddl.replace(/;\s*$/, '')};\n`;
+      sql = tr(`-- O MySQL não tem CREATE OR REPLACE para rotinas: rodar o script todo (Ctrl+Shift+Enter)\n-- apaga a versão atual e cria a nova.\nDROP ${what} IF EXISTS ${q};\n\n${ddl.replace(/;\s*$/, '')};\n`, `-- MySQL has no CREATE OR REPLACE for routines: running the whole script (Ctrl+Shift+Enter)\n-- deletes the current version and creates the new one.\nDROP ${what} IF EXISTS ${q};\n\n${ddl.replace(/;\s*$/, '')};\n`);
     } else if (c.driver === 'clickhouse') {
       sql = ddl.replace(/^CREATE FUNCTION/i, 'CREATE OR REPLACE FUNCTION');
     } else {
       sql = ddl.replace(/^CREATE (FUNCTION|PROCEDURE)/i, 'CREATE OR REPLACE $1');
       if (!/;\s*$/.test(sql)) sql += ';';
-      sql = `-- Rode com Ctrl+Enter para salvar a nova versão.\n${sql}\n`;
+      sql = tr(`-- Rode com Ctrl+Enter para salvar a nova versão.\n${sql}\n`, `-- Run with Ctrl+Enter to save the new version.\n${sql}\n`);
     }
     app.newSqlTab(c.id, sql, schema);
   }
@@ -312,33 +313,33 @@
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: 'Novo editor SQL neste esquema', icon: 'sql', action: () => app.newSqlTab(c.id, '', schema) },
-        { label: 'Buscar texto nas tabelas…', icon: 'search', action: () => app.openSearch(c.id, schema, 'data') },
-        { label: 'Diagrama de tabelas', icon: 'diagram', action: () => app.openDiagram(c.id, schema) },
-        ...(c.readOnly ? [] : [{ label: 'Nova tabela…', icon: 'table', action: () => app.openDesign(c.id, schema, null) }]),
-        ...(c.readOnly ? [] : [{ label: 'Importar arquivo para nova tabela…', icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
-        { label: 'Copiar tabelas…', icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [] }) },
-        { label: 'Comparar com outro esquema…', icon: 'compare', action: () => app.openCompare(c.id, schema) },
-        { label: 'Fazer backup…', icon: 'save', action: () => app.openAdmin(c.id, 'backup', schema) },
-        { label: 'Atualizar', icon: 'refresh', action: () => app.loadObjects(c.id, schema, true) },
-        { label: 'Copiar nome', icon: 'copy', action: () => navigator.clipboard?.writeText(schema).catch(() => {}) },
+        { label: tr('Novo editor SQL neste esquema', 'New SQL editor in this schema'), icon: 'sql', action: () => app.newSqlTab(c.id, '', schema) },
+        { label: tr('Buscar texto nas tabelas…', 'Search text in the tables…'), icon: 'search', action: () => app.openSearch(c.id, schema, 'data') },
+        { label: tr('Diagrama de tabelas', 'Table diagram'), icon: 'diagram', action: () => app.openDiagram(c.id, schema) },
+        ...(c.readOnly ? [] : [{ label: tr('Nova tabela…', 'New table…'), icon: 'table', action: () => app.openDesign(c.id, schema, null) }]),
+        ...(c.readOnly ? [] : [{ label: tr('Importar arquivo para nova tabela…', 'Import file into a new table…'), icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
+        { label: tr('Copiar tabelas…', 'Copy tables…'), icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [] }) },
+        { label: tr('Comparar com outro esquema…', 'Compare with another schema…'), icon: 'compare', action: () => app.openCompare(c.id, schema) },
+        { label: tr('Fazer backup…', 'Back up…'), icon: 'save', action: () => app.openAdmin(c.id, 'backup', schema) },
+        { label: tr('Atualizar', 'Refresh'), icon: 'refresh', action: () => app.loadObjects(c.id, schema, true) },
+        { label: tr('Copiar nome', 'Copy name'), icon: 'copy', action: () => navigator.clipboard?.writeText(schema).catch(() => {}) },
       ],
     };
   }
 </script>
 
 <aside class="side">
-  <div class="views" role="tablist" aria-label="Painel lateral">
-    <button role="tab" aria-selected={app.sideView === 'tree'} class:on={app.sideView === 'tree'} onclick={() => app.setSideView('tree')}><Icon name="db" size={13} />Conexões</button>
+  <div class="views" role="tablist" aria-label={tr('Painel lateral', 'Side panel')}>
+    <button role="tab" aria-selected={app.sideView === 'tree'} class:on={app.sideView === 'tree'} onclick={() => app.setSideView('tree')}><Icon name="db" size={13} />{tr('Conexões', 'Connections')}</button>
     <button role="tab" aria-selected={app.sideView === 'scripts'} class:on={app.sideView === 'scripts'} onclick={() => app.setSideView('scripts')}><Icon name="script" size={13} />Scripts</button>
   </div>
   <div class="top">
     <div class="search">
       <Icon name="search" size={14} />
-      <input class="input" placeholder={app.sideView === 'scripts' ? 'Filtrar scripts' : 'Filtrar objetos'} bind:value={app.filter} aria-label={app.sideView === 'scripts' ? 'Filtrar scripts' : 'Filtrar objetos'} />
-      {#if app.filter}<button class="clear" aria-label="Limpar filtro" onclick={() => (app.filter = '')}><Icon name="close" size={12} /></button>{/if}
+      <input class="input" placeholder={app.sideView === 'scripts' ? tr('Filtrar scripts', 'Filter scripts') : tr('Filtrar objetos', 'Filter objects')} bind:value={app.filter} aria-label={app.sideView === 'scripts' ? tr('Filtrar scripts', 'Filter scripts') : tr('Filtrar objetos', 'Filter objects')} />
+      {#if app.filter}<button class="clear" aria-label={tr('Limpar filtro', 'Clear filter')} onclick={() => (app.filter = '')}><Icon name="close" size={12} /></button>{/if}
     </div>
-    {#if app.sideView === 'tree'}<button class="btn icon ghost" title="Nova conexão" aria-label="Nova conexão" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" /></button>{/if}
+    {#if app.sideView === 'tree'}<button class="btn icon ghost" title={tr('Nova conexão', 'New connection')} aria-label={tr('Nova conexão', 'New connection')} onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" /></button>{/if}
   </div>
 
   {#if app.sideView === 'scripts'}
@@ -347,8 +348,8 @@
   <div class="tree scroll-thin" role="tree">
     {#if app.connections.length === 0}
       <div class="first">
-        <p>Nenhuma conexão ainda.</p>
-        <button class="btn primary" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" />Nova conexão</button>
+        <p>{tr('Nenhuma conexão ainda.', 'No connections yet.')}</p>
+        <button class="btn primary" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" />{tr('Nova conexão', 'New connection')}</button>
       </div>
     {/if}
 
@@ -360,19 +361,19 @@
           <span class="chev" class:open><Icon name="chevron" size={12} /></span>
           <span class="badge d-{c.driver}" style:--tag={c.color ?? 'transparent'}>{DRIVER[c.driver]}</span>
           <span class="name">{c.name}</span>
-          {#if c.readOnly}<span class="ro" title="Somente leitura"><Icon name="lock" size={12} /></span>{/if}
+          {#if c.readOnly}<span class="ro" title={tr('Somente leitura', 'Read-only')}><Icon name="lock" size={12} /></span>{/if}
           {#if app.connecting[c.id]}<span class="spin"></span>
-          {:else if on}<span class="live" title="Conectado"></span>
+          {:else if on}<span class="live" title={tr('Conectado', 'Connected')}></span>
           {:else if app.connectErrors[c.id]}<span class="bad" title={app.connectErrors[c.id]}>!</span>{/if}
         </button>
-        <button class="more" aria-label="Ações da conexão" onclick={(e) => connMenu(e, c)}><Icon name="dots" size={14} /></button>
+        <button class="more" aria-label={tr('Ações da conexão', 'Connection actions')} onclick={(e) => connMenu(e, c)}><Icon name="dots" size={14} /></button>
       </div>
 
       {#if confirming === c.id}
         <div class="confirm">
-          <span>Excluir “{c.name}”?</span>
-          <button class="btn sm danger" onclick={() => { confirming = null; void app.deleteConnection(c.id); }}>Excluir</button>
-          <button class="btn sm ghost" onclick={() => (confirming = null)}>Cancelar</button>
+          <span>{tr('Excluir “', 'Delete “')}{c.name}”?</span>
+          <button class="btn sm danger" onclick={() => { confirming = null; void app.deleteConnection(c.id); }}>{tr('Excluir', 'Delete')}</button>
+          <button class="btn sm ghost" onclick={() => (confirming = null)}>{tr('Cancelar', 'Cancel')}</button>
         </div>
       {/if}
 
@@ -385,14 +386,14 @@
             <button class="row" onclick={() => toggle(fk, !fOpen)}>
               <span class="chev" class:open={fOpen}><Icon name="chevron" size={12} /></span>
               <span class="ico fav"><Icon name="star" size={14} /></span>
-              <span class="name">Favoritos</span>
+              <span class="name">{tr('Favoritos', 'Favorites')}</span>
               <span class="count">{favs.length}</span>
             </button>
           </div>
           {#if fOpen}
             {#each favs as f (f.schema + '.' + f.name)}
               <div class="node lvl2" role="treeitem" aria-selected="false">
-                <button class="row" onclick={() => app.openTable(c.id, f.schema, f.name, f.kind)} oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY, items: [{ label: 'Abrir', icon: 'table', action: () => app.openTable(c.id, f.schema, f.name, f.kind) }, { label: 'Tirar dos favoritos', icon: 'star', action: () => app.toggleFavorite(c.id, f.schema, f.name, f.kind) }] }; }} title="{f.schema}.{f.name}">
+                <button class="row" onclick={() => app.openTable(c.id, f.schema, f.name, f.kind)} oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY, items: [{ label: tr('Abrir', 'Open'), icon: 'table', action: () => app.openTable(c.id, f.schema, f.name, f.kind) }, { label: tr('Tirar dos favoritos', 'Remove from favorites'), icon: 'star', action: () => app.toggleFavorite(c.id, f.schema, f.name, f.kind) }] }; }} title="{f.schema}.{f.name}">
                   <span class="chev hide"><Icon name="chevron" size={12} /></span>
                   <span class="ico k-{f.kind}"><Icon name={f.kind === 'system' ? 'table' : f.kind} size={14} /></span>
                   <span class="name">{f.name}<span class="note">{f.schema}</span></span>
@@ -409,17 +410,17 @@
               <span class="chev" class:open={sOpen}><Icon name="chevron" size={12} /></span>
               <span class="ico schema"><Icon name="schema" size={15} /></span>
               <span class="name">{s.name}</span>
-              {#if s.system}<span class="tag">sistema</span>{/if}
+              {#if s.system}<span class="tag">{tr('sistema', 'system')}</span>{/if}
             </button>
           </div>
           {#if sOpen}
             {@const objs = app.objects[`${c.id}|${s.name}`]}
             {#if objs === 'loading'}
-              <div class="hint lvl2"><span class="spin"></span>Carregando</div>
+              <div class="hint lvl2"><span class="spin"></span>{tr('Carregando', 'Loading')}</div>
             {:else if objs && !Array.isArray(objs)}
               <div class="hint lvl2 err">{objs.error}</div>
             {:else if Array.isArray(objs)}
-              {#if objs.length === 0}<div class="hint lvl2">Esquema vazio</div>{/if}
+              {#if objs.length === 0}<div class="hint lvl2">{tr('Esquema vazio', 'Empty schema')}</div>{/if}
               {#each GROUPS as g (g.label)}
                 {@const items = visible(objs, g.kinds)}
                 {#if items.length}
@@ -447,13 +448,13 @@
                           <span class="chev" class:open={oOpen} class:hide={!hasColumns(o.kind)}><Icon name="chevron" size={12} /></span>
                           <span class="ico k-{o.kind}"><Icon name={o.kind === 'system' ? 'table' : o.kind} size={15} /></span>
                           <span class="name">{o.name}{#if o.detail && isNote(o.kind)}<span class="note">{o.detail}</span>{:else if o.detail}<span class="args">({o.detail})</span>{/if}</span>
-                          {#if o.rowEstimate}<span class="count" title="Linhas (estimativa)">{formatCount(o.rowEstimate)}</span>{/if}
+                          {#if o.rowEstimate}<span class="count" title={tr('Linhas (estimativa)', 'Rows (estimate)')}>{formatCount(o.rowEstimate)}</span>{/if}
                         </button>
                       </div>
                       {#if oOpen && hasColumns(o.kind)}
                         {@const d = app.tableCache[`${c.id}|${s.name}|${o.name}`]}
                         {#if !d}
-                          <div class="hint lvl4"><span class="spin"></span>Carregando</div>
+                          <div class="hint lvl4"><span class="spin"></span>{tr('Carregando', 'Loading')}</div>
                         {:else}
                           {#each d.columns as col (col.name)}
                             {@const fk = d.constraints.find((k) => k.kind === 'foreign' && k.columns.includes(col.name))}
@@ -477,26 +478,26 @@
           {@const aOpen = !!app.expanded[ak]}
           {@const acc = accounts[c.id]}
           <div class="node lvl1" role="treeitem" aria-selected="false" aria-expanded={aOpen}>
-            <button class="row" onclick={() => toggleAccounts(c.id)} oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY, items: [{ label: 'Abrir contas e permissões', icon: 'users', action: () => app.openAdmin(c.id, 'usuarios') }, { label: 'Atualizar', icon: 'refresh', action: () => loadAccounts(c.id, true) }] }; }}>
+            <button class="row" onclick={() => toggleAccounts(c.id)} oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY, items: [{ label: tr('Abrir contas e permissões', 'Open accounts and permissions'), icon: 'users', action: () => app.openAdmin(c.id, 'usuarios') }, { label: tr('Atualizar', 'Refresh'), icon: 'refresh', action: () => loadAccounts(c.id, true) }] }; }}>
               <span class="chev" class:open={aOpen}><Icon name="chevron" size={12} /></span>
               <span class="ico acc"><Icon name="users" size={15} /></span>
-              <span class="name">Contas</span>
+              <span class="name">{tr('Contas', 'Accounts')}</span>
               {#if Array.isArray(acc)}<span class="count">{acc.length}</span>{/if}
             </button>
           </div>
           {#if aOpen}
             {#if acc === 'loading'}
-              <div class="hint lvl2"><span class="spin"></span>Carregando</div>
+              <div class="hint lvl2"><span class="spin"></span>{tr('Carregando', 'Loading')}</div>
             {:else if acc && !Array.isArray(acc)}
               <div class="hint lvl2 err">{acc.error}</div>
             {:else if Array.isArray(acc)}
               {#each acc.filter((u) => !filter || u.name.toLowerCase().includes(filter)) as u (accountKey(u))}
                 <div class="node lvl2" role="treeitem" aria-selected="false">
-                  <button class="row" onclick={() => app.openAdmin(c.id, 'usuarios', null, accountKey(u))} title={[accountKey(u), u.superuser ? 'superusuário' : '', u.canLogin ? '' : 'papel (não entra)', ...u.flags].filter(Boolean).join('\n')}>
+                  <button class="row" onclick={() => app.openAdmin(c.id, 'usuarios', null, accountKey(u))} title={[accountKey(u), u.superuser ? tr('superusuário', 'superuser') : '', u.canLogin ? '' : tr('papel (não entra)', "role (can't log in)"), ...u.flags].filter(Boolean).join('\n')}>
                     <span class="chev hide"><Icon name="chevron" size={12} /></span>
                     <span class="ico" class:acc={u.canLogin}><Icon name={u.canLogin ? 'user' : 'users'} size={14} /></span>
                     <span class="name">{u.name}{#if u.host}<span class="args">@{u.host}</span>{/if}</span>
-                    {#if u.current}<span class="tag">você</span>{:else if u.superuser}<span class="tag">super</span>{/if}
+                    {#if u.current}<span class="tag">{tr('você', 'you')}</span>{:else if u.superuser}<span class="tag">super</span>{/if}
                   </button>
                 </div>
               {/each}
@@ -504,7 +505,7 @@
           {/if}
         {/if}
         {#if (app.schemas[c.id] ?? []).some((s) => s.system)}
-          <button class="sys lvl1" onclick={() => (app.showSystem = !app.showSystem)}>{app.showSystem ? 'Ocultar' : 'Mostrar'} esquemas do sistema</button>
+          <button class="sys lvl1" onclick={() => (app.showSystem = !app.showSystem)}>{app.showSystem ? tr('Ocultar', 'Hide') : tr('Mostrar', 'Show')} {tr('esquemas do sistema', 'system schemas')}</button>
         {/if}
       {/if}
     {/each}

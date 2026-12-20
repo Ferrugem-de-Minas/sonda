@@ -74,9 +74,9 @@ fn ask_restart(app: &AppHandle, version: &str) {
     let name = app.package_info().name.clone();
     let handle = app.clone();
     app.dialog()
-        .message(format!("A versão {version} está pronta. Reiniciar o {name} agora para atualizar?"))
-        .title(format!("Atualização do {name}"))
-        .buttons(MessageDialogButtons::OkCancelCustom("Reiniciar agora".into(), "Depois".into()))
+        .message(sonda_core::trf!("A versão {version} está pronta. Reiniciar o {name} agora para atualizar?", "Version {version} is ready. Restart {name} now to update?"))
+        .title(sonda_core::trf!("Atualização do {name}", "{name} update"))
+        .buttons(MessageDialogButtons::OkCancelCustom(sonda_core::i18n::tr("Reiniciar agora", "Restart now").into(), sonda_core::i18n::tr("Depois", "Later").into()))
         .show(move |restart| {
             if restart && install(&handle, true) {
                 handle.restart();

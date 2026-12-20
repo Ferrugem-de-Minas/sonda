@@ -95,15 +95,23 @@ impl<W: Write + Send> Parquet<W> {
         if self.rows == 0 {
             return Ok(());
         }
-        let writer = self
-            .writer
-            .as_mut()
-            .ok_or_else(|| anyhow!("Parquet sem cabeçalho"))?;
+        let writer = self.writer.as_mut().ok_or_else(|| {
+            anyhow!(
+                "{}",
+                crate::trf!("Parquet sem cabeçalho", "Parquet without a header")
+            )
+        })?;
         let mut group = writer.next_row_group()?;
         for c in &mut self.cols {
-            let mut cw = group
-                .next_column()?
-                .ok_or_else(|| anyhow!("coluna a mais no Parquet"))?;
+            let mut cw = group.next_column()?.ok_or_else(|| {
+                anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "coluna a mais no Parquet",
+                        "extra column in the Parquet file"
+                    )
+                )
+            })?;
             use parquet::column::writer::ColumnWriter as C;
             match (cw.untyped(), &mut c.buf) {
                 (C::Int64ColumnWriter(w), Buf::Int(v)) => {
@@ -126,7 +134,16 @@ impl<W: Write + Send> Parquet<W> {
                     w.write_batch(v, Some(&c.defs), None)?;
                     v.clear();
                 }
-                _ => return Err(anyhow!("tipo inesperado na coluna {}", c.name)),
+                _ => {
+                    return Err(anyhow!(
+                        "{}",
+                        crate::trf!(
+                            "tipo inesperado na coluna {}",
+                            "unexpected type in column {}",
+                            c.name
+                        )
+                    ))
+                }
             }
             c.defs.clear();
             cw.close()?;
@@ -214,10 +231,12 @@ impl<W: Write + Send> RowSink for Parquet<W> {
             .set_compression(Compression::SNAPPY)
             .set_created_by("Sonda".into())
             .build();
-        let w = self
-            .w
-            .take()
-            .ok_or_else(|| anyhow!("cabeçalho duas vezes"))?;
+        let w = self.w.take().ok_or_else(|| {
+            anyhow!(
+                "{}",
+                crate::trf!("cabeçalho duas vezes", "header written twice")
+            )
+        })?;
         self.writer = Some(SerializedFileWriter::new(
             w,
             Arc::new(schema),
@@ -232,29 +251,46 @@ impl<W: Write + Send> RowSink for Parquet<W> {
                 c.defs.push(0);
                 continue;
             }
-            let bad = |what: &str| anyhow!("{}: {} não é {what}", c.name, as_text(v));
+            let bad = |what: &str| {
+                anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "{}: {} não é {what}",
+                        "{}: {} is not {what}",
+                        c.name,
+                        as_text(v)
+                    )
+                )
+            };
             match &mut c.buf {
                 Buf::Int(b) => b.push(match v {
-                    Value::Number(n) => n.as_i64().ok_or_else(|| bad("um inteiro de 64 bits"))?,
-                    other => as_text(other)
-                        .trim()
-                        .parse()
-                        .map_err(|_| bad("um inteiro de 64 bits"))?,
+                    Value::Number(n) => n.as_i64().ok_or_else(|| {
+                        bad(crate::i18n::tr("um inteiro de 64 bits", "a 64-bit integer"))
+                    })?,
+                    other => as_text(other).trim().parse().map_err(|_| {
+                        bad(crate::i18n::tr("um inteiro de 64 bits", "a 64-bit integer"))
+                    })?,
                 }),
                 Buf::Float(b) => b.push(match v {
-                    Value::Number(n) => n.as_f64().ok_or_else(|| bad("um número"))?,
+                    Value::Number(n) => n
+                        .as_f64()
+                        .ok_or_else(|| bad(crate::i18n::tr("um número", "a number")))?,
                     other => match as_text(other).trim() {
                         "NaN" => f64::NAN,
                         "Infinity" | "inf" => f64::INFINITY,
                         "-Infinity" | "-inf" => f64::NEG_INFINITY,
-                        t => t.parse().map_err(|_| bad("um número"))?,
+                        t => t
+                            .parse()
+                            .map_err(|_| bad(crate::i18n::tr("um número", "a number")))?,
                     },
                 }),
                 Buf::Bool(b) => b.push(match v {
                     Value::Bool(x) => *x,
                     other => matches!(as_text(other).trim(), "1" | "t" | "true"),
                 }),
-                Buf::Date(b) => b.push(days(&as_text(v)).ok_or_else(|| bad("uma data"))?),
+                Buf::Date(b) => b.push(
+                    days(&as_text(v)).ok_or_else(|| bad(crate::i18n::tr("uma data", "a date")))?,
+                ),
                 Buf::Text(b) => b.push(ByteArray::from(as_text(v).into_bytes())),
             }
             c.defs.push(1);

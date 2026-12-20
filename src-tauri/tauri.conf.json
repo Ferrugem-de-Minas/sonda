@@ -35,8 +35,8 @@
       "app"
     ],
     "category": "DeveloperTool",
-    "shortDescription": "Cliente de banco de dados leve",
-    "longDescription": "Sonda é um cliente de banco de dados leve para PostgreSQL, MySQL e SQLite.",
+    "shortDescription": "Lightweight database client",
+    "longDescription": "Sonda is a lightweight database client for PostgreSQL, MySQL, ClickHouse and SQLite.",
     "license": "Apache-2.0",
     "icon": [
       "icons/32x32.png",

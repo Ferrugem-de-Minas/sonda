@@ -1,3 +1,4 @@
+import { locale, tr } from './i18n';
 import { rpc, exportResult as exportFile } from './api';
 import type { Cell, ConnectionConfig, ObjectInfo, SavedConnection, ResultSet, SchemaInfo, ServerInfo, TableDetails } from './types';
 import type { ExportFormat } from './generated/ExportFormat';
@@ -376,7 +377,7 @@ class AppState {
     const on = !this.isFavorite(connId, schema, name);
     try {
       this.favorites = await rpc('setFavorite', { favorite: { connId, schema, name, kind }, on });
-      this.notify(on ? `${name} nos favoritos` : `${name} saiu dos favoritos`, 'ok');
+      this.notify(on ? tr(`${name} nos favoritos`, `${name} added to favorites`) : tr(`${name} saiu dos favoritos`, `${name} removed from favorites`), 'ok');
     } catch (e) {
       this.notify(String((e as Error).message ?? e), 'error');
     }
@@ -411,7 +412,7 @@ class AppState {
       this.rememberOpenScripts();
     };
     const next = (this.scriptQueue.get(tab.id) ?? Promise.resolve()).then(run).catch((e) => {
-      this.notify(`Não deu para salvar o script: ${String((e as Error).message ?? e)}`, 'error');
+      this.notify(tr(`Não deu para salvar o script: ${String((e as Error).message ?? e)}`, `Couldn't save the script: ${String((e as Error).message ?? e)}`), 'error');
     });
     this.scriptQueue.set(tab.id, next);
     return next;
@@ -629,7 +630,7 @@ class AppState {
       this.activeTabId = existing.id;
       if (where && existing.where !== where) {
         if (editCount(existing.edits) > 0) {
-          this.notify(`${name} tem alterações não salvas; salve ou descarte antes de filtrar.`, 'error');
+          this.notify(tr(`${name} tem alterações não salvas; salve ou descarte antes de filtrar.`, `${name} has unsaved changes; save or discard them before filtering.`), 'error');
           return;
         }
         existing.where = where;
@@ -675,7 +676,7 @@ class AppState {
     const tab: SessionsTab = {
       id: uid('s'),
       kind: 'sessions',
-      title: `Administração · ${this.conn(connId)?.name ?? ''}`,
+      title: tr(`Administração · ${this.conn(connId)?.name ?? ''}`, `Administration · ${this.conn(connId)?.name ?? ''}`),
       connId,
       view,
       schema,
@@ -697,7 +698,7 @@ class AppState {
       this.activeTabId = existing.id;
       return;
     }
-    const tab: SearchTab = { id: uid('b'), kind: 'search', title: `Busca · ${this.conn(connId)?.name ?? ''}`, connId, schema, mode };
+    const tab: SearchTab = { id: uid('b'), kind: 'search', title: tr(`Busca · ${this.conn(connId)?.name ?? ''}`, `Search · ${this.conn(connId)?.name ?? ''}`), connId, schema, mode };
     this.tabs.push(tab);
     this.activeTabId = tab.id;
   }
@@ -709,7 +710,7 @@ class AppState {
       this.activeTabId = open.id;
       return;
     }
-    const tab: DebugTab = { id: uid('d'), kind: 'debug', title: `Depurar ${name}`, connId, schema, name };
+    const tab: DebugTab = { id: uid('d'), kind: 'debug', title: tr(`Depurar ${name}`, `Debug ${name}`), connId, schema, name };
     this.tabs.push(tab);
     this.activeTabId = tab.id;
   }
@@ -720,7 +721,7 @@ class AppState {
     const tab: CompareTab = {
       id: uid('m'),
       kind: 'compare',
-      title: table ? `Comparar ${table}` : `Comparar ${schema}`,
+      title: table ? tr(`Comparar ${table}`, `Compare ${table}`) : tr(`Comparar ${schema}`, `Compare ${schema}`),
       connId,
       sourceSchema: schema,
       targetId: other?.id ?? connId,
@@ -753,7 +754,7 @@ class AppState {
 
   /** A new export task for a query, ready to be named and saved. */
   exportTask(connId: string, sql: string, schema: string | null, name: string): Task {
-    const safe = name.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'resultado';
+    const safe = name.replace(/[\\/:*?"<>|]+/g, '-').trim() || tr('resultado', 'result');
     return {
       id: '',
       name: name === 'resultado' ? '' : name,
@@ -773,7 +774,7 @@ class AppState {
       this.activeTabId = open.id;
       return;
     }
-    const tab: TasksTab = { id: uid('k'), kind: 'tasks', title: 'Tarefas', connId: '', draft, selected: null };
+    const tab: TasksTab = { id: uid('k'), kind: 'tasks', title: tr('Tarefas', 'Tasks'), connId: '', draft, selected: null };
     this.tabs.push(tab);
     this.activeTabId = tab.id;
     void this.loadTasks();
@@ -805,8 +806,8 @@ class AppState {
       const job = task?.job;
       const conns = [job?.export?.id, job?.backup?.id, job?.copy?.sourceId, job?.copy?.targetId].filter((x): x is string => !!x);
       for (const c of conns) {
-        if (scheduled && !this.servers[c] && this.needsPassword(c)) throw new Error(`${this.conn(c)?.name ?? 'Uma conexão'} pede a senha; conecte e a tarefa roda na próxima vez`);
-        if (!(await this.ensureConnected(c))) throw new Error(`Não deu para conectar em ${this.conn(c)?.name ?? 'uma conexão'}`);
+        if (scheduled && !this.servers[c] && this.needsPassword(c)) throw new Error(tr(`${this.conn(c)?.name ?? 'Uma conexão'} pede a senha; conecte e a tarefa roda na próxima vez`, `${this.conn(c)?.name ?? 'A connection'} asks for a password; connect and the task runs next time`));
+        if (!(await this.ensureConnected(c))) throw new Error(tr(`Não deu para conectar em ${this.conn(c)?.name ?? 'uma conexão'}`, `Couldn't connect to ${this.conn(c)?.name ?? 'a connection'}`));
       }
       const d = new Date();
       const pad = (n: number) => String(n).padStart(2, '0');
@@ -814,10 +815,10 @@ class AppState {
       const run = await rpc('runTask', { id, stamp, scheduled });
       const t = this.tasks.find((x) => x.id === id);
       if (t) t.runs = [run, ...t.runs].slice(0, 20);
-      if (!scheduled || !run.ok) this.notify(`${task?.name ?? 'Tarefa'}: ${run.message}`, run.ok ? 'ok' : 'error');
+      if (!scheduled || !run.ok) this.notify(`${task?.name ?? tr('Tarefa', 'Task')}: ${run.message}`, run.ok ? 'ok' : 'error');
       return run;
     } catch (e) {
-      this.notify(`${task?.name ?? 'Tarefa'}: ${String((e as Error).message ?? e)}`, 'error');
+      this.notify(`${task?.name ?? tr('Tarefa', 'Task')}: ${String((e as Error).message ?? e)}`, 'error');
       return null;
     } finally {
       this.taskRunning[id] = false;
@@ -845,7 +846,7 @@ class AppState {
       this.activeTabId = existing.id;
       return;
     }
-    const tab: ErTab = { id: uid('e'), kind: 'er', title: `Diagrama · ${schema}`, connId, schema, model: null, views: false, loading: true, error: null };
+    const tab: ErTab = { id: uid('e'), kind: 'er', title: tr(`Diagrama · ${schema}`, `Diagram · ${schema}`), connId, schema, model: null, views: false, loading: true, error: null };
     this.tabs.push(tab);
     this.activeTabId = tab.id;
     void this.loadDiagram(this.tabs.find((t) => t.id === tab.id) as ErTab);
@@ -855,7 +856,7 @@ class AppState {
     tab.loading = true;
     tab.error = null;
     try {
-      if (!(await this.ensureConnected(tab.connId))) throw new Error('Sem conexão');
+      if (!(await this.ensureConnected(tab.connId))) throw new Error(tr('Sem conexão', 'No connection'));
       tab.model = await rpc('erModel', { id: tab.connId, schema: tab.schema, views: tab.views });
     } catch (e) {
       tab.error = String((e as Error).message ?? e);
@@ -873,7 +874,7 @@ class AppState {
     const tab: DesignTab = {
       id: uid('d'),
       kind: 'design',
-      title: name ? `Estrutura · ${name}` : 'Nova tabela',
+      title: name ? tr(`Estrutura · ${name}`, `Structure · ${name}`) : tr('Nova tabela', 'New table'),
       connId,
       schema,
       original: name,
@@ -892,7 +893,7 @@ class AppState {
     tab.loading = true;
     tab.error = null;
     try {
-      if (!(await this.ensureConnected(tab.connId))) throw new Error('Sem conexão');
+      if (!(await this.ensureConnected(tab.connId))) throw new Error(tr('Sem conexão', 'No connection'));
       const design: TableDesign = tab.original
         ? await rpc('tableDesign', { id: tab.connId, schema: tab.schema, name: tab.original })
         : { schema: tab.schema, original: null, name: '', comment: null, columns: [], primaryKey: [], indexes: [], foreignKeys: [] };
@@ -911,11 +912,11 @@ class AppState {
     if (!t) return;
     if (t.kind === 'sql' && t.inTransaction) {
       this.confirm({
-        title: 'Transação aberta',
-        body: `${t.title} tem alterações que ainda não foram confirmadas. O que faço com elas antes de fechar?`,
+        title: tr('Transação aberta', 'Open transaction'),
+        body: tr(`${t.title} tem alterações que ainda não foram confirmadas. O que faço com elas antes de fechar?`, `${t.title} has changes that have not been committed yet. What should happen to them before closing?`),
         buttons: [
-          { label: 'Confirmar e fechar', tone: 'primary', action: async () => { if (await this.endTransaction(t, true)) this.closeTab(id); } },
-          { label: 'Desfazer e fechar', tone: 'danger', action: async () => { if (await this.endTransaction(t, false)) this.closeTab(id); } },
+          { label: tr('Confirmar e fechar', 'Commit and close'), tone: 'primary', action: async () => { if (await this.endTransaction(t, true)) this.closeTab(id); } },
+          { label: tr('Desfazer e fechar', 'Roll back and close'), tone: 'danger', action: async () => { if (await this.endTransaction(t, false)) this.closeTab(id); } },
         ],
       });
       return;
@@ -923,27 +924,27 @@ class AppState {
     if (t.kind === 'table' && editCount(t.edits) > 0) {
       const n = editCount(t.edits);
       this.confirm({
-        title: 'Alterações não salvas',
-        body: `${t.title} tem ${n} ${n === 1 ? 'alteração que não foi salva' : 'alterações que não foram salvas'} na grade.`,
-        buttons: [{ label: 'Descartar e fechar', tone: 'danger', action: () => this.closeTab(id) }],
+        title: tr('Alterações não salvas', 'Unsaved changes'),
+        body: tr(`${t.title} tem ${n} ${n === 1 ? 'alteração que não foi salva' : 'alterações que não foram salvas'} na grade.`, `${t.title} has ${n} ${n === 1 ? 'unsaved change' : 'unsaved changes'} in the grid.`),
+        buttons: [{ label: tr('Descartar e fechar', 'Discard and close'), tone: 'danger', action: () => this.closeTab(id) }],
       });
       return;
     }
     if (t.kind === 'design' && t.design && JSON.stringify(t.design) !== t.saved) {
       this.confirm({
-        title: 'Estrutura não salva',
-        body: `${t.title} tem mudanças na estrutura que não foram salvas.`,
-        buttons: [{ label: 'Descartar e fechar', tone: 'danger', action: () => this.closeTab(id) }],
+        title: tr('Estrutura não salva', 'Unsaved structure'),
+        body: tr(`${t.title} tem mudanças na estrutura que não foram salvas.`, `${t.title} has unsaved structure changes.`),
+        buttons: [{ label: tr('Descartar e fechar', 'Discard and close'), tone: 'danger', action: () => this.closeTab(id) }],
       });
       return;
     }
     if (t.kind === 'sql' && t.dirty && t.filePath) {
       this.confirm({
-        title: 'Arquivo não salvo',
-        body: `${t.title} tem mudanças que não foram salvas no arquivo.`,
+        title: tr('Arquivo não salvo', 'Unsaved file'),
+        body: tr(`${t.title} tem mudanças que não foram salvas no arquivo.`, `${t.title} has changes that were not saved to the file.`),
         buttons: [
-          { label: 'Salvar e fechar', tone: 'primary', action: async () => { if (await this.saveFile(t)) this.closeTab(id); } },
-          { label: 'Fechar sem salvar', tone: 'danger', action: () => this.closeTab(id) },
+          { label: tr('Salvar e fechar', 'Save and close'), tone: 'primary', action: async () => { if (await this.saveFile(t)) this.closeTab(id); } },
+          { label: tr('Fechar sem salvar', 'Close without saving'), tone: 'danger', action: () => this.closeTab(id) },
         ],
       });
       return;
@@ -1095,7 +1096,7 @@ class AppState {
     try {
       await rpc('endTransaction', { id: tab.connId, session: tab.id, commit });
       tab.inTransaction = false;
-      this.notify(commit ? 'Alterações confirmadas' : 'Alterações desfeitas', 'ok');
+      this.notify(commit ? tr('Alterações confirmadas', 'Changes committed') : tr('Alterações desfeitas', 'Changes rolled back'), 'ok');
       return true;
     } catch (e) {
       this.notify(String((e as Error).message ?? e), 'error');
@@ -1107,11 +1108,11 @@ class AppState {
   setManualCommit(tab: SqlTab, on: boolean) {
     if (!on && tab.inTransaction) {
       this.confirm({
-        title: 'Transação aberta',
-        body: 'Para voltar ao modo automático, escolha o que fazer com as alterações em andamento.',
+        title: tr('Transação aberta', 'Open transaction'),
+        body: tr('Para voltar ao modo automático, escolha o que fazer com as alterações em andamento.', 'To go back to automatic mode, choose what to do with the changes in progress.'),
         buttons: [
-          { label: 'Confirmar', tone: 'primary', action: async () => { if (await this.endTransaction(tab, true)) tab.manualCommit = false; } },
-          { label: 'Desfazer', tone: 'danger', action: async () => { if (await this.endTransaction(tab, false)) tab.manualCommit = false; } },
+          { label: tr('Confirmar', 'Commit'), tone: 'primary', action: async () => { if (await this.endTransaction(tab, true)) tab.manualCommit = false; } },
+          { label: tr('Desfazer', 'Roll back'), tone: 'danger', action: async () => { if (await this.endTransaction(tab, false)) tab.manualCommit = false; } },
         ],
       });
       return;
@@ -1175,7 +1176,7 @@ class AppState {
       tab.filePath = r.path;
       tab.title = r.name;
       tab.dirty = false;
-      this.notify(r.path ? `Salvo em ${r.path}` : `${r.name} baixado`, 'ok');
+      this.notify(r.path ? tr(`Salvo em ${r.path}`, `Saved to ${r.path}`) : tr(`${r.name} baixado`, `${r.name} downloaded`), 'ok');
       return true;
     } catch (e) {
       this.notify(String((e as Error).message ?? e), 'error');
@@ -1186,13 +1187,13 @@ class AppState {
   async cancel(tab: SqlTab) {
     try {
       await rpc('cancel', { id: tab.connId, session: tab.id });
-      this.notify('Pedido de cancelamento enviado');
+      this.notify(tr('Pedido de cancelamento enviado', 'Cancel request sent'));
     } catch (e) {
       this.notify(String((e as Error).message ?? e), 'error');
     }
   }
 
-  async exportResult(connId: string, rs: ResultSet, format: ExportFormat, name = 'resultado', schema?: string, table?: string) {
+  async exportResult(connId: string, rs: ResultSet, format: ExportFormat, name = tr('resultado', 'result'), schema?: string, table?: string) {
     try {
       const msg = await exportFile({ id: connId, sql: rs.statement, schema: schema ?? null, format, table: table ?? null }, name);
       if (msg) this.notify(msg, 'ok');
@@ -1388,7 +1389,7 @@ class AppState {
     const msg = chat.messages[chat.messages.length - 1];
     const r = await this.aiRun(connId, prompt, msg, { sessionId: chat.sessionId });
     // A conversation Claude Code no longer has starts over.
-    if (r.failed && chat.sessionId && (msg.events ?? []).some((e) => e.text.includes('Comece uma conversa nova'))) chat.sessionId = null;
+    if (r.failed && chat.sessionId && (msg.events ?? []).some((e) => e.text.includes(tr('Comece uma conversa nova', 'Start a new conversation')))) chat.sessionId = null;
     else chat.sessionId = r.sessionId;
     this.saveChats();
   }
@@ -1408,7 +1409,7 @@ class AppState {
   /** Asks about a failed statement straight away. */
   explainError(connId: string, sql: string, error: string) {
     this.toggleAi(true);
-    void this.askAi(connId, `Este comando deu erro:\n\n\`\`\`sql\n${sql.trim()}\n\`\`\`\n\nErro: ${error}\n\nO que está errado e como corrigir?`);
+    void this.askAi(connId, tr(`Este comando deu erro:\n\n\`\`\`sql\n${sql.trim()}\n\`\`\`\n\nErro: ${error}\n\nO que está errado e como corrigir?`, `This command gave an error:\n\n\`\`\`sql\n${sql.trim()}\n\`\`\`\n\nError: ${error}\n\nWhat is wrong and how do I fix it?`));
   }
 
   /** Puts SQL from the assistant into the active editor of that connection, or a new one. */
@@ -1533,9 +1534,9 @@ export const app = new AppState();
 
 export function formatCount(n: number | null | undefined) {
   if (n === null || n === undefined) return '';
-  if (n >= 1_000_000) return `${(n / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
-  if (n >= 10_000) return `${Math.round(n / 1000).toLocaleString('pt-BR')} mil`;
-  return n.toLocaleString('pt-BR');
+  if (n >= 1_000_000) return `${(n / 1_000_000).toLocaleString(locale, { maximumFractionDigits: 1 })} mi`;
+  if (n >= 10_000) return tr(`${Math.round(n / 1000).toLocaleString(locale)} mil`, `${Math.round(n / 1000).toLocaleString(locale)}K`);
+  return n.toLocaleString(locale);
 }
 
 export function formatBytes(n: number | null | undefined) {
@@ -1547,11 +1548,11 @@ export function formatBytes(n: number | null | undefined) {
     v /= 1024;
     i++;
   }
-  return `${v.toLocaleString('pt-BR', { maximumFractionDigits: v < 10 ? 1 : 0 })} ${u[i]}`;
+  return `${v.toLocaleString(locale, { maximumFractionDigits: v < 10 ? 1 : 0 })} ${u[i]}`;
 }
 
 export function formatMs(ms: number) {
   if (ms < 1) return '<1 ms';
   if (ms < 1000) return `${Math.round(ms)} ms`;
-  return `${(ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} s`;
+  return `${(ms / 1000).toLocaleString(locale, { maximumFractionDigits: 2 })} s`;
 }

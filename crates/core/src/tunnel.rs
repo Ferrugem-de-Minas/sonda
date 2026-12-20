@@ -47,7 +47,11 @@ impl client::Handler for Checker {
     ) -> Result<bool, Self::Error> {
         let PublicKeyOrCertificate::PublicKey { key, .. } = key else {
             *self.problem.lock().unwrap() = Some(
-                "O servidor SSH apresentou um certificado; só chaves comuns são aceitas.".into(),
+                crate::i18n::tr(
+                    "O servidor SSH apresentou um certificado; só chaves comuns são aceitas.",
+                    "The SSH server presented a certificate; only regular keys are accepted.",
+                )
+                .into(),
             );
             return Ok(false);
         };
@@ -55,16 +59,17 @@ impl client::Handler for Checker {
         *self.seen.lock().unwrap() = Some(fp.clone());
         if let Some(expected) = &self.expected {
             if *expected != fp {
-                *self.problem.lock().unwrap() = Some(format!(
-                    "A chave do servidor SSH mudou (era {expected}, agora é {fp}). Pode ser uma troca legítima ou alguém no meio do caminho. Se a troca for esperada, apague a chave salva em Editar conexão."
+                *self.problem.lock().unwrap() = Some(crate::trf!(
+                    "A chave do servidor SSH mudou (era {expected}, agora é {fp}). Pode ser uma troca legítima ou alguém no meio do caminho. Se a troca for esperada, apague a chave salva em Editar conexão.", "The SSH server key has changed (it was {expected}, now it is {fp}). It could be a legitimate change or someone in the middle. If the change is expected, delete the saved key in Edit connection."
                 ));
                 return Ok(false);
             }
         }
         match russh::keys::check_known_hosts(&self.host, self.port, key) {
             Err(russh::keys::Error::KeyChanged { .. }) => {
-                *self.problem.lock().unwrap() = Some(format!(
-                    "A chave do servidor SSH não confere com a do seu arquivo known_hosts ({fp})."
+                *self.problem.lock().unwrap() = Some(crate::trf!(
+                    "A chave do servidor SSH não confere com a do seu arquivo known_hosts ({fp}).",
+                    "The SSH server key doesn't match the one in your known_hosts file ({fp})."
                 ));
                 Ok(false)
             }
@@ -153,8 +158,12 @@ pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
     let mut handle = match tokio::time::timeout(Duration::from_secs(15), connect).await {
         Err(_) => {
             return Err(anyhow!(
-                "O servidor SSH {}:{ssh_port} não respondeu em 15 segundos.",
-                ssh.host
+                "{}",
+                crate::trf!(
+                    "O servidor SSH {}:{ssh_port} não respondeu em 15 segundos.",
+                    "The SSH server {}:{ssh_port} didn't respond within 15 seconds.",
+                    ssh.host
+                )
             ))
         }
         Ok(Err(e)) => {
@@ -162,8 +171,12 @@ pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
                 return Err(anyhow!(p));
             }
             return Err(anyhow!(
-                "Não consegui conectar ao SSH {}:{ssh_port}: {e}",
-                ssh.host
+                "{}",
+                crate::trf!(
+                    "Não consegui conectar ao SSH {}:{ssh_port}: {e}",
+                    "Couldn't connect to SSH {}:{ssh_port}: {e}",
+                    ssh.host
+                )
             ));
         }
         Ok(Ok(h)) => h,
@@ -187,9 +200,22 @@ pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
         )
         .map_err(|e| match e {
             russh::keys::Error::KeyIsEncrypted => {
-                anyhow!("A chave SSH tem senha; preencha a senha da chave.")
+                anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "A chave SSH tem senha; preencha a senha da chave.",
+                        "The SSH key has a password; fill in the key password."
+                    )
+                )
             }
-            e => anyhow!("Não consegui ler a chave SSH {}: {e}", path.display()),
+            e => anyhow!(
+                "{}",
+                crate::trf!(
+                    "Não consegui ler a chave SSH {}: {e}",
+                    "Couldn't read the SSH key {}: {e}",
+                    path.display()
+                )
+            ),
         })?;
         let hash = handle
             .best_supported_rsa_hash()
@@ -200,23 +226,27 @@ pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
         handle
             .authenticate_publickey(&user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
             .await
-            .context("autenticação SSH")?
+            .context(crate::i18n::tr("autenticação SSH", "SSH authentication"))?
             .success()
     } else {
         handle
             .authenticate_password(&user, ssh.password.clone().unwrap_or_default())
             .await
-            .context("autenticação SSH")?
+            .context(crate::i18n::tr("autenticação SSH", "SSH authentication"))?
             .success()
     };
     if !ok {
         return Err(anyhow!(
-            "O servidor SSH recusou o usuário {user} com {}.",
-            if key_file.is_some() {
-                "essa chave"
-            } else {
-                "essa senha"
-            }
+            "{}",
+            crate::trf!(
+                "O servidor SSH recusou o usuário {user} com {}.",
+                "The SSH server refused the user {user} with {}.",
+                if key_file.is_some() {
+                    crate::i18n::tr("essa chave", "this key")
+                } else {
+                    crate::i18n::tr("essa senha", "this password")
+                }
+            )
         ));
     }
 

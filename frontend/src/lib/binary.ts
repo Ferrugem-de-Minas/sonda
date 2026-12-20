@@ -1,3 +1,4 @@
+import { locale, tr } from './i18n';
 import { hexBytes } from './geo';
 
 /** The bytes of a binary cell, whichever way the driver spelled them. */
@@ -40,7 +41,7 @@ export function fileKind(b: Uint8Array): { label: string; ext: string; mime: str
   if (starts(b, [0x25, 0x50, 0x44, 0x46])) return { label: 'PDF', ext: 'pdf', mime: 'application/pdf' };
   if (starts(b, [0x50, 0x4b, 0x03, 0x04])) return { label: 'ZIP', ext: 'zip', mime: 'application/zip' };
   if (starts(b, [0x1f, 0x8b])) return { label: 'GZIP', ext: 'gz', mime: 'application/gzip' };
-  return { label: 'binário', ext: 'bin', mime: 'application/octet-stream' };
+  return { label: tr('binário', 'binary'), ext: 'bin', mime: 'application/octet-stream' };
 }
 
 export function dataUrl(b: Uint8Array, mime: string): string {
@@ -51,8 +52,8 @@ export function dataUrl(b: Uint8Array, mime: string): string {
 
 export function byteSize(n: number): string {
   if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} KB`;
-  return `${(n / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
+  if (n < 1024 * 1024) return `${(n / 1024).toLocaleString(locale, { maximumFractionDigits: 1 })} KB`;
+  return `${(n / 1024 / 1024).toLocaleString(locale, { maximumFractionDigits: 1 })} MB`;
 }
 
 /** Offset, 16 bytes in hex and the printable characters, one line each. */

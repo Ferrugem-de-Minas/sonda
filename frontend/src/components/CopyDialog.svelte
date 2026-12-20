@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   import { app } from '../lib/state.svelte';
   import { rpc } from '../lib/api';
   import type { CopyTableResult } from '../lib/generated/CopyTableResult';
@@ -99,7 +100,7 @@
         if (t.kind === 'table' && t.connId === targetId && t.schema === targetSchema && ok.some((r) => r.table === t.name)) void app.refreshTable(t);
       }
       if (ok.length === results.length) {
-        app.notify(`${ok.length === 1 ? '1 tabela copiada' : `${ok.length} tabelas copiadas`}, ${rows.toLocaleString('pt-BR')} linhas`, 'ok');
+        app.notify(tr(`${ok.length === 1 ? '1 tabela copiada' : `${ok.length} tabelas copiadas`}, ${rows.toLocaleString(locale)} linhas`, `${ok.length === 1 ? '1 table copied' : `${ok.length} tables copied`}, ${rows.toLocaleString(locale)} rows`), 'ok');
       }
     } catch (e) {
       error = String((e as Error).message ?? e);
@@ -113,9 +114,9 @@
   }
 
   const MODES: { id: CopyMode; title: string; text: string }[] = [
-    { id: 'create', title: 'Criar tabela', text: 'Cria a tabela no destino e copia as linhas' },
-    { id: 'append', title: 'Adicionar linhas', text: 'A tabela já existe; as linhas dela ficam' },
-    { id: 'replace', title: 'Substituir linhas', text: 'A tabela já existe; apaga as linhas dela antes' },
+    { id: 'create', title: tr('Criar tabela', 'Create table'), text: tr('Cria a tabela no destino e copia as linhas', 'Creates the table at the target and copies the rows') },
+    { id: 'append', title: tr('Adicionar linhas', 'Add rows'), text: tr('A tabela já existe; as linhas dela ficam', 'The table already exists; its rows stay') },
+    { id: 'replace', title: tr('Substituir linhas', 'Replace rows'), text: tr('A tabela já existe; apaga as linhas dela antes', 'The table already exists; deletes its rows first') },
   ];
   const DRIVER: Record<string, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', sqlite: 'SQLite', clickhouse: 'ClickHouse' };
 </script>
@@ -125,8 +126,8 @@
 <div class="modal-backdrop" role="presentation" onclick={() => !running && close()}></div>
 <div class="modal cp" role="dialog" aria-modal="true" aria-labelledby="cptitle" style:--w="900px">
   <header>
-    <h2 id="cptitle"><Icon name="copy" size={16} /> Copiar tabelas</h2>
-    <button class="btn icon ghost sm x" aria-label="Fechar" onclick={close} disabled={running}><Icon name="close" size={14} /></button>
+    <h2 id="cptitle"><Icon name="copy" size={16} /> {tr('Copiar tabelas', 'Copy tables')}</h2>
+    <button class="btn icon ghost sm x" aria-label={tr('Fechar', 'Close')} onclick={close} disabled={running}><Icon name="close" size={14} /></button>
   </header>
 
   {#if results}
@@ -139,26 +140,26 @@
             {#if r.result.error}
               <span class="msg">
                 {r.result.error.message}
-                {#if r.result.partial}<em>{r.result.rows.toLocaleString('pt-BR')} linhas ficaram gravadas.</em>{:else}<em>Nada foi gravado nessa tabela.</em>{/if}
+                {#if r.result.partial}<em>{r.result.rows.toLocaleString(locale)} {tr('linhas ficaram gravadas.', 'rows were saved.')}</em>{:else}<em>{tr('Nada foi gravado nessa tabela.', 'Nothing was saved in this table.')}</em>{/if}
               </span>
             {:else}
-              <span class="msg">{r.result.rows.toLocaleString('pt-BR')} linhas{r.result.created ? ', tabela criada' : ''}</span>
+              <span class="msg">{r.result.rows.toLocaleString(locale)} {tr('linhas', 'rows')}{r.result.created ? tr(', tabela criada', ', table created') : ''}</span>
             {/if}
           </li>
         {/each}
       </ul>
     </div>
     <footer>
-      <span class="small muted">Em {app.conn(targetId)?.name} · {targetSchema}</span>
-      <button class="btn primary" onclick={close}>Fechar</button>
+      <span class="small muted">{tr('Em', 'In')} {app.conn(targetId)?.name} · {targetSchema}</span>
+      <button class="btn primary" onclick={close}>{tr('Fechar', 'Close')}</button>
     </footer>
   {:else}
     <div class="cols">
       <section class="src">
-        <h3>De <span class="count">{source?.name} · {schema}</span></h3>
+        <h3>{tr('De', 'From')} <span class="count">{source?.name} · {schema}</span></h3>
         <div class="search">
           <Icon name="search" size={13} />
-          <input class="input" bind:value={filter} placeholder="Filtrar tabelas" spellcheck="false" />
+          <input class="input" bind:value={filter} placeholder={tr('Filtrar tabelas', 'Filter tables')} spellcheck="false" />
         </div>
         <div class="list scroll-thin">
           {#each shown as o (o.name)}
@@ -166,41 +167,41 @@
               <input type="checkbox" bind:checked={picked[o.name]} />
               <Icon name={o.kind === 'view' || o.kind === 'matview' ? o.kind : 'table'} size={13} />
               <span class="mono">{o.name}</span>
-              {#if o.rowEstimate != null}<span class="rows">{o.rowEstimate.toLocaleString('pt-BR')}</span>{/if}
+              {#if o.rowEstimate != null}<span class="rows">{o.rowEstimate.toLocaleString(locale)}</span>{/if}
             </label>
           {:else}
-            <p class="muted small pad">{Array.isArray(app.objects[`${connId}|${schema}`]) ? 'Nenhuma tabela.' : 'Carregando…'}</p>
+            <p class="muted small pad">{Array.isArray(app.objects[`${connId}|${schema}`]) ? tr('Nenhuma tabela.', 'No tables.') : tr('Carregando…', 'Loading…')}</p>
           {/each}
         </div>
         <div class="listfoot">
-          <span>{chosen.length} {chosen.length === 1 ? 'escolhida' : 'escolhidas'}</span>
-          <button class="btn ghost sm" onclick={() => shown.forEach((o) => (picked[o.name] = true))}>Todas</button>
-          <button class="btn ghost sm" onclick={() => (picked = {})}>Nenhuma</button>
+          <span>{chosen.length} {chosen.length === 1 ? tr('escolhida', 'selected') : tr('escolhidas', 'selected')}</span>
+          <button class="btn ghost sm" onclick={() => shown.forEach((o) => (picked[o.name] = true))}>{tr('Todas', 'All')}</button>
+          <button class="btn ghost sm" onclick={() => (picked = {})}>{tr('Nenhuma', 'None')}</button>
         </div>
       </section>
 
       <section class="dst">
-        <h3>Para</h3>
+        <h3>{tr('Para', 'To')}</h3>
         <div class="row2">
           <label>
-            <span>Conexão</span>
+            <span>{tr('Conexão', 'Connection')}</span>
             <select class="input" value={targetId} onchange={(e) => chooseTarget((e.target as HTMLSelectElement).value)}>
-              <option value="">Escolha…</option>
+              <option value="">{tr('Escolha…', 'Choose…')}</option>
               {#each targets as c (c.id)}
                 <option value={c.id}>{c.name} · {DRIVER[c.driver] ?? c.driver}</option>
               {/each}
             </select>
           </label>
           <label>
-            <span>Esquema</span>
+            <span>{tr('Esquema', 'Schema')}</span>
             <select class="input" bind:value={targetSchema} disabled={!targetId || connecting}>
-              {#if connecting}<option value="">Conectando…</option>{/if}
+              {#if connecting}<option value="">{tr('Conectando…', 'Connecting…')}</option>{/if}
               {#each targetSchemas as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
             </select>
           </label>
         </div>
 
-        <div class="modes" role="radiogroup" aria-label="Como copiar">
+        <div class="modes" role="radiogroup" aria-label={tr('Como copiar', 'How to copy')}>
           {#each MODES as m (m.id)}
             <button class="mode" class:on={mode === m.id} role="radio" aria-checked={mode === m.id} onclick={() => (mode = m.id)}>
               <strong>{m.title}</strong><span>{m.text}</span>
@@ -210,11 +211,11 @@
 
         <p class="keep">
           <Icon name="info" size={13} />
-          <span>Copia colunas, chave primária, índices simples e dados. Chaves estrangeiras, gatilhos e numeração automática ficam de fora.</span>
+          <span>{tr('Copia colunas, chave primária, índices simples e dados. Chaves estrangeiras, gatilhos e numeração automática ficam de fora.', 'Copies columns, the primary key, simple indexes and data. Foreign keys, triggers and automatic numbering are left out.')}</span>
         </p>
 
         {#if same}
-          <p class="warn"><Icon name="warn" size={13} />Escolha um destino diferente da origem.</p>
+          <p class="warn"><Icon name="warn" size={13} />{tr('Escolha um destino diferente da origem.', 'Choose a target different from the source.')}</p>
         {:else if previewProblems.length}
           {#each previewProblems as p (p.table)}
             <p class="warn"><Icon name="warn" size={13} /><span><b class="mono">{p.table}</b>: {p.result.error?.message}</span></p>
@@ -227,7 +228,7 @@
 
         {#if preview && preview.length}
           <button class="btn ghost sm sqlbtn" onclick={() => (showSql = !showSql)}>
-            <Icon name="sql" size={13} />{showSql ? 'Esconder o SQL' : 'Ver o SQL'}
+            <Icon name="sql" size={13} />{showSql ? tr('Esconder o SQL', 'Hide the SQL') : tr('Ver o SQL', 'See the SQL')}
           </button>
           {#if showSql}
             <pre class="sql scroll-thin">{preview.map((p) => `-- ${p.table}\n${p.result.statements.join(';\n')};`).join('\n\n')}</pre>
@@ -238,17 +239,17 @@
 
     <footer>
       <span class="small muted">
-        {#if app.conn(targetId)?.driver === 'clickhouse'}O ClickHouse não desfaz: se der erro no meio, as linhas anteriores ficam.{:else}Cada tabela vai numa transação.{/if}
+        {#if app.conn(targetId)?.driver === 'clickhouse'}{tr('O ClickHouse não desfaz: se der erro no meio, as linhas anteriores ficam.', "ClickHouse can't undo: if there is an error midway, the earlier rows stay.")}{:else}{tr('Cada tabela vai numa transação.', 'Each table runs in its own transaction.')}{/if}
       </span>
-      <button class="btn ghost" onclick={close} disabled={running}>Cancelar</button>
+      <button class="btn ghost" onclick={close} disabled={running}>{tr('Cancelar', 'Cancel')}</button>
       <button
         class="btn"
         disabled={!ready || running}
-        title="Guarda esta cópia para rodar de novo em Tarefas"
+        title={tr('Guarda esta cópia para rodar de novo em Tarefas', 'Saves this copy to run again from Tasks')}
         onclick={() => {
           const draft = {
             id: '',
-            name: `Copiar para ${app.conn(targetId)?.name ?? 'outra conexão'}`,
+            name: tr(`Copiar para ${app.conn(targetId)?.name ?? 'outra conexão'}`, `Copy to ${app.conn(targetId)?.name ?? 'another connection'}`),
             job: { export: null, backup: null, copy: { sourceId: connId, sourceSchema: schema, tables: [...chosen], targetId, targetSchema, mode: mode === 'create' ? ('replace' as CopyMode) : mode, dryRun: false } },
             folder: '',
             fileName: '',
@@ -257,9 +258,9 @@
           };
           close();
           app.openTasks(draft);
-        }}><Icon name="event" size={13} />Salvar como tarefa</button>
+        }}><Icon name="event" size={13} />{tr('Salvar como tarefa', 'Save as task')}</button>
       <button class="btn primary" onclick={run} disabled={!ready || running || previewProblems.length > 0}>
-        {#if running}<span class="spin"></span>Copiando…{:else}<Icon name="copy" size={13} />Copiar {chosen.length === 1 ? '1 tabela' : `${chosen.length} tabelas`}{/if}
+        {#if running}<span class="spin"></span>{tr('Copiando…', 'Copying…')}{:else}<Icon name="copy" size={13} />{tr('Copiar', 'Copy')} {chosen.length === 1 ? tr('1 tabela', '1 table') : tr(`${chosen.length} tabelas`, `${chosen.length} tables`)}{/if}
       </button>
     </footer>
   {/if}

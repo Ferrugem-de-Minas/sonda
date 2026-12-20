@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { locale, tr } from '../lib/i18n';
   // Upper-case type names (INT8, VARCHAR) read better in lower case; mixed-case
   // ones (ClickHouse's UInt64, DateTime64(3, 'America/Sao_Paulo')) keep theirs.
   const showType = (t: string) => (t === t.toUpperCase() ? t.toLowerCase() : t);
@@ -20,7 +21,7 @@
     truncated = false,
     loading = false,
     onLoadMore,
-    emptyText = 'Nenhuma linha',
+    emptyText = tr('Nenhuma linha', 'No rows'),
     dialect = 'postgres',
     tableName,
     sortState = null,
@@ -163,7 +164,7 @@
         nb = Number(b);
       if (!isNaN(na) && !isNaN(nb)) return na - nb;
     }
-    return String(a).localeCompare(String(b), 'pt-BR', { numeric: true });
+    return String(a).localeCompare(String(b), locale, { numeric: true });
   }
 
   const NULL_KEY = '\u0000NULL';
@@ -276,12 +277,12 @@
     setTimeout(() => (copied = null), 1300);
   }
 
-  async function writeClipboard(text: string, label = 'Copiado') {
+  async function writeClipboard(text: string, label = tr('Copiado', 'Copied')) {
     try {
       await navigator.clipboard.writeText(text);
       flash(label);
     } catch {
-      flash('A área de transferência está bloqueada');
+      flash(tr('A área de transferência está bloqueada', 'The clipboard is blocked'));
     }
   }
 
@@ -313,7 +314,7 @@
     const cols = pick.map((i) => columns[i]);
     const data: Cell[][] = [];
     for (let r = g.r1; r <= g.r2; r++) data.push(pick.map((i) => rows[order[r]][i]));
-    await writeClipboard(formatRows(format, cols, data, dialect, tableName), `Copiado como ${FORMAT_LABEL[format]}`);
+    await writeClipboard(formatRows(format, cols, data, dialect, tableName), tr(`Copiado como ${FORMAT_LABEL[format]}`, `Copied as ${FORMAT_LABEL[format]}`));
   }
 
   function ensureVisible(r: number) {
@@ -475,40 +476,40 @@
     const v = rows[order[r]][ci];
     const col = columns[ci];
     const items: (MenuItem | '-')[] = [
-      { label: 'Copiar', icon: 'copy', hint: 'Ctrl+C', action: () => void copy() },
-      { label: 'Copiar como CSV', action: () => void copyAs('csv') },
-      { label: 'Copiar como JSON', action: () => void copyAs('json') },
-      { label: 'Copiar como SQL INSERT', action: () => void copyAs('sql') },
-      { label: 'Copiar como Markdown', action: () => void copyAs('markdown') },
+      { label: tr('Copiar', 'Copy'), icon: 'copy', hint: 'Ctrl+C', action: () => void copy() },
+      { label: tr('Copiar como CSV', 'Copy as CSV'), action: () => void copyAs('csv') },
+      { label: tr('Copiar como JSON', 'Copy as JSON'), action: () => void copyAs('json') },
+      { label: tr('Copiar como SQL INSERT', 'Copy as SQL INSERT'), action: () => void copyAs('sql') },
+      { label: tr('Copiar como Markdown', 'Copy as Markdown'), action: () => void copyAs('markdown') },
       '-',
       { label: viewLabel(v, col), icon: viewIcon(v, col), hint: editable ? 'Shift+Enter' : 'Enter', action: () => (viewer = { r, c }) },
-      { label: recordView ? 'Ver como grade' : 'Ver como registro', icon: 'record', action: () => (recordView = !recordView) },
+      { label: recordView ? tr('Ver como grade', 'View as grid') : tr('Ver como registro', 'View as record'), icon: 'record', action: () => (recordView = !recordView) },
     ];
-    items.push({ label: groupBy.includes(ci) ? `Tirar ${col.name} do agrupamento` : `Agrupar por ${col.name}`, icon: 'group', action: () => toggleGroup(ci) });
+    items.push({ label: groupBy.includes(ci) ? tr(`Tirar ${col.name} do agrupamento`, `Remove ${col.name} from grouping`) : tr(`Agrupar por ${col.name}`, `Group by ${col.name}`), icon: 'group', action: () => toggleGroup(ci) });
     if (onFilter && col.kind !== 'binary') {
       items.push('-');
       if (v === null) {
-        items.push({ label: `Filtrar ${col.name} IS NULL`, icon: 'filter', action: () => onFilter(ci, 'null', v) });
+        items.push({ label: tr(`Filtrar ${col.name} IS NULL`, `Filter ${col.name} IS NULL`), icon: 'filter', action: () => onFilter(ci, 'null', v) });
         items.push({ label: `Filtrar ${col.name} IS NOT NULL`, icon: 'filter', action: () => onFilter(ci, 'notnull', v) });
       } else {
-        items.push({ label: `Filtrar ${col.name} = ${short(v)}`, icon: 'filter', action: () => onFilter(ci, '=', v) });
-        items.push({ label: `Filtrar ${col.name} <> ${short(v)}`, icon: 'filter', action: () => onFilter(ci, '<>', v) });
+        items.push({ label: tr(`Filtrar ${col.name} = ${short(v)}`, `Filter ${col.name} = ${short(v)}`), icon: 'filter', action: () => onFilter(ci, '=', v) });
+        items.push({ label: tr(`Filtrar ${col.name} <> ${short(v)}`, `Filter ${col.name} <> ${short(v)}`), icon: 'filter', action: () => onFilter(ci, '<>', v) });
       }
     }
     if (onFollowKey && keyColumns[ci] && v !== null) {
-      items.push({ label: `Abrir ${keyColumns[ci]}`, icon: 'link', action: () => onFollowKey(ci, v) });
+      items.push({ label: tr(`Abrir ${keyColumns[ci]}`, `Open ${keyColumns[ci]}`), icon: 'link', action: () => onFollowKey(ci, v) });
     }
     if (editable) {
       const sel = selectedRows();
       const deleted = sel.length > 0 && sel.every((x) => rowMarks[x] === 'del');
       items.push('-');
-      if (canEdit(r, c)) items.push({ label: 'Editar célula', icon: 'edit', hint: 'F2', action: () => void startEdit(r, c) });
-      items.push({ label: 'Definir como NULL', action: setNull });
-      if (onAddRow) items.push({ label: 'Nova linha', icon: 'plus', action: onAddRow });
-      if (onDuplicateRows) items.push({ label: sel.length > 1 ? `Duplicar ${sel.length} linhas` : 'Duplicar linha', action: () => onDuplicateRows(sel) });
+      if (canEdit(r, c)) items.push({ label: tr('Editar célula', 'Edit cell'), icon: 'edit', hint: 'F2', action: () => void startEdit(r, c) });
+      items.push({ label: tr('Definir como NULL', 'Set to NULL'), action: setNull });
+      if (onAddRow) items.push({ label: tr('Nova linha', 'New row'), icon: 'plus', action: onAddRow });
+      if (onDuplicateRows) items.push({ label: sel.length > 1 ? tr(`Duplicar ${sel.length} linhas`, `Duplicate ${sel.length} rows`) : tr('Duplicar linha', 'Duplicate row'), action: () => onDuplicateRows(sel) });
       if (onDeleteRows)
         items.push({
-          label: deleted ? (sel.length > 1 ? `Restaurar ${sel.length} linhas` : 'Restaurar linha') : sel.length > 1 ? `Excluir ${sel.length} linhas` : 'Excluir linha',
+          label: deleted ? (sel.length > 1 ? tr(`Restaurar ${sel.length} linhas`, `Restore ${sel.length} rows`) : tr('Restaurar linha', 'Restore row')) : sel.length > 1 ? tr(`Excluir ${sel.length} linhas`, `Delete ${sel.length} rows`) : tr('Excluir linha', 'Delete row'),
           icon: deleted ? 'undo' : 'trash',
           hint: 'Del',
           danger: !deleted,
@@ -535,10 +536,10 @@
   });
 
   function viewLabel(v: Cell, col: ColumnInfo) {
-    if (v !== null && parseGeometry(v, col.typeName)) return 'Ver no mapa';
-    if (col.kind === 'json') return 'Ver JSON';
-    if (col.kind === 'binary') return 'Ver conteúdo';
-    return 'Ver valor';
+    if (v !== null && parseGeometry(v, col.typeName)) return tr('Ver no mapa', 'View on map');
+    if (col.kind === 'json') return tr('Ver JSON', 'View JSON');
+    if (col.kind === 'binary') return tr('Ver conteúdo', 'View content');
+    return tr('Ver valor', 'View value');
   }
   function viewIcon(v: Cell, col: ColumnInfo) {
     if (v !== null && parseGeometry(v, col.typeName)) return 'map';
@@ -600,11 +601,11 @@
         if (row[sc] !== null && !Number.isNaN(n)) g.sum += n;
       }
     }
-    return [...m.values()].sort((a, b) => b.count - a.count || String(a.values[0]).localeCompare(String(b.values[0]), 'pt-BR', { numeric: true }));
+    return [...m.values()].sort((a, b) => b.count - a.count || String(a.values[0]).localeCompare(String(b.values[0]), locale, { numeric: true }));
   });
   const groupMax = $derived(groups.length ? groups[0].count : 1);
   const numericCols = $derived(columns.map((c, i) => ({ c, i })).filter((x) => x.c.kind === 'number'));
-  const fmtNum = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  const fmtNum = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: 2 });
   const showCell = (v: Cell) => (v === null ? 'NULL' : v === '' ? '(vazio)' : String(v));
 
   function openHeadMenu(e: MouseEvent, ci: number) {
@@ -612,17 +613,17 @@
     const col = columns[ci];
     const d = vis.indexOf(ci);
     const items: (MenuItem | '-')[] = [
-      { label: 'Ordenar crescente', action: () => setSort(ci, 1) },
-      { label: 'Ordenar decrescente', action: () => setSort(ci, -1) },
+      { label: tr('Ordenar crescente', 'Sort ascending'), action: () => setSort(ci, 1) },
+      { label: tr('Ordenar decrescente', 'Sort descending'), action: () => setSort(ci, -1) },
       '-',
-      { label: frozen === d + 1 ? 'Soltar colunas fixas' : d === 0 ? `Fixar ${col.name} à esquerda` : `Fixar até ${col.name}`, icon: 'pin', action: () => freezeTo(ci) },
-      { label: groupBy.includes(ci) ? 'Tirar do agrupamento' : `Agrupar por ${col.name}`, icon: 'group', action: () => toggleGroup(ci) },
-      { label: 'Ajustar largura', icon: 'fit', action: () => autoFit(ci) },
+      { label: frozen === d + 1 ? tr('Soltar colunas fixas', 'Unpin columns') : d === 0 ? tr(`Fixar ${col.name} à esquerda`, `Pin ${col.name} to the left`) : tr(`Fixar até ${col.name}`, `Pin up to ${col.name}`), icon: 'pin', action: () => freezeTo(ci) },
+      { label: groupBy.includes(ci) ? tr('Tirar do agrupamento', 'Remove from grouping') : tr(`Agrupar por ${col.name}`, `Group by ${col.name}`), icon: 'group', action: () => toggleGroup(ci) },
+      { label: tr('Ajustar largura', 'Fit width'), icon: 'fit', action: () => autoFit(ci) },
       '-',
-      ...(vis.length > 1 ? [{ label: `Ocultar ${col.name}`, icon: 'eye-off', action: () => hideColumn(ci) }] : []),
-      { label: 'Escolher colunas…', icon: 'columns', action: () => (colsOpen = true) },
+      ...(vis.length > 1 ? [{ label: tr(`Ocultar ${col.name}`, `Hide ${col.name}`), icon: 'eye-off', action: () => hideColumn(ci) }] : []),
+      { label: tr('Escolher colunas…', 'Choose columns…'), icon: 'columns', action: () => (colsOpen = true) },
     ];
-    if (vis.length < columns.length) items.push({ label: `Mostrar todas (${columns.length - vis.length} ocultas)`, icon: 'eye', action: showAll });
+    if (vis.length < columns.length) items.push({ label: tr(`Mostrar todas (${columns.length - vis.length} ocultas)`, `Show all (${columns.length - vis.length} hidden)`), icon: 'eye', action: showAll });
     menu = { x: e.clientX, y: e.clientY, items };
   }
   function setSort(i: number, dir: 1 | -1) {
@@ -696,14 +697,14 @@
     {@const row = rows[order[recordRow]] ?? []}
     {@const mark = rowMarks[order[recordRow]]}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-    <div class="record scroll-thin" tabindex="0" role="region" aria-label="Registro" onkeydown={recordKey}>
+    <div class="record scroll-thin" tabindex="0" role="region" aria-label={tr('Registro', 'Record')} onkeydown={recordKey}>
       <header class="rechead">
-        <button class="btn sm icon ghost" aria-label="Registro anterior" disabled={recordRow === 0} onclick={() => moveRecord(-1)}><Icon name="chevron-left" size={14} /></button>
-        <span>Registro <b>{total ? recordRow + 1 : 0}</b> de {total.toLocaleString('pt-BR')}{truncated ? '+' : ''}</span>
-        <button class="btn sm icon ghost" aria-label="Próximo registro" disabled={recordRow >= total - 1} onclick={() => moveRecord(1)}><Icon name="chevron-right" size={14} /></button>
-        {#if mark === 'new'}<span class="badge new">nova</span>{:else if mark === 'del'}<span class="badge del">será excluída</span>{/if}
+        <button class="btn sm icon ghost" aria-label={tr('Registro anterior', 'Previous record')} disabled={recordRow === 0} onclick={() => moveRecord(-1)}><Icon name="chevron-left" size={14} /></button>
+        <span>{tr('Registro', 'Record')} <b>{total ? recordRow + 1 : 0}</b> {tr('de', 'of')} {total.toLocaleString(locale)}{truncated ? '+' : ''}</span>
+        <button class="btn sm icon ghost" aria-label={tr('Próximo registro', 'Next record')} disabled={recordRow >= total - 1} onclick={() => moveRecord(1)}><Icon name="chevron-right" size={14} /></button>
+        {#if mark === 'new'}<span class="badge new">{tr('nova', 'new')}</span>{:else if mark === 'del'}<span class="badge del">{tr('será excluída', 'will be deleted')}</span>{/if}
         <span class="grow"></span>
-        <button class="btn sm ghost" onclick={() => (recordView = false)}><Icon name="table" size={13} />Ver como grade</button>
+        <button class="btn sm ghost" onclick={() => (recordView = false)}><Icon name="table" size={13} />{tr('Ver como grade', 'View as grid')}</button>
       </header>
       <dl>
         {#each vis as ci (ci)}
@@ -737,8 +738,8 @@
       {@const g = groups.find((x) => x.key === groupPick)}
       <div class="gchip">
         <Icon name="group" size={13} />
-        <span>Só o grupo <b class="mono">{g ? g.values.map(showCell).join(' · ') : '—'}</b>: {total.toLocaleString('pt-BR')} {total === 1 ? 'linha' : 'linhas'}</span>
-        <button class="btn sm ghost" onclick={() => pickGroup(null)}><Icon name="close" size={12} />Ver todas</button>
+        <span>{tr('Só o grupo', 'Only the group')} <b class="mono">{g ? g.values.map(showCell).join(' · ') : '—'}</b>: {total.toLocaleString(locale)} {total === 1 ? tr('linha', 'row') : tr('linhas', 'rows')}</span>
+        <button class="btn sm ghost" onclick={() => pickGroup(null)}><Icon name="close" size={12} />{tr('Ver todas', 'See all')}</button>
       </div>
     {/if}
     <div
@@ -755,7 +756,7 @@
       <div class="canvas" style:height="{HEAD_H + total * ROW_H}px" style:width="{fullW}px">
         <div class="head" style:grid-template-columns={templ} style:width="{fullW}px">
           <div class="hcell num">
-            <button class="corner" class:on={colsOpen || vis.length < columns.length} title="Escolher colunas{vis.length < columns.length ? ` (${columns.length - vis.length} ocultas)` : ''}" aria-label="Escolher colunas" aria-expanded={colsOpen} onclick={() => (colsOpen = !colsOpen)}>
+            <button class="corner" class:on={colsOpen || vis.length < columns.length} title={tr(`Escolher colunas${vis.length < columns.length ? ` (${columns.length - vis.length} ocultas)` : ''}`, `Choose columns${vis.length < columns.length ? ` (${columns.length - vis.length} hidden)` : ''}`)} aria-label={tr('Escolher colunas', 'Choose columns')} aria-expanded={colsOpen} onclick={() => (colsOpen = !colsOpen)}>
               <Icon name="columns" size={13} />{#if vis.length < columns.length}<span class="hid">{columns.length - vis.length}</span>{/if}
             </button>
           </div>
@@ -770,7 +771,7 @@
               style:left={d < frozen ? `${lefts[d]}px` : null}
               role="columnheader"
               tabindex="-1"
-              title="{c.name} · {c.typeName}{onSort ? ' · clique para ordenar no banco' : ''} · botão direito para mais"
+              title={tr(`${c.name} · ${c.typeName}${onSort ? ' · clique para ordenar no banco' : ''} · botão direito para mais`, `${c.name} · ${c.typeName}${onSort ? ' · click to sort in the database' : ''} · right-click for more`)}
               oncontextmenu={(e) => openHeadMenu(e, ci)}
             >
               <button class="hbtn" onclick={() => toggleSort(ci)} ondblclick={() => clickHeader(ci)}>
@@ -813,7 +814,7 @@
                   oncontextmenu={(e) => openMenu(e, r, d)}
                   ondblclick={() => (canEdit(r, d) ? startEdit(r, d) : (viewer = { r, c: d }))}
                 >
-                  {defaults?.has(`${di}:${ci}`) ? 'padrão' : display(v, c.kind)}
+                  {defaults?.has(`${di}:${ci}`) ? tr('padrão', 'default') : display(v, c.kind)}
                 </div>
               {/each}
             </div>
@@ -830,25 +831,25 @@
             spellcheck="false"
             onkeydown={editorKey}
             onblur={commitEdit}
-            aria-label="Editar {columns[vis[editing.c]].name}"
+            aria-label={tr(`Editar ${columns[vis[editing.c]].name}`, `Edit ${columns[vis[editing.c]].name}`)}
           ></textarea>
         {/if}
       </div>
     </div>
     {#if total === 0}
-      <div class="empty over">{groupPick !== null ? 'Nenhuma linha neste grupo' : emptyText}</div>
+      <div class="empty over">{groupPick !== null ? tr('Nenhuma linha neste grupo', 'No rows in this group') : emptyText}</div>
     {/if}
     {#if colsOpen}
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
       <div class="cols-back" onclick={() => (colsOpen = false)}></div>
-      <div class="cols" role="dialog" aria-label="Colunas">
+      <div class="cols" role="dialog" aria-label={tr('Colunas', 'Columns')}>
         <header>
-          <b>Colunas</b>
-          <span class="muted">{vis.length} de {columns.length} à mostra</span>
+          <b>{tr('Colunas', 'Columns')}</b>
+          <span class="muted">{vis.length} {tr('de', 'of')} {columns.length} {tr('à mostra', 'shown')}</span>
           <span class="grow"></span>
-          <button class="btn sm icon ghost" aria-label="Fechar" onclick={() => (colsOpen = false)}><Icon name="close" size={13} /></button>
+          <button class="btn sm icon ghost" aria-label={tr('Fechar', 'Close')} onclick={() => (colsOpen = false)}><Icon name="close" size={13} /></button>
         </header>
-        {#if columns.length > 8}<input class="input sm" placeholder="Achar coluna…" bind:value={colsFilter} aria-label="Achar coluna" />{/if}
+        {#if columns.length > 8}<input class="input sm" placeholder={tr('Achar coluna…', 'Find column…')} bind:value={colsFilter} aria-label={tr('Achar coluna', 'Find column')} />{/if}
         <ul class="scroll-thin">
           {#each columns as c, ci (ci)}
             {#if !colsFilter || c.name.toLowerCase().includes(colsFilter.toLowerCase())}
@@ -861,15 +862,15 @@
                   <span class="ct mono">{showType(c.typeName)}</span>
                 </label>
                 {#if on}
-                  <button class="pin" class:on={d < frozen} title={d < frozen ? 'Fixa à esquerda (clique para soltar até aqui)' : 'Fixar até esta coluna'} aria-label="Fixar até {c.name}" onclick={() => freezeTo(ci)}><Icon name="pin" size={12} /></button>
+                  <button class="pin" class:on={d < frozen} title={d < frozen ? tr('Fixa à esquerda (clique para soltar até aqui)', 'Pinned to the left (click to unpin up to here)') : tr('Fixar até esta coluna', 'Pin up to this column')} aria-label={tr(`Fixar até ${c.name}`, `Pin up to ${c.name}`)} onclick={() => freezeTo(ci)}><Icon name="pin" size={12} /></button>
                 {/if}
               </li>
             {/if}
           {/each}
         </ul>
         <footer>
-          <button class="link" onclick={showAll} disabled={vis.length === columns.length && !frozen}>Mostrar todas</button>
-          {#if frozen}<button class="link" onclick={() => (frozen = 0)}>Soltar fixas ({frozen})</button>{/if}
+          <button class="link" onclick={showAll} disabled={vis.length === columns.length && !frozen}>{tr('Mostrar todas', 'Show all')}</button>
+          {#if frozen}<button class="link" onclick={() => (frozen = 0)}>{tr('Soltar fixas (', 'Unpin (')}{frozen})</button>{/if}
         </footer>
       </div>
     {/if}
@@ -878,34 +879,34 @@
       <aside class="groups">
         <header>
           <div class="gt">
-            <b>Grupos</b>
-            <span class="muted">{groups.length.toLocaleString('pt-BR')} em {rows.length.toLocaleString('pt-BR')} {truncated ? 'linhas carregadas' : 'linhas'}</span>
+            <b>{tr('Grupos', 'Groups')}</b>
+            <span class="muted">{groups.length.toLocaleString(locale)} {tr('em', 'in')} {rows.length.toLocaleString(locale)} {truncated ? tr('linhas carregadas', 'loaded rows') : tr('linhas', 'rows')}</span>
           </div>
-          <button class="btn sm icon ghost" aria-label="Fechar agrupamento" title="Parar de agrupar" onclick={() => { groupBy = []; groupPick = null; }}><Icon name="close" size={13} /></button>
+          <button class="btn sm icon ghost" aria-label={tr('Fechar agrupamento', 'Close grouping')} title={tr('Parar de agrupar', 'Stop grouping')} onclick={() => { groupBy = []; groupPick = null; }}><Icon name="close" size={13} /></button>
         </header>
         <div class="gby">
           {#each groupBy as ci (ci)}
-            <span class="tag"><Icon name="group" size={11} />{columns[ci].name}<button aria-label="Tirar {columns[ci].name}" onclick={() => toggleGroup(ci)}><Icon name="close" size={10} /></button></span>
+            <span class="tag"><Icon name="group" size={11} />{columns[ci].name}<button aria-label={tr(`Tirar ${columns[ci].name}`, `Remove ${columns[ci].name}`)} onclick={() => toggleGroup(ci)}><Icon name="close" size={10} /></button></span>
           {/each}
           {#if numericCols.length}
-            <select class="input sm" aria-label="Somar uma coluna por grupo" bind:value={groupSum}>
-              <option value={null}>só contar</option>
-              {#each numericCols as n (n.i)}<option value={n.i}>somar {n.c.name}</option>{/each}
+            <select class="input sm" aria-label={tr('Somar uma coluna por grupo', 'Sum a column per group')} bind:value={groupSum}>
+              <option value={null}>{tr('só contar', 'count only')}</option>
+              {#each numericCols as n (n.i)}<option value={n.i}>{tr('somar', 'sum')} {n.c.name}</option>{/each}
             </select>
           {/if}
         </div>
-        {#if truncated}<p class="gnote">Conta só o que já foi carregado. Role a grade até o fim para incluir o resto.</p>{/if}
-        <ul class="glist scroll-thin" role="listbox" aria-label="Grupos">
+        {#if truncated}<p class="gnote">{tr('Conta só o que já foi carregado. Role a grade até o fim para incluir o resto.', 'Counts only what has been loaded. Scroll the grid to the end to include the rest.')}</p>{/if}
+        <ul class="glist scroll-thin" role="listbox" aria-label={tr('Grupos', 'Groups')}>
           {#each groups.slice(0, 500) as g (g.key)}
             <li>
               <button role="option" aria-selected={groupPick === g.key} class:on={groupPick === g.key} onclick={() => pickGroup(g.key)}>
                 <span class="gv mono" class:nul={g.values.every((v) => v === null)}>{g.values.map(showCell).join(' · ')}</span>
-                <span class="gc">{g.count.toLocaleString('pt-BR')}{#if groupSum !== null}<small>{fmtNum(g.sum)}</small>{/if}</span>
+                <span class="gc">{g.count.toLocaleString(locale)}{#if groupSum !== null}<small>{fmtNum(g.sum)}</small>{/if}</span>
                 <span class="gbar" style:width="{(g.count / groupMax) * 100}%"></span>
               </button>
             </li>
           {/each}
-          {#if groups.length > 500}<li class="gnote">e mais {(groups.length - 500).toLocaleString('pt-BR')} grupos</li>{/if}
+          {#if groups.length > 500}<li class="gnote">{tr('e mais', 'and')} {(groups.length - 500).toLocaleString(locale)} {tr('grupos', 'more groups')}</li>{/if}
         </ul>
       </aside>
     {/if}

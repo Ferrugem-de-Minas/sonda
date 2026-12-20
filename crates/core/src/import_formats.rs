@@ -63,7 +63,7 @@ fn cell(v: &Value) -> Option<String> {
 pub fn from_json(text: &str) -> Result<Converted, String> {
     let text = text.trim_start_matches('\u{FEFF}').trim();
     if text.is_empty() {
-        return Err("O arquivo está vazio.".into());
+        return Err(crate::i18n::tr("O arquivo está vazio.", "The file is empty.").into());
     }
     let mut note = None;
     let items: Vec<Value> = match serde_json::from_str::<Value>(text) {
@@ -76,7 +76,10 @@ pub fn from_json(text: &str) -> Result<Converted, String> {
             });
             match inner {
                 Some((k, a)) => {
-                    note = Some(format!("As linhas vieram da lista \"{k}\"."));
+                    note = Some(crate::trf!(
+                        "As linhas vieram da lista \"{k}\".",
+                        "The rows came from the list \"{k}\"."
+                    ));
                     a
                 }
                 None => vec![Value::Object(o)],
@@ -93,12 +96,26 @@ pub fn from_json(text: &str) -> Result<Converted, String> {
                 }
                 match serde_json::from_str::<Value>(line) {
                     Ok(x) => v.push(x),
-                    Err(_) if i == 0 => return Err(format!("JSON inválido: {whole}")),
-                    Err(e) => return Err(format!("Linha {}: JSON inválido: {e}", i + 1)),
+                    Err(_) if i == 0 => {
+                        return Err(crate::trf!(
+                            "JSON inválido: {whole}",
+                            "Invalid JSON: {whole}"
+                        ))
+                    }
+                    Err(e) => {
+                        return Err(crate::trf!(
+                            "Linha {}: JSON inválido: {e}",
+                            "Row {}: invalid JSON: {e}",
+                            i + 1
+                        ))
+                    }
                 }
             }
             if v.len() > 1 {
-                note = Some("Lido como um JSON por linha.".into());
+                note = Some(
+                    crate::i18n::tr("Lido como um JSON por linha.", "Read as one JSON per line.")
+                        .into(),
+                );
             }
             v
         }
@@ -140,7 +157,11 @@ pub fn from_json(text: &str) -> Result<Converted, String> {
         }
     }
     if names.is_empty() {
-        return Err("Não achei linhas no JSON.".into());
+        return Err(crate::i18n::tr(
+            "Não achei linhas no JSON.",
+            "Couldn't find rows in the JSON.",
+        )
+        .into());
     }
     Ok(Converted {
         csv: write_csv(&names, &rows)?,
@@ -201,15 +222,26 @@ fn excel_cell(c: &Data) -> Option<String> {
 /// Reads one sheet of an .xlsx, .xls, .xlsb or .ods file; the first row is
 /// the header. With no sheet named, the first one that has data.
 pub fn from_excel(bytes: &[u8], sheet: Option<&str>) -> Result<Converted, String> {
-    let mut book = open_workbook_auto_from_rs(Cursor::new(bytes.to_vec()))
-        .map_err(|e| format!("Não deu para abrir a planilha: {e}"))?;
+    let mut book = open_workbook_auto_from_rs(Cursor::new(bytes.to_vec())).map_err(|e| {
+        crate::trf!(
+            "Não deu para abrir a planilha: {e}",
+            "Couldn't open the spreadsheet: {e}"
+        )
+    })?;
     let sheets = book.sheet_names().to_vec();
     if sheets.is_empty() {
-        return Err("A planilha não tem abas.".into());
+        return Err(
+            crate::i18n::tr("A planilha não tem abas.", "The spreadsheet has no sheets.").into(),
+        );
     }
     let pick = match sheet.filter(|s| !s.is_empty()) {
         Some(s) if sheets.iter().any(|x| x == s) => s.to_string(),
-        Some(s) => return Err(format!("A planilha não tem a aba {s}.")),
+        Some(s) => {
+            return Err(crate::trf!(
+                "A planilha não tem a aba {s}.",
+                "The spreadsheet has no sheet {s}."
+            ))
+        }
         None => {
             let mut first = sheets[0].clone();
             for s in &sheets {
@@ -221,9 +253,12 @@ pub fn from_excel(bytes: &[u8], sheet: Option<&str>) -> Result<Converted, String
             first
         }
     };
-    let range = book
-        .worksheet_range(&pick)
-        .map_err(|e| format!("Não deu para ler a aba {pick}: {e}"))?;
+    let range = book.worksheet_range(&pick).map_err(|e| {
+        crate::trf!(
+            "Não deu para ler a aba {pick}: {e}",
+            "Couldn't read the sheet {pick}: {e}"
+        )
+    })?;
     let mut iter = range.rows();
     let head: Vec<String> = iter
         .next()
@@ -240,7 +275,10 @@ pub fn from_excel(bytes: &[u8], sheet: Option<&str>) -> Result<Converted, String
         })
         .unwrap_or_default();
     if head.is_empty() {
-        return Err(format!("A aba {pick} está vazia."));
+        return Err(crate::trf!(
+            "A aba {pick} está vazia.",
+            "The sheet {pick} is empty."
+        ));
     }
     let rows: Vec<Vec<Option<String>>> = iter
         .map(|r| r.iter().map(excel_cell).collect::<Vec<_>>())

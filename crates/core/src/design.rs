@@ -157,41 +157,69 @@ fn ch_type(c: &ColumnDesign) -> String {
 
 fn check(design: &TableDesign, d: Dialect) -> Result<(), String> {
     if design.name.trim().is_empty() {
-        return Err("Dê um nome à tabela.".into());
+        return Err(crate::i18n::tr("Dê um nome à tabela.", "Give the table a name.").into());
     }
     if design.columns.is_empty() {
-        return Err("A tabela precisa de pelo menos uma coluna.".into());
+        return Err(crate::i18n::tr(
+            "A tabela precisa de pelo menos uma coluna.",
+            "The table needs at least one column.",
+        )
+        .into());
     }
     let mut seen = std::collections::HashSet::new();
     for c in &design.columns {
         if c.name.trim().is_empty() {
-            return Err("Toda coluna precisa de um nome.".into());
+            return Err(crate::i18n::tr(
+                "Toda coluna precisa de um nome.",
+                "Every column needs a name.",
+            )
+            .into());
         }
         if !seen.insert(c.name.to_lowercase()) {
-            return Err(format!("Há duas colunas chamadas {}.", c.name));
+            return Err(crate::trf!(
+                "Há duas colunas chamadas {}.",
+                "There are two columns named {}.",
+                c.name
+            ));
         }
         if c.data_type.trim().is_empty() && d != Dialect::Sqlite {
-            return Err(format!("Escolha o tipo da coluna {}.", c.name));
+            return Err(crate::trf!(
+                "Escolha o tipo da coluna {}.",
+                "Choose the type of the column {}.",
+                c.name
+            ));
         }
         if d == Dialect::Sqlite && clean(&c.comment).is_some() {
-            return Err("O SQLite não guarda comentários de coluna.".into());
+            return Err(crate::i18n::tr(
+                "O SQLite não guarda comentários de coluna.",
+                "SQLite doesn't store column comments.",
+            )
+            .into());
         }
     }
     let known = |n: &String| design.columns.iter().any(|c| &c.name == n);
     for k in &design.primary_key {
         if !known(k) {
-            return Err(format!("A chave primária usa {k}, que não é uma coluna."));
+            return Err(crate::trf!(
+                "A chave primária usa {k}, que não é uma coluna.",
+                "The primary key uses {k}, which is not a column."
+            ));
         }
     }
     for i in &design.indexes {
         if i.columns.is_empty() {
-            return Err(format!("O índice {} não tem colunas.", i.name));
+            return Err(crate::trf!(
+                "O índice {} não tem colunas.",
+                "The index {} has no columns.",
+                i.name
+            ));
         }
         for c in &i.columns {
             let expression = c.contains('(') || c.starts_with('<');
             if !expression && !known(c) {
-                return Err(format!(
+                return Err(crate::trf!(
                     "O índice {} usa {c}, que não é uma coluna.",
+                    "The index {} uses {c}, which is not a column.",
                     i.name
                 ));
             }
@@ -202,26 +230,31 @@ fn check(design: &TableDesign, d: Dialect) -> Result<(), String> {
             || f.columns.len() != f.ref_columns.len()
             || f.ref_table.trim().is_empty()
         {
-            return Err(format!(
-                "A chave estrangeira {} precisa de colunas e da tabela de destino, com o mesmo número de colunas dos dois lados.",
-                if f.name.is_empty() { "nova" } else { &f.name }
+            return Err(crate::trf!(
+                "A chave estrangeira {} precisa de colunas e da tabela de destino, com o mesmo número de colunas dos dois lados.", "The foreign key {} needs columns and a target table, with the same number of columns on both sides.",
+                if f.name.is_empty() { crate::i18n::tr("nova", "new") } else { &f.name }
             ));
         }
         for c in &f.columns {
             if !known(c) {
-                return Err(format!(
-                    "A chave estrangeira usa {c}, que não é uma coluna."
+                return Err(crate::trf!(
+                    "A chave estrangeira usa {c}, que não é uma coluna.",
+                    "The foreign key uses {c}, which is not a column."
                 ));
             }
         }
         for a in [&f.on_delete, &f.on_update].into_iter().flatten() {
             if !ACTIONS.contains(&a.as_str()) {
-                return Err(format!("Ação desconhecida: {a}"));
+                return Err(crate::trf!("Ação desconhecida: {a}", "Unknown action: {a}"));
             }
         }
     }
     if d == Dialect::Clickhouse && !design.foreign_keys.is_empty() {
-        return Err("O ClickHouse não tem chaves estrangeiras.".into());
+        return Err(crate::i18n::tr(
+            "O ClickHouse não tem chaves estrangeiras.",
+            "ClickHouse has no foreign keys.",
+        )
+        .into());
     }
     if d == Dialect::Sqlite
         && design
@@ -229,7 +262,11 @@ fn check(design: &TableDesign, d: Dialect) -> Result<(), String> {
             .as_deref()
             .is_some_and(|c| !c.trim().is_empty())
     {
-        return Err("O SQLite não guarda comentários de tabela.".into());
+        return Err(crate::i18n::tr(
+            "O SQLite não guarda comentários de tabela.",
+            "SQLite doesn't store table comments.",
+        )
+        .into());
     }
     Ok(())
 }
@@ -436,8 +473,9 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
     for c in &design.columns {
         if let Some(o) = &c.original {
             if !current.columns.iter().any(|x| &x.name == o) {
-                return Err(format!(
-                    "A coluna {o} não existe mais; recarregue a tabela."
+                return Err(crate::trf!(
+                    "A coluna {o} não existe mais; recarregue a tabela.",
+                    "The column {o} no longer exists; reload the table."
                 ));
             }
         }
@@ -595,8 +633,9 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
 
     for n in &dropped_idx {
         if constraint_names.contains(n) && d == Dialect::Postgres {
-            return Err(format!(
-                "O índice {n} pertence a uma restrição; exclua a restrição no editor SQL."
+            return Err(crate::trf!(
+                "O índice {n} pertence a uma restrição; exclua a restrição no editor SQL.",
+                "The index {n} belongs to a constraint; drop the constraint in the SQL editor."
             ));
         }
     }
@@ -627,10 +666,10 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
         }
         Dialect::Clickhouse => {
             if pk_changed {
-                return Err("O ClickHouse não muda a chave de ordenação (ORDER BY) de uma tabela pronta; crie outra tabela e copie os dados.".into());
+                return Err(crate::i18n::tr("O ClickHouse não muda a chave de ordenação (ORDER BY) de uma tabela pronta; crie outra tabela e copie os dados.", "ClickHouse can't change the sorting key (ORDER BY) of an existing table; create another table and copy the data.").into());
             }
             if !design.indexes.is_empty() {
-                return Err("Os índices de pulo do ClickHouse ficam no editor SQL (ALTER TABLE … ADD INDEX).".into());
+                return Err(crate::i18n::tr("Os índices de pulo do ClickHouse ficam no editor SQL (ALTER TABLE … ADD INDEX).", "ClickHouse skipping indexes are managed in the SQL editor (ALTER TABLE … ADD INDEX).").into());
             }
         }
         _ => {}
@@ -886,7 +925,7 @@ fn sqlite_rebuild(
         before: vec!["PRAGMA foreign_keys = OFF".into()],
         statements: stmts,
         after: vec!["PRAGMA foreign_keys = ON".into()],
-        note: Some("O SQLite não muda colunas, chaves e chaves estrangeiras no lugar. O Sonda cria a tabela nova, copia as linhas, apaga a antiga e dá o nome dela à nova, tudo numa transação. Gatilhos e restrições CHECK da tabela antiga não são recriados.".into()),
+        note: Some(crate::i18n::tr("O SQLite não muda colunas, chaves e chaves estrangeiras no lugar. O Sonda cria a tabela nova, copia as linhas, apaga a antiga e dá o nome dela à nova, tudo numa transação. Gatilhos e restrições CHECK da tabela antiga não são recriados.", "SQLite can't change columns, keys and foreign keys in place. Sonda creates the new table, copies the rows, drops the old one and gives its name to the new one, all in one transaction. Triggers and CHECK constraints from the old table are not recreated.").into()),
     }
 }
 
