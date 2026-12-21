@@ -5,6 +5,10 @@
 Cliente de banco de dados leve para PostgreSQL, MySQL/MariaDB, ClickHouse e SQLite.
 App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
 
+> **Leve na memória: o Sonda usa cerca de 225 MB de RAM.**
+> Sem Electron e sem Chromium embutido: a janela usa o WebKit que o Linux já tem, e o resto roda em Rust.
+> Medido no Ubuntu 24.04 logo depois de abrir, somando todos os processos do app (PSS).
+
 A interface segue o idioma do sistema: português ou inglês.
 
 ## O que já faz
