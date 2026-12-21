@@ -5,6 +5,10 @@
 A lightweight database client for PostgreSQL, MySQL/MariaDB, ClickHouse and SQLite.
 Desktop app built with Tauri (Rust + Svelte), about 7 MB installed on Linux.
 
+> **Light on memory: Sonda uses about 225 MB of RAM.**
+> No Electron and no bundled Chromium: the window uses the WebKit that Linux already has, and the rest runs in Rust.
+> Measured on Ubuntu 24.04 right after opening, adding up every process of the app (PSS).
+
 The interface follows the system language: Portuguese or English.
 
 ## What it does
