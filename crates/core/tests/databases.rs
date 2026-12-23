@@ -122,6 +122,22 @@ fn no_schema() -> Value {
 // ---------------------------------------------------------------- PostgreSQL
 
 #[tokio::test]
+async fn pg_notices_come_with_the_result() {
+    if !enabled() {
+        return;
+    }
+    let db = Db::pg(55432, false).await;
+    let r = db
+        .run(
+            "do $$ begin raise notice 'step %', 1; raise warning 'careful'; end $$; select 1",
+            no_schema(),
+        )
+        .await;
+    assert_eq!(r[0]["messages"], json!(["step 1", "careful"]));
+    assert_eq!(r[1]["messages"], json!([]));
+}
+
+#[tokio::test]
 async fn pg_values_keep_their_precision_and_types() {
     if !enabled() {
         return;

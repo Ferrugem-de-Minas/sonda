@@ -108,7 +108,7 @@ function cmp(a: Cell, b: Cell) {
 
 function runOne(sql: string, limit: number, offset: number): Omit<ResultSet, 'start' | 'end' | 'statement'> {
   const started = performance.now();
-  const base = { rows: [] as Cell[][], columns: [] as ColumnInfo[], rowsAffected: null as number | null, truncated: false, offset, durationMs: 0, error: null as ResultSet['error'], isQuery: false };
+  const base = { messages: [] as string[], rows: [] as Cell[][], columns: [] as ColumnInfo[], rowsAffected: null as number | null, truncated: false, offset, durationMs: 0, error: null as ResultSet['error'], isQuery: false };
   const s = sql.replace(/--.*$/gm, '').trim().replace(/;$/, '');
   const kw = s.split(/\s+/)[0]?.toUpperCase();
   if (kw && ['INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER', 'TRUNCATE'].includes(kw)) {

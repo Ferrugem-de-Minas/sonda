@@ -8,10 +8,49 @@ pub fn quote_ident(name: &str, dialect: Dialect) -> String {
         // Names are left bare when that reads the same to the server (lower
         // case, no special characters, not a key word), the way pg_dump prints them.
         Dialect::Postgres if is_plain_pg_ident(name) => name.to_string(),
-        Dialect::Postgres | Dialect::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
-        Dialect::Mysql => format!("`{}`", name.replace('`', "``")),
+        Dialect::Postgres | Dialect::Sqlite | Dialect::Oracle | Dialect::Ansi => {
+            format!("\"{}\"", name.replace('"', "\"\""))
+        }
+        Dialect::Mysql | Dialect::Hive => format!("`{}`", name.replace('`', "``")),
+        Dialect::Sqlserver => format!("[{}]", name.replace(']', "]]")),
         Dialect::Clickhouse => format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`")),
     }
+}
+
+/// `schema.name`, quoted. Over JDBC the schema may carry its catalog
+/// (`sales.dbo`, see `Names.java`), and may be empty when the database has
+/// neither.
+pub fn qualified(schema: &str, name: &str, dialect: Dialect) -> String {
+    let name = quote_ident(name, dialect);
+    if !dialect.over_jdbc() {
+        return format!("{}.{name}", quote_ident(schema, dialect));
+    }
+    let mut out = String::new();
+    for part in place_parts(schema).iter().filter(|p| !p.is_empty()) {
+        out.push_str(&quote_ident(part, dialect));
+        out.push('.');
+    }
+    out + &name
+}
+
+/// The parts of a schema name that came from the JDBC bridge, where a part
+/// with a dot or a quote is quoted.
+pub fn place_parts(place: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut quoted = false;
+    let mut chars = place.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                out.last_mut().unwrap().push('"');
+            }
+            '"' => quoted = !quoted,
+            '.' if !quoted => out.push(String::new()),
+            _ => out.last_mut().unwrap().push(c),
+        }
+    }
+    out
 }
 
 const PG_KEYWORDS: &[&str] = &[
@@ -212,5 +251,26 @@ mod tests {
         assert_eq!(quote_ident("a`b", Mysql), "`a``b`");
         assert_eq!(quote_ident("x", Sqlite), "\"x\"");
         assert_eq!(quote_ident("a`b\\c", Clickhouse), "`a\\`b\\\\c`");
+        assert_eq!(quote_ident("a]b", Sqlserver), "[a]]b]");
+    }
+
+    #[test]
+    fn schemas_over_jdbc_may_carry_the_catalog() {
+        use Dialect::*;
+        assert_eq!(
+            qualified("public", "Pedidos", Postgres),
+            "public.\"Pedidos\""
+        );
+        assert_eq!(qualified("a.b", "t", Mysql), "`a.b`.`t`");
+        assert_eq!(qualified("dbo", "t", Sqlserver), "[dbo].[t]");
+        assert_eq!(
+            qualified("vendas.dbo", "t", Sqlserver),
+            "[vendas].[dbo].[t]"
+        );
+        assert_eq!(
+            qualified("\"a.b\".\"c\"\"d\"", "t", Ansi),
+            "\"a.b\".\"c\"\"d\".\"t\""
+        );
+        assert_eq!(qualified("", "t", Hive), "`t`");
     }
 }

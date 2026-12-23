@@ -21,6 +21,8 @@ pub struct Tunnel {
     pub local_port: u16,
     /// SHA256 fingerprint of the server key that was accepted.
     pub host_key: String,
+    /// The same for the server in the middle.
+    pub jump_key: Option<String>,
     task: JoinHandle<()>,
 }
 
@@ -105,7 +107,9 @@ pub fn target(cfg: &ConnectionConfig) -> (String, u16) {
         Dialect::Mysql => 3306,
         Dialect::Clickhouse if https => 8443,
         Dialect::Clickhouse => 8123,
-        Dialect::Sqlite => 0,
+        Dialect::Oracle => 1521,
+        Dialect::Sqlserver => 1433,
+        Dialect::Sqlite | Dialect::Ansi | Dialect::Hive => 0,
     };
     let host = host
         .trim_start_matches('[')
@@ -137,9 +141,84 @@ pub fn through(cfg: &ConnectionConfig, local_port: u16) -> ConnectionConfig {
     c
 }
 
+/// An SSH server and the account on it.
+struct Server<'a> {
+    host: &'a str,
+    port: u16,
+    user: &'a str,
+    known: Option<String>,
+}
+
 pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
     let (db_host, db_port) = target(cfg);
-    let ssh_port = ssh.port.unwrap_or(22);
+    let user = if ssh.user.is_empty() {
+        &cfg.user
+    } else {
+        &ssh.user
+    };
+    let last = Server {
+        host: ssh.host.trim(),
+        port: ssh.port.unwrap_or(22),
+        user,
+        known: ssh.host_key.clone(),
+    };
+    let jump = ssh.jump.as_ref().filter(|j| !j.host.trim().is_empty());
+    let (first, jump_key) = match jump {
+        None => (None, None),
+        Some(j) => {
+            let server = Server {
+                host: j.host.trim(),
+                port: j.port.unwrap_or(22),
+                user: if j.user.is_empty() { user } else { &j.user },
+                known: j.host_key.clone(),
+            };
+            let (handle, key) = login(&server, ssh, None).await?;
+            (Some(handle), Some(key))
+        }
+    };
+    let (handle, host_key) = login(&last, ssh, first.as_ref()).await?;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let local_port = listener.local_addr()?.port();
+    let handle = Arc::new(handle);
+    let task = tokio::spawn(async move {
+        // The way to the last server closes with its handle.
+        let _first = first;
+        while let Ok((mut tcp, peer)) = listener.accept().await {
+            let handle = handle.clone();
+            let host = db_host.clone();
+            tokio::spawn(async move {
+                let Ok(ch) = handle
+                    .channel_open_direct_tcpip(
+                        host,
+                        db_port as u32,
+                        "127.0.0.1",
+                        peer.port() as u32,
+                    )
+                    .await
+                else {
+                    return;
+                };
+                let mut stream = ch.into_stream();
+                let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+            });
+        }
+    });
+    Ok(Tunnel {
+        local_port,
+        host_key,
+        jump_key,
+        task,
+    })
+}
+
+/// Connects to an SSH server, through another one if given, and logs in.
+/// Gives the fingerprint of its key too.
+async fn login(
+    at: &Server<'_>,
+    ssh: &SshConfig,
+    through: Option<&client::Handle<Checker>>,
+) -> Result<(client::Handle<Checker>, String)> {
+    let Server { host, port, .. } = *at;
     let config = Arc::new(client::Config {
         keepalive_interval: Some(Duration::from_secs(30)),
         keepalive_max: 4,
@@ -148,21 +227,30 @@ pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
     let seen = Arc::new(std::sync::Mutex::new(None));
     let problem = Arc::new(std::sync::Mutex::new(None));
     let checker = Checker {
-        host: ssh.host.clone(),
-        port: ssh_port,
-        expected: ssh.host_key.clone().filter(|k| !k.is_empty()),
+        host: host.to_string(),
+        port,
+        expected: at.known.clone().filter(|k| !k.is_empty()),
         seen: seen.clone(),
         problem: problem.clone(),
     };
-    let connect = client::connect(config, (ssh.host.as_str(), ssh_port), checker);
+    let connect = async {
+        match through {
+            None => client::connect(config, (host, port), checker).await,
+            Some(h) => {
+                let channel = h
+                    .channel_open_direct_tcpip(host, port as u32, "127.0.0.1", 0)
+                    .await?;
+                client::connect_stream(config, channel.into_stream(), checker).await
+            }
+        }
+    };
     let mut handle = match tokio::time::timeout(Duration::from_secs(15), connect).await {
         Err(_) => {
             return Err(anyhow!(
                 "{}",
                 crate::trf!(
-                    "O servidor SSH {}:{ssh_port} não respondeu em 15 segundos.",
-                    "The SSH server {}:{ssh_port} didn't respond within 15 seconds.",
-                    ssh.host
+                    "O servidor SSH {host}:{port} não respondeu em 15 segundos.",
+                    "The SSH server {host}:{port} didn't respond within 15 seconds."
                 )
             ))
         }
@@ -173,26 +261,35 @@ pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
             return Err(anyhow!(
                 "{}",
                 crate::trf!(
-                    "Não consegui conectar ao SSH {}:{ssh_port}: {e}",
-                    "Couldn't connect to SSH {}:{ssh_port}: {e}",
-                    ssh.host
+                    "Não consegui conectar ao SSH {host}:{port}: {e}",
+                    "Couldn't connect to SSH {host}:{port}: {e}"
                 )
             ));
         }
         Ok(Ok(h)) => h,
     };
+    authenticate(&mut handle, at.user, ssh).await?;
+    let key = seen.lock().unwrap().clone().unwrap_or_default();
+    Ok((handle, key))
+}
 
-    let user = if ssh.user.is_empty() {
-        cfg.user.clone()
-    } else {
-        ssh.user.clone()
-    };
+async fn authenticate(
+    handle: &mut client::Handle<Checker>,
+    user: &str,
+    ssh: &SshConfig,
+) -> Result<()> {
+    let context = || crate::i18n::tr("autenticação SSH", "SSH authentication");
     let key_file = ssh
         .key_file
         .as_deref()
         .map(str::trim)
         .filter(|k| !k.is_empty());
-    let ok = if let Some(path) = key_file {
+    let (ok, with) = if ssh.agent {
+        (
+            with_agent(handle, user).await?,
+            crate::i18n::tr("as chaves do agente SSH", "the keys of the SSH agent"),
+        )
+    } else if let Some(path) = key_file {
         let path = expand_home(path);
         let key = russh::keys::load_secret_key(
             &path,
@@ -217,69 +314,72 @@ pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
                 )
             ),
         })?;
-        let hash = handle
-            .best_supported_rsa_hash()
+        let hash = rsa_hash(handle).await;
+        let ok = handle
+            .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
             .await
-            .ok()
-            .flatten()
-            .flatten();
-        handle
-            .authenticate_publickey(&user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
-            .await
-            .context(crate::i18n::tr("autenticação SSH", "SSH authentication"))?
-            .success()
+            .with_context(context)?
+            .success();
+        (ok, crate::i18n::tr("essa chave", "this key"))
     } else {
-        handle
-            .authenticate_password(&user, ssh.password.clone().unwrap_or_default())
+        let ok = handle
+            .authenticate_password(user, ssh.password.clone().unwrap_or_default())
             .await
-            .context(crate::i18n::tr("autenticação SSH", "SSH authentication"))?
-            .success()
+            .with_context(context)?
+            .success();
+        (ok, crate::i18n::tr("essa senha", "this password"))
     };
     if !ok {
         return Err(anyhow!(
             "{}",
             crate::trf!(
-                "O servidor SSH recusou o usuário {user} com {}.",
-                "The SSH server refused the user {user} with {}.",
-                if key_file.is_some() {
-                    crate::i18n::tr("essa chave", "this key")
-                } else {
-                    crate::i18n::tr("essa senha", "this password")
-                }
+                "O servidor SSH recusou o usuário {user} com {with}.",
+                "The SSH server refused the user {user} with {with}."
             )
         ));
     }
+    Ok(())
+}
 
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-    let local_port = listener.local_addr()?.port();
-    let handle = Arc::new(handle);
-    let task = tokio::spawn(async move {
-        while let Ok((mut tcp, peer)) = listener.accept().await {
-            let handle = handle.clone();
-            let host = db_host.clone();
-            tokio::spawn(async move {
-                let Ok(ch) = handle
-                    .channel_open_direct_tcpip(
-                        host,
-                        db_port as u32,
-                        "127.0.0.1",
-                        peer.port() as u32,
-                    )
-                    .await
-                else {
-                    return;
-                };
-                let mut stream = ch.into_stream();
-                let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
-            });
+async fn rsa_hash(handle: &client::Handle<Checker>) -> Option<HashAlg> {
+    handle
+        .best_supported_rsa_hash()
+        .await
+        .ok()
+        .flatten()
+        .flatten()
+}
+
+/// Tries each key the agent holds, as `ssh` does.
+async fn with_agent(handle: &mut client::Handle<Checker>, user: &str) -> Result<bool> {
+    use russh::keys::agent::client::AgentClient;
+    #[cfg(unix)]
+    let agent = AgentClient::connect_env().await;
+    #[cfg(windows)]
+    let agent = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await;
+    let mut agent = agent.map_err(|_| {
+        anyhow!(
+            "{}",
+            crate::i18n::tr(
+                "Não encontrei o agente SSH deste computador. Ligue o agente ou escolha o arquivo da chave.",
+                "Couldn't find this computer's SSH agent. Start the agent or choose the key file."
+            )
+        )
+    })?;
+    let hash = rsa_hash(handle).await;
+    for identity in agent.request_identities().await? {
+        let key = identity.public_key().into_owned();
+        let hash = hash.filter(|_| key.algorithm().is_rsa());
+        if handle
+            .authenticate_publickey_with(user, key, hash, &mut agent)
+            .await
+            .map_err(|e| anyhow!("{e}"))?
+            .success()
+        {
+            return Ok(true);
         }
-    });
-    let host_key = seen.lock().unwrap().clone().unwrap_or_default();
-    Ok(Tunnel {
-        local_port,
-        host_key,
-        task,
-    })
+    }
+    Ok(false)
 }
 
 fn expand_home(path: &str) -> std::path::PathBuf {

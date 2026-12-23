@@ -2,6 +2,7 @@
 // same rules as the backend's export (crates/core/src/export.rs), so a row
 // copied from the grid and one exported to a file read the same.
 import { tr } from './i18n';
+import { quoteIdent } from './dialects.svelte';
 import type { Cell, ColumnInfo } from '../api/types';
 
 export type CopyFormat = 'tsv' | 'csv' | 'json' | 'sql' | 'markdown';
@@ -11,12 +12,15 @@ const PLAIN_NUMBER = /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/;
 export function sqlString(s: string, dialect: string): string {
   if (dialect === 'postgres' && s.includes('\\')) return `E'${s.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
   if (dialect === 'mysql' || dialect === 'clickhouse') return `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
-  return `'${s.replace(/'/g, "''")}'`;
+  if (dialect === 'hive') return `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  // Without the N, SQL Server drops what its code page doesn't have.
+  const national = dialect === 'sqlserver' && /[^\x00-\x7f]/.test(s);
+  return `${national ? 'N' : ''}'${s.replace(/'/g, "''")}'`;
 }
 
 export function sqlLiteral(v: Cell, col: ColumnInfo | undefined, dialect: string): string {
   if (v === null) return 'NULL';
-  if (typeof v === 'boolean') return dialect === 'postgres' || dialect === 'clickhouse' ? (v ? 'TRUE' : 'FALSE') : v ? '1' : '0';
+  if (typeof v === 'boolean') return ['postgres', 'clickhouse', 'ansi', 'hive'].includes(dialect) ? (v ? 'TRUE' : 'FALSE') : v ? '1' : '0';
   if (typeof v === 'number') return String(v);
   if (col?.kind === 'number' && PLAIN_NUMBER.test(v)) return v;
   return sqlString(v, dialect);
@@ -68,7 +72,7 @@ export function formatRows(format: CopyFormat, columns: ColumnInfo[], rows: Cell
       return `[\n${objs.join(',\n')}\n]\n`;
     }
     case 'sql': {
-      const cols = columns.map((c) => quoteName(c.name, dialect)).join(', ');
+      const cols = columns.map((c) => quoteIdent(c.name, dialect)).join(', ');
       return rows.map((r) => `INSERT INTO ${table} (${cols}) VALUES (${r.map((v, i) => sqlLiteral(v, columns[i], dialect)).join(', ')});`).join('\n') + '\n';
     }
     case 'markdown': {
@@ -79,12 +83,7 @@ export function formatRows(format: CopyFormat, columns: ColumnInfo[], rows: Cell
   }
 }
 
-export function quoteName(name: string, dialect: string): string {
-  if (dialect === 'mysql') return '`' + name.replace(/`/g, '``') + '`';
-  if (dialect === 'clickhouse') return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : '`' + name.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`';
-  if (/^[a-z_][a-z0-9_]*$/.test(name)) return name;
-  return '"' + name.replace(/"/g, '""') + '"';
-}
+export { quoteIdent as quoteName };
 
 /** Reads what was typed into a cell editor as the value for its column. */
 export function parseTyped(text: string, col: ColumnInfo): Cell {

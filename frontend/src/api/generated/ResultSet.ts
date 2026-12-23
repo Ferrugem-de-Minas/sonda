@@ -18,4 +18,8 @@ truncated: boolean, offset: number, durationMs: number, error: DbError | null,
 /**
  * The statement returned rows (even if zero).
  */
-isQuery: boolean, };
+isQuery: boolean, 
+/**
+ * What the server printed meanwhile: PRINT, RAISE NOTICE, warnings.
+ */
+messages: Array<string>, };

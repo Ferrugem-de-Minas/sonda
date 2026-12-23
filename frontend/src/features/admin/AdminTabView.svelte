@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
   import { app, type AdminView, type SessionsTab } from '../../state/app.svelte';
+  import { databaseLabel, overJdbc } from '../../lib/dialects.svelte';
+  import { hasSessions } from './serverSql';
   import Icon from '../../components/Icon.svelte';
   import SessionsTabView from './SessionsTabView.svelte';
   import AdminPanel from './AdminPanel.svelte';
@@ -20,12 +22,13 @@
     { id: 'usuarios', label: tr('Usuários', 'Users'), icon: 'users', hint: tr('Contas, papéis e permissões', 'Accounts, roles and permissions') },
     { id: 'backup', label: 'Backup', icon: 'save', hint: tr('Salvar um esquema em SQL e carregar de volta', 'Save a schema as SQL and load it back') },
   ];
-  // SQLite is a file: no sessions, locks or accounts to manage.
-  const sections = $derived(driver === 'sqlite' ? SECTIONS.filter((s) => s.id === 'painel' || s.id === 'backup') : SECTIONS);
+  // SQLite is a file, and other databases don't tell their sessions in a way Sonda knows.
+  const sections = $derived(
+    SECTIONS.filter((s) => (s.id === 'sessoes' || s.id === 'travas' ? hasSessions(driver) : s.id === 'usuarios' ? driver !== 'sqlite' && !overJdbc(driver) : true)),
+  );
   $effect(() => {
     if (!sections.some((s) => s.id === tab.view)) tab.view = 'painel';
   });
-  const DRIVER: Record<string, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', sqlite: 'SQLite', clickhouse: 'ClickHouse' };
 
   // Arrow keys move between sections, like a tab strip.
   function keys(e: KeyboardEvent) {
@@ -44,7 +47,7 @@
       <span class="badge"><Icon name="gear" size={15} /></span>
       <div>
         <h2>{tr('Administração', 'Administration')}</h2>
-        <small>{conn?.name ?? ''} · {DRIVER[driver] ?? driver}{#if conn?.readOnly} {tr('· somente leitura', '· read-only')}{/if}</small>
+        <small>{conn?.name ?? ''} · {conn ? databaseLabel(conn) : ''}{#if conn?.readOnly} {tr('· somente leitura', '· read-only')}{/if}</small>
       </div>
     </div>
     <div class="nav" role="tablist" tabindex="-1" aria-label={tr('Seções da administração', 'Administration sections')} onkeydown={keys}>

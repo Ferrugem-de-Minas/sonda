@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::sql::split::Dialect;
+use crate::domain::transfer::{render, Family};
 
 // ------------------------------------------------------------------- csv
 
@@ -359,9 +360,25 @@ pub fn sql_type(
     d: Dialect,
 ) -> String {
     let precision = (int_digits + scale).max(1);
+    // The databases reached through JDBC spell types as the copies do.
+    if d.over_jdbc() {
+        let f = match g {
+            GuessedType::Integer => Family::BigInt,
+            GuessedType::Decimal => {
+                Family::Decimal(Some(((precision + 4).min(38) as u32, scale.min(38) as u32)))
+            }
+            GuessedType::Boolean => Family::Bool,
+            GuessedType::Date => Family::Date,
+            GuessedType::Timestamp => Family::Timestamp,
+            GuessedType::Text if max_len <= 255 => Family::Varchar(Some(255)),
+            GuessedType::Text => Family::Text,
+        };
+        return render(&f, d, false);
+    }
     match (g, d) {
         (GuessedType::Integer, Dialect::Sqlite) => "INTEGER".into(),
         (GuessedType::Integer, Dialect::Clickhouse) => "Int64".into(),
+        (_, Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive) => unreachable!(),
         (GuessedType::Integer, _) => "bigint".into(),
         (GuessedType::Decimal, Dialect::Postgres) => "numeric".into(),
         (GuessedType::Decimal, Dialect::Mysql) => {

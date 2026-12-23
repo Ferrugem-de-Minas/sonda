@@ -110,18 +110,12 @@ impl McpDb {
             self.connected = true;
         }
         let list = self.svc.call("listConnections", json!({})).await?;
-        let driver = list
+        let dialect = list
             .as_array()
             .and_then(|l| l.iter().find(|c| c["id"] == self.id.as_str()))
-            .and_then(|c| c["driver"].as_str())
-            .unwrap_or("postgres")
-            .to_string();
-        Ok(match driver.as_str() {
-            "mysql" => Dialect::Mysql,
-            "sqlite" => Dialect::Sqlite,
-            "clickhouse" => Dialect::Clickhouse,
-            _ => Dialect::Postgres,
-        })
+            .and_then(|c| serde_json::from_value(c["driver"].clone()).ok())
+            .unwrap_or_default();
+        Ok(dialect)
     }
 
     async fn call(&mut self, name: &str, args: &Value) -> Result<String> {
@@ -198,6 +192,10 @@ impl McpDb {
                     Dialect::Mysql => format!("EXPLAIN FORMAT=TREE {body}"),
                     Dialect::Sqlite => format!("EXPLAIN QUERY PLAN {body}"),
                     Dialect::Clickhouse => format!("EXPLAIN indexes = 1 {body}"),
+                    Dialect::Ansi | Dialect::Hive => format!("EXPLAIN {body}"),
+                    Dialect::Oracle | Dialect::Sqlserver => {
+                        bail!("The plan of this database is only available in the Sonda window.")
+                    }
                 };
                 // EXPLAIN without ANALYZE doesn't run the statement, but the
                 // statement itself still has to be one that only reads.

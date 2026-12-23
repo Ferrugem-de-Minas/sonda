@@ -4,6 +4,7 @@
   import { rpc } from '../../api';
   import type { CopyTableResult } from '../../api/generated/CopyTableResult';
   import type { CopyMode } from '../../api/generated/CopyMode';
+  import { databaseLabel } from '../../lib/dialects.svelte';
   import Icon from '../../components/Icon.svelte';
 
   let { connId, schema, tables }: { connId: string; schema: string; tables: string[] } = $props();
@@ -118,7 +119,6 @@
     { id: 'append', title: tr('Adicionar linhas', 'Add rows'), text: tr('A tabela já existe; as linhas dela ficam', 'The table already exists; its rows stay') },
     { id: 'replace', title: tr('Substituir linhas', 'Replace rows'), text: tr('A tabela já existe; apaga as linhas dela antes', 'The table already exists; deletes its rows first') },
   ];
-  const DRIVER: Record<string, string> = { postgres: 'PostgreSQL', mysql: 'MySQL', sqlite: 'SQLite', clickhouse: 'ClickHouse' };
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !running && close()} />
@@ -188,7 +188,7 @@
             <select class="input" value={targetId} onchange={(e) => chooseTarget((e.target as HTMLSelectElement).value)}>
               <option value="">{tr('Escolha…', 'Choose…')}</option>
               {#each targets as c (c.id)}
-                <option value={c.id}>{c.name} · {DRIVER[c.driver] ?? c.driver}</option>
+                <option value={c.id}>{c.name} · {databaseLabel(c)}</option>
               {/each}
             </select>
           </label>

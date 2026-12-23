@@ -2,7 +2,7 @@
   import { locale, tr } from '../../lib/i18n';
   import { app, type SessionsTab } from '../../state/app.svelte';
   import { rpc } from '../../api';
-  import { HELD, WAITS } from './serverSql';
+  import { HELD, WAITS, canCancelQuery, endSessionSql, hasSessions } from './serverSql';
   import type { ResultSet } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
 
@@ -80,7 +80,7 @@
   }
 
   async function load() {
-    if (loading || dialect === 'sqlite') return;
+    if (loading || !hasSessions(dialect)) return;
     loading = true;
     try {
       await app.ensureConnected(tab.connId);
@@ -203,7 +203,7 @@
     });
   }
   function endBlocker(w: Wait) {
-    const sql = dialect === 'postgres' ? `SELECT pg_terminate_backend(${Number(w.bId)})` : `KILL ${Number(w.bId)}`;
+    const sql = endSessionSql(dialect, w.bId, true);
     act(
       tr('Encerrar a sessão que trava?', 'End the blocking session?'),
       tr(`A sessão ${w.bId}${w.bUser ? ` (${w.bUser})` : ''} cai e a transação dela é desfeita. Quem está esperando segue em frente.`, `Session ${w.bId}${w.bUser ? ` (${w.bUser})` : ''} is dropped and its transaction is undone. Whoever is waiting moves on.`),
@@ -213,7 +213,7 @@
     );
   }
   function cancelWaiter(w: Wait) {
-    const sql = dialect === 'postgres' ? `SELECT pg_cancel_backend(${Number(w.wId)})` : `KILL QUERY ${Number(w.wId)}`;
+    const sql = endSessionSql(dialect, w.wId, false);
     act(
       tr('Cancelar a consulta que espera?', 'Cancel the waiting query?'),
       tr(`A consulta da sessão ${w.wId} para com erro e larga a fila. A conexão continua aberta.`, `The query in session ${w.wId} stops with an error and leaves the queue. The connection stays open.`),
@@ -317,7 +317,7 @@
                   {#if w.mode}<span class="mode">{w.mode}</span>{/if}
                 </div>
                 <pre class="q mono">{w.wQuery || '—'}</pre>
-                {#if canKill}<button class="btn sm ghost" onclick={() => cancelWaiter(w)}><Icon name="stop" size={13} />{tr('Cancelar esta consulta', 'Cancel this query')}</button>{/if}
+                {#if canKill && canCancelQuery(dialect)}<button class="btn sm ghost" onclick={() => cancelWaiter(w)}><Icon name="stop" size={13} />{tr('Cancelar esta consulta', 'Cancel this query')}</button>{/if}
               </li>
             {/each}
           </ul>

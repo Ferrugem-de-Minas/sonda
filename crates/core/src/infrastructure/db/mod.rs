@@ -10,6 +10,7 @@
 //! arm in each of the two routing macros and in [`connect`], and the new
 //! [`Dialect`] in `domain/sql/split.rs`.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -21,7 +22,9 @@ use crate::domain::sql::split::{self, Dialect};
 use crate::domain::sql::statement::{interrupted, is_write, may_return_rows, pageable, wrap_page};
 
 pub mod clickhouse;
-pub mod mysql;
+pub mod jdbc;
+mod mysql;
+pub mod notices;
 pub mod postgres;
 pub mod sqlite;
 mod sqlx_util;
@@ -60,6 +63,11 @@ pub trait DriverSession {
 
     /// Runs `sql` and collects at most `limit` rows into `rs`.
     async fn run(&mut self, sql: &str, limit: usize, rs: &mut ResultSet) -> Result<(), DbError>;
+    /// The driver itself gives one page of the rows, so the statement runs as
+    /// it was written. It then reads [`ResultSet::offset`].
+    fn pages_by_itself(&self) -> bool {
+        false
+    }
     /// Whether a statement whose paged form failed with `err` should run again
     /// as written (some valid statements can't sit in a subquery).
     fn retry_unwrapped(&self, _err: &DbError) -> bool {
@@ -84,11 +92,19 @@ pub trait DriverSession {
 // ---------------------------------------------------------------- routing
 
 #[derive(Clone)]
-pub enum Pool {
+pub struct Pool {
+    kind: Kind,
+    /// Statements that run when a connection is taken.
+    init: Arc<Vec<String>>,
+}
+
+#[derive(Clone)]
+enum Kind {
     Postgres(postgres::Pool),
     Mysql(mysql::Pool),
     Sqlite(sqlite::Pool),
     Clickhouse(clickhouse::Pool),
+    Jdbc(jdbc::Pool),
 }
 
 pub enum Connection {
@@ -96,15 +112,17 @@ pub enum Connection {
     Mysql(mysql::Session),
     Sqlite(sqlite::Session),
     Clickhouse(clickhouse::Session),
+    Jdbc(jdbc::Session, Dialect),
 }
 
 macro_rules! each_pool {
     ($v:expr, $p:ident => $e:expr) => {
-        match $v {
-            Pool::Postgres($p) => $e,
-            Pool::Mysql($p) => $e,
-            Pool::Sqlite($p) => $e,
-            Pool::Clickhouse($p) => $e,
+        match &$v.kind {
+            Kind::Postgres($p) => $e,
+            Kind::Mysql($p) => $e,
+            Kind::Sqlite($p) => $e,
+            Kind::Clickhouse($p) => $e,
+            Kind::Jdbc($p) => $e,
         }
     };
 }
@@ -116,36 +134,74 @@ macro_rules! each_session {
             Connection::Mysql($s) => $e,
             Connection::Sqlite($s) => $e,
             Connection::Clickhouse($s) => $e,
+            Connection::Jdbc($s, _) => $e,
         }
     };
 }
 
+/// Opens a connection to one of the native databases.
 pub async fn connect(cfg: &ConnectionConfig) -> Result<Pool> {
-    Ok(match cfg.dialect() {
-        Dialect::Postgres => Pool::Postgres(postgres::Pool::connect(cfg).await?),
-        Dialect::Mysql => Pool::Mysql(mysql::Pool::connect(cfg).await?),
-        Dialect::Sqlite => Pool::Sqlite(sqlite::Pool::connect(cfg).await?),
-        Dialect::Clickhouse => Pool::Clickhouse(clickhouse::Pool::connect(cfg).await?),
-    })
+    let kind = match cfg.dialect() {
+        Dialect::Postgres => Kind::Postgres(postgres::Pool::connect(cfg).await?),
+        Dialect::Mysql => Kind::Mysql(mysql::Pool::connect(cfg).await?),
+        Dialect::Sqlite => Kind::Sqlite(sqlite::Pool::connect(cfg).await?),
+        Dialect::Clickhouse => Kind::Clickhouse(clickhouse::Pool::connect(cfg).await?),
+        Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
+            anyhow::bail!(
+                "{}",
+                crate::trf!(
+                    "Esta conexão não diz qual driver JDBC usar. Edite a conexão e escolha um.",
+                    "This connection doesn't say which JDBC driver to use. Edit the connection and choose one."
+                )
+            )
+        }
+    };
+    Ok(Pool::new(kind, cfg))
+}
+
+/// Opens a connection through a JDBC driver.
+pub async fn connect_jdbc(cfg: &ConnectionConfig, launch: jdbc::Launch) -> Result<Pool> {
+    let kind = Kind::Jdbc(jdbc::Pool::connect(launch).await?);
+    Ok(Pool::new(kind, cfg))
 }
 
 impl Pool {
+    fn new(kind: Kind, cfg: &ConnectionConfig) -> Self {
+        let init = split::split(&cfg.init_sql, cfg.dialect());
+        Pool {
+            kind,
+            init: Arc::new(init.into_iter().map(|s| s.text).collect()),
+        }
+    }
+
     pub fn dialect(&self) -> Dialect {
-        match self {
-            Pool::Postgres(_) => Dialect::Postgres,
-            Pool::Mysql(_) => Dialect::Mysql,
-            Pool::Sqlite(_) => Dialect::Sqlite,
-            Pool::Clickhouse(_) => Dialect::Clickhouse,
+        match &self.kind {
+            Kind::Postgres(_) => Dialect::Postgres,
+            Kind::Mysql(_) => Dialect::Mysql,
+            Kind::Sqlite(_) => Dialect::Sqlite,
+            Kind::Clickhouse(_) => Dialect::Clickhouse,
+            Kind::Jdbc(p) => p.dialect(),
         }
     }
 
     pub async fn acquire(&self) -> Result<Connection> {
-        Ok(match self {
-            Pool::Postgres(p) => Connection::Postgres(p.session().await?),
-            Pool::Mysql(p) => Connection::Mysql(p.session().await?),
-            Pool::Sqlite(p) => Connection::Sqlite(p.session().await?),
-            Pool::Clickhouse(p) => Connection::Clickhouse(p.session().await?),
-        })
+        let mut c = match &self.kind {
+            Kind::Postgres(p) => Connection::Postgres(p.session().await?),
+            Kind::Mysql(p) => Connection::Mysql(p.session().await?),
+            Kind::Sqlite(p) => Connection::Sqlite(p.session().await?),
+            Kind::Clickhouse(p) => Connection::Clickhouse(p.session().await?),
+            Kind::Jdbc(p) => Connection::Jdbc(p.session().await?, p.dialect()),
+        };
+        for sql in self.init.iter() {
+            if let Err(e) = c.run_simple(sql).await {
+                c.close_on_drop();
+                return Err(e.context(crate::trf!(
+                    "Um comando de início desta conexão falhou: {sql}",
+                    "A startup statement of this connection failed: {sql}"
+                )));
+            }
+        }
+        Ok(c)
     }
 
     pub async fn close(&self) {
@@ -184,6 +240,7 @@ impl Connection {
             Connection::Mysql(_) => Dialect::Mysql,
             Connection::Sqlite(_) => Dialect::Sqlite,
             Connection::Clickhouse(_) => Dialect::Clickhouse,
+            Connection::Jdbc(_, d) => *d,
         }
     }
 
@@ -202,7 +259,13 @@ impl Connection {
     /// Runs one statement and collects at most `opts.limit` rows.
     pub async fn execute(&mut self, stmt: &split::Statement, opts: &ExecOptions) -> ResultSet {
         let dialect = self.dialect();
-        each_session!(self, s => execute_on(s, dialect, stmt, opts).await)
+        if dialect != Dialect::Postgres {
+            return each_session!(self, s => execute_on(s, dialect, stmt, opts).await);
+        }
+        let (mut rs, notices) =
+            each_session!(self, s => notices::hearing(execute_on(s, dialect, stmt, opts)).await);
+        rs.messages = notices;
+        rs
     }
 
     /// Streams the whole result of `sql` to `sink`, without a row limit.
@@ -212,19 +275,7 @@ impl Connection {
 
     /// Runs a statement that returns no rows; gives the rows it changed.
     pub async fn run_statement(&mut self, sql: &str) -> Result<Option<u64>, DbError> {
-        let mut rs = ResultSet {
-            statement: sql.to_string(),
-            start: 0,
-            end: 0,
-            columns: vec![],
-            rows: vec![],
-            rows_affected: None,
-            truncated: false,
-            offset: 0,
-            duration_ms: 0.0,
-            error: None,
-            is_query: false,
-        };
+        let mut rs = ResultSet::empty(sql);
         each_session!(self, s => s.run(sql, 0, &mut rs).await)?;
         Ok(rs.rows_affected)
     }
@@ -240,17 +291,8 @@ impl Connection {
         limit: usize,
     ) -> Result<Vec<Vec<serde_json::Value>>, DbError> {
         let mut rs = ResultSet {
-            statement: sql.to_string(),
-            start: 0,
-            end: 0,
-            columns: vec![],
-            rows: vec![],
-            rows_affected: None,
-            truncated: false,
-            offset: 0,
-            duration_ms: 0.0,
-            error: None,
             is_query: true,
+            ..ResultSet::empty(sql)
         };
         each_session!(self, s => s.run(sql, limit, &mut rs).await)?;
         Ok(rs.rows)
@@ -267,17 +309,10 @@ async fn execute_on<S: DriverSession>(
 ) -> ResultSet {
     let started = Instant::now();
     let mut rs = ResultSet {
-        statement: stmt.text.clone(),
         start: stmt.start,
         end: stmt.end,
-        columns: vec![],
-        rows: vec![],
-        rows_affected: None,
-        truncated: false,
         offset: opts.offset,
-        duration_ms: 0.0,
-        error: None,
-        is_query: false,
+        ..ResultSet::empty(&stmt.text)
     };
     if opts.read_only && is_write(&stmt.text, dialect) {
         rs.error = Some(DbError {
@@ -287,7 +322,7 @@ async fn execute_on<S: DriverSession>(
         return rs;
     }
 
-    let mut sql = if pageable(&stmt.text, dialect) {
+    let mut sql = if !s.pages_by_itself() && pageable(&stmt.text, dialect) {
         wrap_page(&stmt.text, opts.limit, opts.offset)
     } else {
         stmt.text.clone()
@@ -428,6 +463,9 @@ pub fn server_message(e: &anyhow::Error) -> String {
     for cause in e.chain() {
         if let Some(sqlx::Error::Database(d)) = cause.downcast_ref::<sqlx::Error>() {
             return d.message().to_string();
+        }
+        if let Some(jdbc::JdbcError(d)) = cause.downcast_ref() {
+            return d.message.clone();
         }
     }
     e.to_string()

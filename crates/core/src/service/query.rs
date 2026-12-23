@@ -75,7 +75,8 @@ impl Service {
                 open_txn = true;
             }
             opts.in_transaction = open_txn;
-            let rs = conn.execute(&s, &opts).await;
+            let mut rs = conn.execute(&s, &opts).await;
+            let others = std::mem::take(&mut rs.others);
             match statement::transaction_control(&s.text, dialect) {
                 Some(begins) if rs.error.is_none() => open_txn = begins,
                 _ => {}
@@ -95,6 +96,7 @@ impl Service {
                 .map(|e| e.code.is_none() && looks_broken(&e.message))
                 .unwrap_or(false);
             out.push(rs);
+            out.extend(others);
             if broken {
                 // Drop the dead connection; the next run opens a fresh one.
                 drop(conn);

@@ -2,6 +2,7 @@
   import { DROP, dropSql, emptySql, renameSql } from './objectSql';
   import { tr } from '../../lib/i18n';
   import { app, formatCount, quoteIdent } from '../../state/app.svelte';
+  import { badge, qualified, selectFirst } from '../../lib/dialects.svelte';
   import { rpc } from '../../api';
   import type { ObjectInfo, SavedConnection } from '../../api/types';
   import type { DbUser } from '../../api/generated/DbUser';
@@ -17,13 +18,15 @@
     { kinds: ['foreign'], label: tr('Tabelas estrangeiras', 'Foreign tables'), icon: 'foreign' },
     { kinds: ['function'], label: tr('Funções', 'Functions'), icon: 'function' },
     { kinds: ['procedure'], label: tr('Procedimentos', 'Procedures'), icon: 'procedure' },
+    { kinds: ['package'], label: tr('Pacotes', 'Packages'), icon: 'package' },
     { kinds: ['sequence'], label: tr('Sequências', 'Sequences'), icon: 'sequence' },
     { kinds: ['trigger'], label: 'Triggers', icon: 'trigger' },
+    { kinds: ['synonym'], label: tr('Sinônimos', 'Synonyms'), icon: 'link' },
+    { kinds: ['type'], label: tr('Tipos', 'Types'), icon: 'braces' },
     { kinds: ['event'], label: tr('Eventos agendados', 'Scheduled events'), icon: 'event' },
     { kinds: ['extension'], label: tr('Extensões', 'Extensions'), icon: 'extension' },
     { kinds: ['system'], label: tr('Tabelas do sistema', 'System tables'), icon: 'table' },
   ];
-  const DRIVER: Record<string, string> = { postgres: 'PG', mysql: 'MY', sqlite: 'SQ', clickhouse: 'CH' };
 
   let menu = $state<{ x: number; y: number; items: (MenuItem | '-')[] } | null>(null);
 
@@ -91,8 +94,8 @@
   function selectSql(c: SavedConnection, schema: string, name: string) {
     const d = app.tableCache[`${c.id}|${schema}|${name}`];
     const cols = d?.columns.length ? d.columns.map((x) => quoteIdent(x.name, c.driver)).join(', ') : '*';
-    const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(name, c.driver)}`;
-    return `SELECT ${cols}\nFROM ${q}\nLIMIT 100;`;
+    const q = qualified(schema, name, c.driver);
+    return selectFirst(cols, q, 100, c.driver) + ';';
   }
 
   // A column becomes a :name variable when it can be one, so running the
@@ -107,7 +110,7 @@
       return;
     }
     const qi = (n: string) => quoteIdent(n, c.driver);
-    const q = `${qi(schema)}.${qi(name)}`;
+    const q = qualified(schema, name, c.driver);
     const keys = d.columns.filter((x) => x.primaryKey).map((x) => x.name);
     const where = keys.length ? keys.map((k) => `${qi(k)} = ${param(k)}`).join('\n  AND ') : tr('/* condição */', '/* condition */');
     let sql: string;
@@ -217,11 +220,11 @@
 
   function objectMenu(e: MouseEvent, c: SavedConnection, schema: string, o: ObjectInfo) {
     e.preventDefault();
-    const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
+    const q = qualified(schema, o.name, c.driver);
     const items: (MenuItem | '-')[] = [];
     if (hasColumns(o.kind)) {
       items.push({ label: tr('Abrir dados', 'Open data'), icon: 'table', action: () => app.openTable(c.id, schema, o.name, o.kind) });
-      items.push({ label: 'Gerar SELECT', icon: 'sql', action: async () => {
+      items.push({ label: tr('Gerar SELECT', 'Generate SELECT'), icon: 'sql', action: async () => {
         await app.tableDetails(c.id, schema, o.name).catch(() => {});
         app.newSqlTab(c.id, selectSql(c, schema, o.name), schema);
       } });
@@ -233,8 +236,8 @@
       const writable = ['table', 'partitioned', 'foreign'].includes(o.kind);
       if (writable) {
         items.push({ label: tr('Gerar INSERT', 'Generate INSERT'), icon: 'snippet', action: () => generate(c, schema, o.name, 'insert') });
-        items.push({ label: 'Gerar UPDATE', icon: 'snippet', action: () => generate(c, schema, o.name, 'update') });
-        items.push({ label: 'Gerar DELETE', icon: 'snippet', action: () => generate(c, schema, o.name, 'delete') });
+        items.push({ label: tr('Gerar UPDATE', 'Generate UPDATE'), icon: 'snippet', action: () => generate(c, schema, o.name, 'update') });
+        items.push({ label: tr('Gerar DELETE', 'Generate DELETE'), icon: 'snippet', action: () => generate(c, schema, o.name, 'delete') });
       }
       items.push({ label: tr('Abrir DDL no editor', 'Open DDL in editor'), icon: 'braces', action: () => generate(c, schema, o.name, 'ddl') });
       if (writable && (o.kind !== 'partitioned' || c.driver === 'postgres')) {
@@ -280,7 +283,7 @@
       app.notify(ddl.replace(/^--\s*/gm, '') || tr('O servidor não mostrou o código deste objeto.', "The server didn't show this object's code."), 'error');
       return;
     }
-    const q = `${quoteIdent(schema, c.driver)}.${quoteIdent(o.name, c.driver)}`;
+    const q = qualified(schema, o.name, c.driver);
     let sql = ddl;
     if (c.driver === 'mysql') {
       const what = o.kind === 'procedure' ? 'PROCEDURE' : 'FUNCTION';
@@ -347,7 +350,7 @@
       <div class="node lvl0" class:active={app.activeConnId === c.id} role="treeitem" aria-selected={app.activeConnId === c.id} aria-expanded={open}>
         <button class="row" onclick={() => clickConnection(c)} ondblclick={() => on && app.newSqlTab(c.id)} oncontextmenu={(e) => connMenu(e, c)}>
           <span class="chev" class:open><Icon name="chevron" size={12} /></span>
-          <span class="badge d-{c.driver}" style:--tag={c.color ?? 'transparent'}>{DRIVER[c.driver]}</span>
+          <span class="badge d-{c.driver}" style:--tag={c.color ?? 'transparent'}>{badge(c)}</span>
           <span class="name">{c.name}</span>
           {#if c.readOnly}<span class="ro" title={tr('Somente leitura', 'Read-only')}><Icon name="lock" size={12} /></span>{/if}
           {#if app.connecting[c.id]}<span class="spin"></span>

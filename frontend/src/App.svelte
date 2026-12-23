@@ -8,6 +8,8 @@
   import SqlTabView from './features/sql/SqlTabView.svelte';
   import TableTabView from './features/table/TableTabView.svelte';
   import ConnectionDialog from './features/connections/ConnectionDialog.svelte';
+  import DriversDialog from './features/connections/DriversDialog.svelte';
+  import ImportConnectionsDialog from './features/connections/ImportConnectionsDialog.svelte';
   import PasswordDialog from './features/connections/PasswordDialog.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import VariablesDialog from './features/sql/VariablesDialog.svelte';
@@ -265,7 +267,11 @@
 </div>
 
 {#if app.dialog?.kind === 'connection'}
-  <ConnectionDialog config={app.dialog.config} />
+  {#key app.dialog}<ConnectionDialog config={app.dialog.config} />{/key}
+{:else if app.dialog?.kind === 'drivers'}
+  {#key app.dialog}<DriversDialog add={app.dialog.add} name={app.dialog.name} />{/key}
+{:else if app.dialog?.kind === 'importConnections'}
+  <ImportConnectionsDialog />
 {:else if app.dialog?.kind === 'password'}
   <PasswordDialog connId={app.dialog.connId} />
 {:else if app.dialog?.kind === 'confirm'}

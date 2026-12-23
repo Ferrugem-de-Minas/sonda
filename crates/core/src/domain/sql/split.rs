@@ -24,6 +24,30 @@ pub enum Dialect {
     Mysql,
     Sqlite,
     Clickhouse,
+    // The ones below are reached through JDBC drivers.
+    Oracle,
+    /// SQL Server and Sybase.
+    Sqlserver,
+    /// Any other database that follows the standard (Db2, H2, Trino…).
+    Ansi,
+    /// Those that quote names with backticks (Hive, Spark, BigQuery…).
+    Hive,
+}
+
+impl Dialect {
+    /// Reached through the JDBC bridge, where all Sonda knows about the
+    /// database is what its driver tells.
+    pub fn over_jdbc(self) -> bool {
+        matches!(
+            self,
+            Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive
+        )
+    }
+
+    /// Text can escape characters with a backslash.
+    fn backslash(self) -> bool {
+        matches!(self, Dialect::Mysql | Dialect::Clickhouse | Dialect::Hive)
+    }
 }
 
 /// `#` starts a line comment in MySQL, and in ClickHouse when a space or `!` follows.
@@ -179,6 +203,139 @@ impl<'a> Splitter<'a> {
         }
     }
 
+    /// The length of the `/` or `GO` when a line has nothing else.
+    fn batch_end(&self, i: usize) -> Option<usize> {
+        let len = match self.dialect {
+            Dialect::Oracle if self.at(i) == '/' && self.at(i + 1) != '*' => 1,
+            Dialect::Sqlserver if self.starts_with_ci(i, "go") => 2,
+            _ => return None,
+        };
+        let alone_before = self.c[..i]
+            .iter()
+            .rev()
+            .take_while(|c| **c != '\n')
+            .all(|c| c.is_whitespace());
+        let alone_after = self.c[i + len..]
+            .iter()
+            .take_while(|c| **c != '\n')
+            .all(|c| c.is_whitespace());
+        (alone_before && alone_after).then_some(len)
+    }
+
+    /// Where the procedural code that starts at `i` ends: Oracle's PL/SQL
+    /// blocks and SQL Server's batches run whole, semicolons included. They
+    /// go to the line with `/` or `GO`, or else to the end of the block.
+    fn code_block(&self, i: usize) -> Option<usize> {
+        if !matches!(self.dialect, Dialect::Oracle | Dialect::Sqlserver) {
+            return None;
+        }
+        let oracle = self.dialect == Dialect::Oracle;
+        let n = self.c.len();
+        // The words that tell what the statement is.
+        let mut head: Vec<String> = vec![];
+        let mut k = i;
+        while k < n && head.len() < 7 {
+            while k < n && self.c[k].is_whitespace() {
+                k += 1;
+            }
+            let s = k;
+            while k < n && is_ident(self.c[k]) {
+                k += 1;
+            }
+            if s == k {
+                break;
+            }
+            head.push(self.c[s..k].iter().collect::<String>().to_ascii_uppercase());
+        }
+        let words: Vec<&str> = head.iter().map(String::as_str).collect();
+        let first = words.first().copied()?;
+        let creates = matches!(first, "CREATE" | "ALTER")
+            && words[1..]
+                .iter()
+                .find(|w| {
+                    !matches!(
+                        **w,
+                        "OR" | "REPLACE" | "ALTER" | "EDITIONABLE" | "NONEDITIONABLE"
+                    )
+                })
+                .is_some_and(|w| match *w {
+                    "PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER" => true,
+                    "PACKAGE" | "TYPE" | "LIBRARY" => oracle && first == "CREATE",
+                    _ => false,
+                });
+        // `ALTER TRIGGER t DISABLE` and `ALTER PROCEDURE p COMPILE` are plain in Oracle.
+        let creates = creates && !(oracle && first == "ALTER");
+        let block = match first {
+            "BEGIN" => {
+                !matches!(words.get(1).copied(), Some("TRAN" | "TRANSACTION" | "WORK"))
+                    && words.len() > 1
+            }
+            "DECLARE" => true,
+            "IF" | "WHILE" => !oracle,
+            _ => creates,
+        };
+        if !block {
+            return None;
+        }
+        // Up to the end of the batch, minding quotes and comments.
+        let mut depth = 0i32;
+        let mut opened = false;
+        let mut closed: Option<usize> = None;
+        let mut previous = String::new();
+        let mut k = i;
+        while k < n {
+            if self.batch_end(k).is_some() {
+                return Some(k);
+            }
+            let ch = self.c[k];
+            if ch == '-' && self.at(k + 1) == '-' {
+                while k < n && self.c[k] != '\n' {
+                    k += 1;
+                }
+            } else if ch == '/' && self.at(k + 1) == '*' {
+                k += 2;
+                while k < n && !(self.c[k] == '*' && self.at(k + 1) == '/') {
+                    k += 1;
+                }
+                k = (k + 2).min(n);
+            } else if ch == '\'' || ch == '"' {
+                k = self.skip_quoted(k, ch, false);
+            } else if ch.is_alphabetic() || ch == '_' {
+                let s = k;
+                while k < n && is_ident(self.c[k]) {
+                    k += 1;
+                }
+                let w: String = self.c[s..k].iter().collect::<String>().to_ascii_uppercase();
+                let after_end = previous == "END";
+                match w.as_str() {
+                    "BEGIN" => {
+                        depth += 1;
+                        opened = true;
+                    }
+                    "CASE" if !after_end => depth += 1,
+                    "IF" | "LOOP" if after_end => depth += 1,
+                    "END" => depth -= 1,
+                    _ => {}
+                }
+                previous = w;
+            } else {
+                // Oracle's anonymous blocks and routines end at the `END;`
+                // that closes the outer BEGIN.
+                if ch == ';' && oracle && opened && depth <= 0 && closed.is_none() {
+                    closed = Some(k + 1);
+                }
+                if !ch.is_whitespace() {
+                    previous.clear();
+                }
+                k += 1;
+            }
+        }
+        // Without a `/` anywhere, a second statement may follow the block;
+        // packages have many blocks and go to the end.
+        let whole = words.iter().any(|w| *w == "PACKAGE" || *w == "TYPE");
+        Some(closed.filter(|_| !whole).unwrap_or(n))
+    }
+
     fn run(&mut self) {
         let n = self.c.len();
         let mut delim: Vec<char> = vec![';'];
@@ -242,7 +399,7 @@ impl<'a> Splitter<'a> {
                 continue;
             }
             if ch == '/' && self.at(i + 1) == '*' {
-                let nested = self.dialect == Dialect::Postgres;
+                let nested = matches!(self.dialect, Dialect::Postgres | Dialect::Sqlserver);
                 let mut lvl = 1;
                 i += 2;
                 while i < n && lvl > 0 {
@@ -258,6 +415,32 @@ impl<'a> Splitter<'a> {
                 }
                 line_has_content = true;
                 continue;
+            }
+
+            // A line with only `/` (Oracle) or `GO` (SQL Server) ends what came
+            // before it, and such a block keeps its semicolons.
+            if let Some(len) = self.batch_end(i) {
+                self.push(stmt_start, i);
+                i += len;
+                stmt_start = i;
+                words_in_stmt.clear();
+                depth = 0;
+                parens = 0;
+                stmt_has_content = false;
+                line_has_content = false;
+                continue;
+            }
+            if !stmt_has_content && !ch.is_whitespace() {
+                if let Some(end) = self.code_block(i) {
+                    self.push(stmt_start, end);
+                    i = end;
+                    stmt_start = end;
+                    words_in_stmt.clear();
+                    depth = 0;
+                    parens = 0;
+                    line_has_content = true;
+                    continue;
+                }
             }
 
             // Delimiter (outside blocks).
@@ -305,24 +488,19 @@ impl<'a> Splitter<'a> {
                         && i > 0
                         && (self.c[i - 1] == 'e' || self.c[i - 1] == 'E')
                         && (i < 2 || !is_ident(self.c[i - 2]));
-                    let bs =
-                        matches!(self.dialect, Dialect::Mysql | Dialect::Clickhouse) || e_string;
+                    let bs = self.dialect.backslash() || e_string;
                     i = self.skip_quoted(i, '\'', bs);
                     continue;
                 }
                 '"' => {
-                    i = self.skip_quoted(
-                        i,
-                        '"',
-                        matches!(self.dialect, Dialect::Mysql | Dialect::Clickhouse),
-                    );
+                    i = self.skip_quoted(i, '"', self.dialect.backslash());
                     continue;
                 }
                 '`' if self.dialect != Dialect::Postgres => {
                     i = self.skip_quoted(i, '`', self.dialect == Dialect::Clickhouse);
                     continue;
                 }
-                '[' if self.dialect == Dialect::Sqlite => {
+                '[' if matches!(self.dialect, Dialect::Sqlite | Dialect::Sqlserver) => {
                     let mut k = i + 1;
                     while k < n && self.c[k] != ']' {
                         k += 1;

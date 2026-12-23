@@ -5005,12 +5005,15 @@ dependencies = [
 name = "sonda-core"
 version = "0.1.0"
 dependencies = [
+ "aes 0.9.4",
  "anyhow",
  "async-trait",
  "base64 0.22.1",
  "calamine",
+ "cbc 0.2.1",
  "csv",
  "dirs 5.0.1",
+ "flate2",
  "futures",
  "hex",
  "keyring",
@@ -5021,11 +5024,15 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "sys-locale",
+ "tar",
  "tokio",
+ "tracing",
  "ts-rs",
  "uuid",
+ "zip",
 ]
 
 [[package]]

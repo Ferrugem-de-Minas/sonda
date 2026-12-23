@@ -15,7 +15,7 @@ use crate::application::ports::{Database, RowSink};
 use crate::domain::design::{self, TableDesign};
 use crate::domain::model::{ColumnInfo, TableDetails, ValueKind};
 use crate::domain::sql::literal::literal;
-use crate::domain::sql::quote::quote_ident;
+use crate::domain::sql::quote::{qualified, quote_ident};
 use crate::domain::sql::split::Dialect;
 
 const TABLE_KINDS: [&str; 2] = ["table", "partitioned"];
@@ -351,9 +351,8 @@ pub async fn schemas(src: &dyn Database, a: &CompareArg, dst: &dyn Database) -> 
         if !lnames.contains(t.name.as_str()) {
             let statements = if same_dialect {
                 vec![format!(
-                    "DROP TABLE {}.{}",
-                    quote_ident(&a.target_schema, dd),
-                    quote_ident(&t.name, dd)
+                    "DROP TABLE {}",
+                    qualified(&a.target_schema, &t.name, dd)
                 )]
             } else {
                 vec![]
@@ -665,10 +664,9 @@ pub async fn data(src: &dyn Database, a: &CompareArg, dst: &dyn Database) -> Res
         let order: Vec<String> = key.iter().map(|c| quote_ident(c, d)).collect();
         let filter = a.filter.as_deref().map(str::trim).filter(|f| !f.is_empty());
         format!(
-            "SELECT {} FROM {}.{}{} ORDER BY {}",
+            "SELECT {} FROM {}{} ORDER BY {}",
             cols.join(", "),
-            quote_ident(schema, d),
-            quote_ident(&table, d),
+            qualified(schema, &table, d),
             filter.map(|f| format!(" WHERE {f}")).unwrap_or_default(),
             order.join(", ")
         )
@@ -694,11 +692,7 @@ pub async fn data(src: &dyn Database, a: &CompareArg, dst: &dyn Database) -> Res
         ..Default::default()
     };
     let tcols = target.cols.clone();
-    let qtable = format!(
-        "{}.{}",
-        quote_ident(&a.target_schema, dd),
-        quote_ident(&table, dd)
-    );
+    let qtable = qualified(&a.target_schema, &table, dd);
     let qcols: Vec<String> = columns.iter().map(|c| quote_ident(c, dd)).collect();
     let lit = |v: &Value, i: usize| literal(v, tcols.get(i), dd);
     let where_key = |cells: &[Value]| -> String {

@@ -21,14 +21,18 @@ fn socket_path() -> PathBuf {
     }
     match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir).join("sonda.sock"),
-        _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/dev.sonda.desktop/mcp.sock"),
+        _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+            .join(".local/share/dev.sonda.desktop/mcp.sock"),
     }
 }
 
 /// The command that registers Sonda in Claude Code.
 #[tauri::command]
 pub fn mcp_command() -> String {
-    let exe = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok()).unwrap_or_default();
+    let exe = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .unwrap_or_default();
     let exe = match exe.to_string_lossy().as_ref() {
         path if path.starts_with("/usr/bin/") => path["/usr/bin/".len()..].to_string(),
         path if path.contains(' ') => format!("'{path}'"),
@@ -56,11 +60,19 @@ pub fn mcp_attention(window: tauri::WebviewWindow, on: bool) {
 
 /// Answers what doesn't depend on the app. `None` for notifications; `Err` with the call to pass on.
 fn answer(msg: &Value) -> Result<Option<Value>, Value> {
-    let Some(id) = msg.get("id").filter(|_| msg.get("method").is_some()) else { return Ok(None) };
+    let Some(id) = msg.get("id").filter(|_| msg.get("method").is_some()) else {
+        return Ok(None);
+    };
     let result = match msg["method"].as_str().unwrap_or_default() {
         "initialize" => {
-            let asked = msg["params"]["protocolVersion"].as_str().unwrap_or_default();
-            let version = if ["2024-11-05", "2025-03-26", "2025-06-18"].contains(&asked) { asked } else { "2025-06-18" };
+            let asked = msg["params"]["protocolVersion"]
+                .as_str()
+                .unwrap_or_default();
+            let version = if ["2024-11-05", "2025-03-26", "2025-06-18"].contains(&asked) {
+                asked
+            } else {
+                "2025-06-18"
+            };
             json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
@@ -69,14 +81,22 @@ fn answer(msg: &Value) -> Result<Option<Value>, Value> {
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": serde_json::from_str::<Value>(TOOLS).expect("invalid tools.json") }),
-        "tools/call" => return Err(json!({ "tool": msg["params"]["name"], "args": msg["params"]["arguments"] })),
+        "tools/list" => {
+            json!({ "tools": serde_json::from_str::<Value>(TOOLS).expect("invalid tools.json") })
+        }
+        "tools/call" => {
+            return Err(
+                json!({ "tool": msg["params"]["name"], "args": msg["params"]["arguments"] }),
+            )
+        }
         other => {
             let error = json!({ "code": -32601, "message": format!("unknown method: {other}") });
             return Ok(Some(json!({ "jsonrpc": "2.0", "id": id, "error": error })));
         }
     };
-    Ok(Some(json!({ "jsonrpc": "2.0", "id": id, "result": result })))
+    Ok(Some(
+        json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+    ))
 }
 
 fn tool_result(id: &Value, ok: bool, text: &str) -> Value {
@@ -122,18 +142,31 @@ mod platform {
     // ---------- `sonda mcp` ----------
 
     pub fn stdio() {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio").block_on(serve_stdio(
-            BufReader::new(tokio::io::stdin()),
-            tokio::io::stdout(),
-            socket_path(),
-        ));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio")
+            .block_on(serve_stdio(
+                BufReader::new(tokio::io::stdin()),
+                tokio::io::stdout(),
+                socket_path(),
+            ));
     }
 
-    pub(super) async fn serve_stdio(input: impl AsyncBufReadExt + Unpin, mut output: impl AsyncWriteExt + Unpin + Send + 'static, socket: PathBuf) {
+    pub(super) async fn serve_stdio(
+        input: impl AsyncBufReadExt + Unpin,
+        mut output: impl AsyncWriteExt + Unpin + Send + 'static,
+        socket: PathBuf,
+    ) {
         let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
         let writer = async move {
             while let Some(msg) = rx.recv().await {
-                if output.write_all(format!("{msg}\n").as_bytes()).await.is_err() || output.flush().await.is_err() {
+                if output
+                    .write_all(format!("{msg}\n").as_bytes())
+                    .await
+                    .is_err()
+                    || output.flush().await.is_err()
+                {
                     break;
                 }
             }
@@ -142,7 +175,9 @@ mod platform {
             let mut calls: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
             let mut lines = input.lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
                 if msg["method"] == "notifications/cancelled" {
                     // Dropping the connection tells the app, which closes the confirmation if there is one.
                     if let Some(call) = calls.remove(&msg["params"]["requestId"].to_string()) {
@@ -159,7 +194,8 @@ mod platform {
                         calls.insert(
                             id.to_string(),
                             tokio::spawn(async move {
-                                let (ok, text) = forward(&socket, &call).await.unwrap_or_else(|e| (false, e));
+                                let (ok, text) =
+                                    forward(&socket, &call).await.unwrap_or_else(|e| (false, e));
                                 let _ = tx.send(tool_result(&id, ok, &text));
                             }),
                         );
@@ -171,13 +207,29 @@ mod platform {
     }
 
     async fn forward(socket: &Path, call: &Value) -> Result<(bool, String), String> {
-        let mut stream = UnixStream::connect(socket).await.map_err(|_| CLOSED.to_string())?;
-        let lost = |_| "Sonda closed before replying. Check in the app whether the action was done.".to_string();
-        stream.write_all(format!("{call}\n").as_bytes()).await.map_err(lost)?;
+        let mut stream = UnixStream::connect(socket)
+            .await
+            .map_err(|_| CLOSED.to_string())?;
+        let lost = |_| {
+            "Sonda closed before replying. Check in the app whether the action was done."
+                .to_string()
+        };
+        stream
+            .write_all(format!("{call}\n").as_bytes())
+            .await
+            .map_err(lost)?;
         let mut reply = String::new();
-        BufReader::new(stream).read_line(&mut reply).await.map_err(lost)?;
-        let v: Value = serde_json::from_str(&reply).map_err(|_| "Sonda closed before replying. Check in the app whether the action was done.")?;
-        Ok((v["ok"] == true, v["text"].as_str().unwrap_or_default().to_string()))
+        BufReader::new(stream)
+            .read_line(&mut reply)
+            .await
+            .map_err(lost)?;
+        let v: Value = serde_json::from_str(&reply).map_err(|_| {
+            "Sonda closed before replying. Check in the app whether the action was done."
+        })?;
+        Ok((
+            v["ok"] == true,
+            v["text"].as_str().unwrap_or_default().to_string(),
+        ))
     }
 
     // ---------- the app ----------
@@ -234,16 +286,27 @@ mod platform {
         let (read, mut write) = stream.into_split();
         let mut read = BufReader::new(read);
         let mut line = String::new();
-        if (&mut read).take(MAX_REQUEST).read_line(&mut line).await.is_err() {
+        if (&mut read)
+            .take(MAX_REQUEST)
+            .read_line(&mut line)
+            .await
+            .is_err()
+        {
             return;
         }
-        let Ok(call) = serde_json::from_str::<Value>(&line) else { return };
+        let Ok(call) = serde_json::from_str::<Value>(&line) else {
+            return;
+        };
         let state = app.state::<McpState>();
         let reply = if state.ready.load(Ordering::Relaxed) {
             let id = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
             let (tx, rx) = oneshot::channel();
             state.waiting.lock().unwrap().insert(id.clone(), tx);
-            let _ = app.emit_to("main", "mcp-call", json!({ "id": id, "tool": call["tool"], "args": call["args"] }));
+            let _ = app.emit_to(
+                "main",
+                "mcp-call",
+                json!({ "id": id, "tool": call["tool"], "args": call["args"] }),
+            );
             let mut rest = [0u8; 1];
             let reply = tokio::select! {
                 r = rx => r.ok(),
@@ -294,7 +357,10 @@ mod tests {
         let (read, mut write) = tokio::io::split(client);
         let mut lines = BufReader::new(read).lines();
         let mut ask = async |msg: Value| -> Value {
-            write.write_all(format!("{msg}\n").as_bytes()).await.unwrap();
+            write
+                .write_all(format!("{msg}\n").as_bytes())
+                .await
+                .unwrap();
             serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap()
         };
 
@@ -302,12 +368,23 @@ mod tests {
         assert_eq!(hello["result"]["protocolVersion"], "2025-03-26");
         let tools = ask(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).await;
         let tools = tools["result"]["tools"].as_array().unwrap();
-        assert!(tools.iter().all(|t| t["name"].is_string() && t["inputSchema"]["type"] == "object"));
-        assert_eq!(ask(json!({"jsonrpc":"2.0","id":2,"method":"nothing"})).await["error"]["code"], -32601);
+        assert!(tools
+            .iter()
+            .all(|t| t["name"].is_string() && t["inputSchema"]["type"] == "object"));
+        assert_eq!(
+            ask(json!({"jsonrpc":"2.0","id":2,"method":"nothing"})).await["error"]["code"],
+            -32601
+        );
 
         let call = json!({"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"anything","arguments":{}}});
         let closed = ask(call.clone()).await;
-        assert!(closed["result"]["isError"] == true && closed["result"]["content"][0]["text"].as_str().unwrap().contains("closed"));
+        assert!(
+            closed["result"]["isError"] == true
+                && closed["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("closed")
+        );
 
         // The app opens later: the same session starts to work.
         let app = tokio::net::UnixListener::bind(&socket).unwrap();
@@ -316,11 +393,21 @@ mod tests {
             let mut stream = BufReader::new(stream);
             let mut line = String::new();
             stream.read_line(&mut line).await.unwrap();
-            assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["tool"], "anything");
-            stream.write_all(b"{\"ok\":true,\"text\":\"fine\"}\n").await.unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&line).unwrap()["tool"],
+                "anything"
+            );
+            stream
+                .write_all(b"{\"ok\":true,\"text\":\"fine\"}\n")
+                .await
+                .unwrap();
         });
         let open = ask(call).await;
-        assert!(open["id"] == "a" && open["result"]["isError"] == false && open["result"]["content"][0]["text"] == "fine");
+        assert!(
+            open["id"] == "a"
+                && open["result"]["isError"] == false
+                && open["result"]["content"][0]["text"] == "fine"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

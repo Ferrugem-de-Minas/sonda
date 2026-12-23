@@ -6,6 +6,7 @@ mod args;
 mod assistant;
 mod connections;
 mod files;
+mod jdbc;
 mod query;
 mod rpc;
 
@@ -23,6 +24,7 @@ use tokio::sync::Mutex;
 use ts_rs::TS;
 
 use crate::application::{self as app, transfer};
+use crate::domain::dbeaver::FoundConnection;
 use crate::domain::design;
 use crate::domain::edit::{self, SaveResult};
 use crate::domain::export::ExportArg;
@@ -31,7 +33,10 @@ use crate::domain::sql::split::{self, Dialect};
 use crate::domain::sql::statement;
 use crate::infrastructure::claude_code as ai;
 use crate::infrastructure::db::{self, Connection, Pool};
+use crate::infrastructure::download::Progress;
 use crate::infrastructure::export;
+use crate::infrastructure::java::Java;
+use crate::infrastructure::jdbc_drivers::JdbcDrivers;
 use crate::infrastructure::persistence::connections_file::ConnectionsFile;
 use crate::infrastructure::persistence::private_file::write_private;
 use crate::infrastructure::persistence::scripts::{Favorite, ScriptInfo, Scripts};
@@ -45,8 +50,9 @@ use app::table_edits::{DesignArg, SaveChangesArg};
 struct Open {
     pool: Pool,
     config: ConnectionConfig,
-    /// Kept alive as long as the pool; dropping it closes the forward.
-    _tunnel: Option<Tunnel>,
+    /// Kept alive as long as the pool; dropping one closes its forward. A
+    /// joined connection has one per database that needs it.
+    _tunnels: Vec<Tunnel>,
 }
 
 /// Where the saved passwords are kept, for the connection dialog.
@@ -77,6 +83,12 @@ pub struct Service {
     /// Passwords typed for this run only (not saved).
     typed_passwords: std::sync::Mutex<HashMap<String, String>>,
     typed_ssh: std::sync::Mutex<HashMap<String, SshSecrets>>,
+    typed_jdbc: std::sync::Mutex<HashMap<String, BTreeMap<String, String>>>,
+    java: Java,
+    drivers: JdbcDrivers,
+    progress: Progress,
+    /// Where the downloaded drivers and Java are.
+    data: PathBuf,
     /// Where saved passwords are kept.
     vault: Vault,
     /// Saved scripts and favourite objects.
@@ -100,6 +112,14 @@ pub struct Service {
 
 impl Service {
     pub fn new(store: Option<PathBuf>) -> Self {
+        // Downloads are kept apart from the settings, which people back up.
+        let data = match &store {
+            Some(s) => s.parent().map(|p| p.join("jdbc")).unwrap_or_default(),
+            None => dirs::data_local_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("sonda")
+                .join("jdbc"),
+        };
         let store = store.unwrap_or_else(|| {
             dirs::config_dir()
                 .unwrap_or_else(|| PathBuf::from("."))
@@ -110,7 +130,15 @@ impl Service {
         let scripts = Scripts::new(dir);
         let tasks = Tasks::new(dir);
         let ai = ai::Store::new(dir);
+        let progress = Progress::default();
+        let drivers = JdbcDrivers::new(dir, &data, progress.clone());
+        let java = Java::new(data.join("java"), progress.clone());
         Self {
+            java,
+            drivers,
+            progress,
+            data,
+            typed_jdbc: Default::default(),
             connections: ConnectionsFile::new(store),
             scripts,
             tasks,

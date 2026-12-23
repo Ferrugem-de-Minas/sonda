@@ -11,6 +11,7 @@ import type { TaskRun } from '../api/generated/TaskRun';
 import type { AiEvent } from '../api/generated/AiEvent';
 import type { AiStatus } from '../api/generated/AiStatus';
 import type { Knowledge } from '../api/generated/Knowledge';
+import { CODE_KINDS, explainSql, qualified, quoteIdent } from '../lib/dialects.svelte';
 import { DEFAULT_THEME } from '../lib/themes';
 
 /** One message in a conversation with the assistant. */
@@ -245,13 +246,7 @@ function persist(key: string, v: unknown) {
   }
 }
 
-export function quoteIdent(name: string, driver: string | undefined) {
-  if (driver === 'mysql') return '`' + name.replace(/`/g, '``') + '`';
-  // ClickHouse names are case-sensitive, so mixed case can stay bare.
-  if (driver === 'clickhouse') return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : '`' + name.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`';
-  if (/^[a-z_][a-z0-9_]*$/.test(name)) return name;
-  return '"' + name.replace(/"/g, '""') + '"';
-}
+export { quoteIdent };
 
 class AppState {
   connections = $state<SavedConnection[]>([]);
@@ -292,6 +287,8 @@ class AppState {
     | { kind: 'connection'; config: Partial<SavedConnection> | null }
     | { kind: 'password'; connId: string }
     | { kind: 'settings' }
+    | { kind: 'drivers'; add?: boolean; name?: string }
+    | { kind: 'importConnections' }
     | { kind: 'import'; connId: string; schema: string; table: string | null }
     | { kind: 'copy'; connId: string; schema: string; tables: string[] }
     | ConfirmDialog
@@ -638,7 +635,7 @@ class AppState {
       }
       return;
     }
-    const routine = ['function', 'procedure', 'trigger', 'sequence', 'event', 'extension'].includes(objKind);
+    const routine = CODE_KINDS.includes(objKind);
     const tab: TableTab = {
       id: uid('t'),
       kind: 'table',
@@ -1063,7 +1060,7 @@ class AppState {
   private refreshTreeAfterChange(connId: string, results: ResultSet[]) {
     const ddl = results.some((r) => /^\s*(create|drop|alter)\b/i.test(r.statement));
     if (!ddl) return;
-    for (const k of Object.keys(this.objects)) if (k.startsWith(connId + '|')) void this.loadObjects(connId, k.split('|')[1], true);
+    for (const k of Object.keys(this.objects)) if (k.startsWith(connId + '|')) void this.loadObjects(connId, k.slice(connId.length + 1), true);
   }
 
   async loadMore(tab: SqlTab) {
@@ -1124,19 +1121,13 @@ class AppState {
     const dialect = this.conn(tab.connId)?.driver ?? 'postgres';
     if (!(await this.ensureConnected(tab.connId))) return;
     const body = statement.trim().replace(/;\s*$/, '');
-    const sql =
-      dialect === 'postgres'
-        ? `EXPLAIN (${analyze ? 'ANALYZE, BUFFERS, ' : ''}FORMAT JSON) ${body}`
-        : dialect === 'mysql'
-          ? `EXPLAIN ${analyze ? 'ANALYZE' : 'FORMAT=TREE'} ${body}`
-          : dialect === 'sqlite'
-            ? `EXPLAIN QUERY PLAN ${body}`
-            : `EXPLAIN ${analyze ? 'PIPELINE' : 'indexes = 1'} ${body}`;
+    // Oracle and SQL Server need more than one statement to show a plan.
+    const several = dialect === 'oracle' || dialect === 'sqlserver';
     tab.running = true;
     tab.startedAt = performance.now();
     try {
-      const r = await rpc('query', { id: tab.connId, session: tab.id, schema: this.sqlSchema(tab), sql, mode: 'exact', limit: 5000 });
-      const rs = r.results[0];
+      const r = await rpc('query', { id: tab.connId, session: tab.id, schema: this.sqlSchema(tab), sql: explainSql(dialect, body, analyze), mode: several ? 'all' : 'exact', limit: 5000 });
+      const rs = r.results.find((x) => x.error) ?? r.results.find((x) => x.isQuery) ?? r.results[0];
       if (rs?.error) {
         tab.results = r.results;
         tab.activeResult = 0;
@@ -1206,7 +1197,7 @@ class AppState {
 
   tableSql(tab: TableTab) {
     const driver = this.conn(tab.connId)?.driver;
-    const q = `${quoteIdent(tab.schema, driver)}.${quoteIdent(tab.name, driver)}`;
+    const q = qualified(tab.schema, tab.name, driver);
     let sql = `SELECT * FROM ${q}`;
     if (tab.where.trim()) sql += `\nWHERE ${tab.where.trim()}`;
     if (tab.sort) sql += `\nORDER BY ${quoteIdent(tab.sort.col, driver)} ${tab.sort.dir === 1 ? 'ASC' : 'DESC'}`;
@@ -1230,7 +1221,7 @@ class AppState {
     try {
       if (!(await this.ensureConnected(tab.connId))) return;
       tab.details = await this.tableDetails(tab.connId, tab.schema, tab.name, true);
-      if (withData && !['function', 'procedure', 'trigger', 'sequence', 'event', 'extension'].includes(tab.objKind)) await this.loadTableData(tab);
+      if (withData && !CODE_KINDS.includes(tab.objKind)) await this.loadTableData(tab);
     } catch (e) {
       tab.error = String((e as Error).message ?? e);
     } finally {
