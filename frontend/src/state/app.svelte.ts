@@ -20,6 +20,10 @@ import type { Knowledge } from '../api/generated/Knowledge';
 import { CODE_KINDS, explainSql, qualified, quoteIdent } from '../lib/dialects.svelte';
 import type { ComputedColumn } from '../lib/formula';
 import { DEFAULT_THEME } from '../lib/themes.svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import type { CellPick } from '../features/details/pick';
+
+export type RightPanel = 'details' | 'assistant' | null;
 
 /** One message in a conversation with the assistant. */
 export interface AiMessage {
@@ -104,7 +108,9 @@ export interface TableTab {
   schema: string;
   name: string;
   objKind: string;
-  view: 'data' | 'columns' | 'indexes' | 'constraints' | 'relations' | 'ddl';
+  view: 'data' | 'structure' | 'ddl';
+  /** Column open in the details panel. */
+  column?: string | null;
   details: TableDetails | null;
   data: ResultSet | null;
   where: string;
@@ -282,7 +288,7 @@ export interface ConfirmDialog {
   body: string;
   sql?: string;
   /** Text field asked before confirming (e.g. the new name). */
-  input?: { label: string; value: string };
+  input?: { label: string; value: string; /** Only this text confirms. */ match?: string };
   /** Closed without choosing a button. */
   cancel?: () => void;
   buttons: { label: string; tone?: 'primary' | 'danger'; action: (input: string) => void | Promise<void> }[];
@@ -335,8 +341,10 @@ class AppState {
   filter = $state('');
   /** What the side panel shows. */
   sideView = $state<'tree' | 'scripts'>(store('sonda.sideView', 'tree'));
-  /** The assistant panel is open. */
-  aiOpen = $state<boolean>(store('sonda.aiOpen', false));
+  /** What the panel on the right shows; null when it is closed. */
+  rightPanel = $state<RightPanel>(store<RightPanel>('sonda.rightPanel', store('sonda.aiOpen', false) ? 'assistant' : (globalThis.innerWidth ?? 0) >= 1280 ? 'details' : null));
+  /** How to read what is selected in the grid of each tab. */
+  picks = new SvelteMap<string, () => CellPick | null>();
   aiStatus = $state<AiStatus | null>(null);
   /** Conversations by connection id. */
   aiChats = $state<Record<string, AiChat>>(store('sonda.aiChats', {}));
@@ -347,7 +355,10 @@ class AppState {
   /** Incremented to ask the panel to focus its input. */
   aiFocus = $state(0);
   scripts = $state<ScriptInfo[]>([]);
+  /** Tables and other objects pinned to the top of the tree. */
   favorites = $state<Favorite[]>([]);
+  /** The last objects opened, newest first. */
+  recent = $state<Favorite[]>(store('sonda.recent', []));
 
   tabs = $state<Tab[]>([]);
   activeTabId = $state<string | null>(null);
@@ -535,10 +546,27 @@ class AppState {
     const on = !this.isFavorite(connId, schema, name);
     try {
       this.favorites = await rpc('setFavorite', { favorite: { connId, schema, name, kind }, on });
-      this.notify(on ? tr(`${name} nos favoritos`, `${name} added to favorites`) : tr(`${name} saiu dos favoritos`, `${name} removed from favorites`), 'ok');
+      this.notify(on ? tr(`${name} fixada no alto da árvore`, `${name} pinned to the top of the tree`) : tr(`${name} não está mais fixada`, `${name} is no longer pinned`), 'ok');
     } catch (e) {
       this.notify(String((e as Error).message ?? e), 'error');
     }
+  }
+
+  private noteOpened(f: Favorite) {
+    const same = (x: Favorite) => x.connId === f.connId && x.schema === f.schema && x.name === f.name;
+    let left = 12;
+    // The last ones of each connection.
+    this.recent = [f, ...this.recent.filter((x) => !same(x))].filter((x) => x.connId !== f.connId || left-- > 0);
+    persist('sonda.recent', this.recent);
+  }
+
+  /** The last tables opened in a connection that still exist and aren't pinned. */
+  recentOf(connId: string) {
+    const there = (f: Favorite) => {
+      const l = this.objects[`${connId}|${f.schema}`];
+      return !Array.isArray(l) || l.some((o) => o.name === f.name);
+    };
+    return this.recent.filter((f) => f.connId === connId && !this.isFavorite(connId, f.schema, f.name) && there(f)).slice(0, 5);
   }
 
   private scriptTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -831,6 +859,7 @@ class AppState {
   }
 
   openTable(connId: string, schema: string, name: string, objKind: string, where = '') {
+    this.noteOpened({ connId, schema, name, kind: objKind });
     const existing = this.tabs.find((t) => t.kind === 'table' && t.connId === connId && t.schema === schema && t.name === name) as TableTab | undefined;
     if (existing) {
       this.activeTabId = existing.id;
@@ -1254,15 +1283,27 @@ class AppState {
     return tab;
   }
 
+  /**
+   * In production, what reaches a whole table is only confirmed by typing its
+   * name; with several, the name of the connection. Undefined asks nothing.
+   */
+  typeToConfirm(connId: string, wiped: string[]): ConfirmDialog['input'] {
+    if (!wiped.length || !this.isProduction(connId)) return undefined;
+    const match = wiped.length === 1 ? wiped[0] : (this.conn(connId)?.name ?? wiped[0]);
+    return { label: tr(`Isto atinge tudo em ${wiped.join(', ')}. Digite ${match} para confirmar`, `This reaches everything in ${wiped.join(', ')}. Type ${match} to confirm`), value: '', match };
+  }
+
   /** In production, shows the SQL that changes something and waits for a yes. */
   async mayChange(connId: string, sql: string): Promise<boolean> {
     const c = this.conn(connId);
     if (!c || !this.isProduction(connId)) return true;
     if (await rpc('onlyReads', { sql, dialect: c.driver })) return true;
+    const wiped = await rpc('wipes', { sql, dialect: c.driver });
     return new Promise((resolve) => {
       this.confirm({
         title: tr(`Alterar ${c.name}?`, `Change ${c.name}?`),
         body: c.environment === 'production' ? tr('Esta conexão está marcada como produção.', 'This connection is marked as production.') : tr('Ela junta um banco de produção em que se pode gravar.', 'It joins a production database that can be written to.'),
+        input: this.typeToConfirm(connId, wiped),
         sql: sql.trim(),
         buttons: [{ label: tr('Rodar em produção', 'Run in production'), tone: 'danger', action: () => resolve(true) }],
         cancel: () => resolve(false),
@@ -1661,9 +1702,35 @@ class AppState {
     return this.activeTab?.connId ?? this.activeConnId ?? null;
   }
 
+  /** Tells the details panel how to read the selection of a tab, while the tab is open. */
+  pickFrom(tabId: string, read: () => CellPick | null) {
+    this.picks.set(tabId, read);
+    return () => void this.picks.delete(tabId);
+  }
+
+  /** The panel on the right that fits the open tab. Details follow only what has rows or columns. */
+  get shownPanel(): RightPanel {
+    if (this.rightPanel === 'details' && !['sql', 'table'].includes(this.activeTab?.kind ?? '')) return null;
+    return this.rightPanel;
+  }
+
+  toggleDetails() {
+    this.showPanel(this.shownPanel === 'details' ? null : 'details');
+  }
+
+  get aiOpen() {
+    return this.rightPanel === 'assistant';
+  }
+
+  showPanel(panel: RightPanel) {
+    if (panel === 'assistant') return this.toggleAi(true);
+    this.rightPanel = panel;
+    persist('sonda.rightPanel', panel);
+  }
+
   toggleAi(open = !this.aiOpen) {
-    this.aiOpen = open;
-    persist('sonda.aiOpen', open);
+    this.rightPanel = open ? 'assistant' : null;
+    persist('sonda.rightPanel', this.rightPanel);
     if (open) {
       if (!this.aiStatus) void this.loadAiStatus();
       this.aiFocus++;

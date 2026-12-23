@@ -24,6 +24,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'previous_tab', place: 'app', keys: 'Ctrl-Shift-Tab', label: tr('Aba anterior', 'Previous tab') },
   { id: 'search', place: 'app', keys: 'Mod-Shift-f', label: tr('Buscar no banco', 'Search the database') },
   { id: 'history', place: 'app', keys: 'Mod-h', label: tr('Histórico de comandos', 'Command history') },
+  { id: 'details', place: 'app', keys: 'Mod-Shift-d', label: tr('Detalhes da linha ou da tabela', 'Details of the row or table') },
   { id: 'assistant', place: 'app', keys: 'Mod-j', label: tr('Assistente', 'Assistant') },
   { id: 'settings', place: 'app', keys: 'Mod-,', label: tr('Aparência e preferências', 'Appearance and preferences') },
   { id: 'run', place: 'editor', keys: 'Mod-Enter', label: tr('Executar o comando sob o cursor', 'Run the command under the cursor') },

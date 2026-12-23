@@ -11,7 +11,7 @@ import type { IndexDesign } from '../api/generated/IndexDesign';
 import type { RowChange } from '../api/generated/RowChange';
 import type { TableDesign } from '../api/generated/TableDesign';
 import { type Args, type Call, type Handler } from './bridge';
-import { change, columnsOf, errorText, fullName, label, noHidden, object, open, plural, read, readOne, refresh, resultText, rowsText, sqlItem, writable } from './common';
+import { change, columnsOf, confirmChange, errorText, fullName, label, noHidden, object, open, plural, read, readOne, refresh, resultText, rowsText, sqlItem, writable } from './common';
 
 /** The session that keeps a transaction open between calls. */
 const SESSION = 'terminal';
@@ -22,7 +22,8 @@ const asScript = (list: string[]) => list.map((s) => `${s.trim().replace(/;$/, '
 
 /** Shows the statements, and runs them after the confirmation. */
 async function confirmAndRun(c: SavedConnection, schema: string, title: string, yes: string, statements: string[], note: string[], call: Call) {
-  await call.confirm(title, [where(c), ...note, sqlItem(asScript(statements))], yes);
+  const script = asScript(statements);
+  await confirmChange(c, title, [where(c), ...note, sqlItem(script)], yes, script, call);
   for (const [i, sql] of statements.entries()) {
     try {
       await change(c, sql, call, schema);
@@ -74,10 +75,13 @@ export const sql: Record<string, Handler> = {
     if (!reads) {
       writable(c);
       if (a.keep_open && c.driver === 'clickhouse') throw new Error('ClickHouse has no transactions: use it without keep_open');
-      await call.confirm(
+      await confirmChange(
+        c,
         statements.length === 1 ? tr('Rodar este comando?', 'Run this statement?') : tr(`Rodar estes ${statements.length} comandos?`, `Run these ${statements.length} statements?`),
         [where(c, a.schema), sqlItem(a.sql.trim(), 20_000), ...(a.keep_open ? [tr('Fica numa transação aberta, até confirmar ou desfazer.', 'It stays in an open transaction, until it is committed or rolled back.')] : [])],
         tr('Rodar', 'Run'),
+        a.sql,
+        call,
       );
     }
     call.onCancel(() => void rpc('cancel', { id: c.id, session: SESSION }).catch(() => {}));

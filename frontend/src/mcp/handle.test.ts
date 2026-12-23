@@ -23,6 +23,7 @@ db.invoke = async (cmd: string, args: any) => {
       case 'objects': return [{ name: 'orders', kind: 'table', comment: null, rowEstimate: 3, detail: null }, { name: 'total', kind: 'function', comment: null, rowEstimate: null, detail: null }];
       case 'table': return { schema: 'public', name: a.name, kind: 'table', columns: [{ name: 'id', dataType: 'int', primaryKey: true }], indexes: [], constraints: [], ddl: null, comment: null, rowEstimate: 3, sizeBytes: 1, engine: null };
       case 'split': return a.sql.split(';').filter((t: string) => t.trim()).map((text: string) => ({ text: text.trim(), start: 0, end: text.length }));
+      case 'wipes': return [...a.sql.matchAll(/(?:drop table|truncate(?: table)?|delete from) (?:\w+\.)?(\w+);?\s*$/gim)].map((m: string[]) => m[1]);
       case 'onlyReads': return a.sql.split(';').filter((t: string) => t.trim()).every((t: string) => /^\s*(select|show|explain)/i.test(t));
       case 'query': {
         if (a.manualCommit) db.inTransaction = true;
@@ -124,7 +125,7 @@ it('a filter can only read', async () => {
 
 it('passwords are typed in the window and never come back', async () => {
   const call = testCall(() => ({ password: 'typed!' }));
-  const out = await go('create_connection', { name: 'new one', driver: 'postgres', host: 'h' }, call);
+  const out = await go('create_connection', { name: 'new one', driver: 'postgres', host: 'h', environment: 'test' }, call);
   expect(db.connections.at(-1).password).toBe('typed!');
   expect(out + (await go('list_connections'))).not.toContain('typed!');
   const user = testCall(() => ({ password: 'secret!' }));
@@ -134,7 +135,7 @@ it('passwords are typed in the window and never come back', async () => {
 
 it('a user without a password is said so, without typing anything', async () => {
   const call = testCall();
-  await go('create_connection', { name: 'ch', driver: 'clickhouse', host: 'localhost', user: 'default', no_password: true }, call);
+  await go('create_connection', { name: 'ch', driver: 'clickhouse', host: 'localhost', user: 'default', no_password: true, environment: 'development' }, call);
   expect(call.asked).toEqual([]);
   expect(called('saveConnection').at(-1)).toMatchObject({ noPassword: true, password: null });
   const edit = testCall();
@@ -189,10 +190,10 @@ it('test rows and maintenance show what will run', async () => {
 
 it('drivers and joined databases', async () => {
   const call = testCall();
-  await go('create_connection', { name: 'both', join: [{ alias: 'a', connection: 'shop' }, { alias: 'b', connection: 'prod', writable: true }] }, call);
+  await go('create_connection', { name: 'both', environment: 'production', join: [{ alias: 'a', connection: 'shop' }, { alias: 'b', connection: 'prod', writable: true }] }, call);
   expect(call.asked[0]).toContain('a = shop');
   expect(db.connections.at(-1).jdbc).toMatchObject({ driver: 'trevo', sources: [{ alias: 'a', connectionId: 'shop', writable: false }, { alias: 'b', connectionId: 'prod', writable: true }] });
-  await expect(go('create_connection', { name: 'x', join: [{ alias: 'a', connection: 'shop' }, { alias: 'a', connection: 'prod' }] })).rejects.toThrow('alias');
+  await expect(go('create_connection', { name: 'x', environment: 'test', join: [{ alias: 'a', connection: 'shop' }, { alias: 'a', connection: 'prod' }] })).rejects.toThrow('alias');
   await expect(go('save_driver', { name: 'Mine', files: ['/x/mine.jar'] }, no())).rejects.toThrow(DECLINED);
   expect(called('saveDriver')).toEqual([]);
   await go('save_driver', { name: 'Mine', files: ['/x/mine.jar'] });
@@ -200,6 +201,24 @@ it('drivers and joined databases', async () => {
   await expect(go('delete_driver', { driver: 'trevo' }, no())).rejects.toThrow(DECLINED);
   db.bundled = true;
   await expect(go('delete_driver', { driver: 'trevo' }, no())).rejects.toThrow('comes with Sonda');
+});
+
+it('a new connection says its environment', async () => {
+  await expect(go('create_connection', { name: 'x', driver: 'postgres', host: 'h' })).rejects.toThrow('environment');
+  expect(called('saveConnection')).toEqual([]);
+});
+
+it('in production, what reaches a whole table asks for its name', async () => {
+  db.connections = [conn('shop', { environment: 'production' })];
+  await app.loadConnections();
+  const sql = 'delete from orders';
+  await expect(go('run_sql', { connection: 'shop', sql }, testCall())).rejects.toThrow(DECLINED);
+  await expect(go('run_sql', { connection: 'shop', sql }, testCall(() => ({ name: 'order' })))).rejects.toThrow(DECLINED);
+  await expect(go('empty_tables', { connection: 'shop', schema: 'public', tables: ['orders'] }, testCall())).rejects.toThrow(DECLINED);
+  expect(called('query').filter((q) => /delete|truncate/i.test(q.sql))).toEqual([]);
+  await go('run_sql', { connection: 'shop', sql }, testCall(() => ({ name: 'orders' })));
+  await go('run_sql', { connection: 'shop', sql: 'delete from orders where id = 1' }, testCall());
+  expect(called('query').filter((q) => /delete/i.test(q.sql)).length).toBe(2);
 });
 
 it('replacing a file asks, and exports only read', async () => {

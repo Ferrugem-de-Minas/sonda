@@ -226,7 +226,6 @@
       </button>
       <button class="btn icon sm ghost" aria-label={tr('Nova conversa', 'New conversation')} title={tr('Nova conversa', 'New conversation')} onclick={() => connId && (app.newAiChat(connId), (view = 'chat'))} disabled={!connId || !chat?.messages.length}><Icon name="plus" size={15} /></button>
       <button class="btn icon sm ghost" class:on={view === 'settings'} aria-label={tr('Configurações do assistente', 'Assistant settings')} title={tr('Claude Code e modelo', 'Claude Code and model')} onclick={() => (view = view === 'settings' ? 'chat' : 'settings')}><Icon name="gear" size={15} /></button>
-      <button class="btn icon sm ghost" aria-label={tr('Fechar o assistente', 'Close the assistant')} title={tr('Fechar', 'Close') + app.hint('assistant')} onclick={() => app.toggleAi(false)}><Icon name="close" size={14} /></button>
     </div>
   </header>
 
@@ -382,8 +381,6 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    background: var(--panel);
-    border-left: 1px solid var(--line);
   }
   .head {
     display: flex;

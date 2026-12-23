@@ -64,8 +64,8 @@ let tables: Table[] | null = null;
 const T = () => (tables ??= build());
 
 const connections = [
-  { id: 'demo-pg', name: 'Loja · produção', driver: 'postgres', host: 'db.loja.internal', port: 5432, database: 'loja', user: 'leitura', password: null, savePassword: true, hasPassword: true, sslMode: 'require', file: null, color: '#e8452c', readOnly: true },
-  { id: 'demo-my', name: 'Analytics', driver: 'mysql', host: '10.0.4.12', port: 3306, database: 'analytics', user: 'albert', password: null, savePassword: true, hasPassword: true, sslMode: null, file: null, color: '#4fc1c6', readOnly: false },
+  { id: 'demo-pg', name: 'Loja · produção', driver: 'postgres', host: 'db.loja.internal', port: 5432, database: 'loja', user: 'leitura', password: null, savePassword: true, hasPassword: true, sslMode: 'require', file: null, color: '#e8452c', readOnly: true, environment: 'production' },
+  { id: 'demo-my', name: 'Analytics', driver: 'mysql', host: '10.0.4.12', port: 3306, database: 'analytics', user: 'albert', password: null, savePassword: true, hasPassword: true, sslMode: null, file: null, color: '#4fc1c6', readOnly: false, environment: 'production' },
   { id: 'demo-lite', name: 'notas.sqlite', driver: 'sqlite', host: '', port: null, database: '', user: '', password: null, savePassword: false, sslMode: null, file: '~/Documentos/notas.sqlite', color: null, readOnly: false },
 ];
 
@@ -740,6 +740,12 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
     }
     case 'split':
       return split(p.sql);
+    case 'jdbcStatus':
+      return { java: null, drivers: [] };
+    case 'onlyReads':
+      return split(p.sql).every((s) => /^\s*(--.*\n\s*)*(select|with|show|explain)\b/i.test(s.text));
+    case 'wipes':
+      return split(p.sql).flatMap((s) => (/\bwhere\b/i.test(s.text) ? [] : (/^\s*(?:drop\s+table|truncate(?:\s+table)?|delete\s+from|update)\s+(?:\w+\.)?(\w+)/i.exec(s.text)?.[1] ?? [])));
     case 'query': {
       const stmts = p.mode === 'exact' ? [{ text: p.sql, start: 0, end: p.sql.length }] : split(p.sql);
       let chosen = stmts;

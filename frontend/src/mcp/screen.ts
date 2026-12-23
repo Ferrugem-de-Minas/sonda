@@ -138,7 +138,11 @@ export const screen: Record<string, Handler> = {
     else if (what === 'versions') app.openGit();
     else if (what === 'history') app.openHistory(a.connection ? connection(a.connection).id : '');
     else if (what === 'dashboard' && a.name) app.openDashboard(find(dashboards.list, a.name, (d) => [d.id, d.name], 'dashboard').id);
-    else if (what === 'drivers') {
+    else if (what === 'details') {
+      if (!['sql', 'table'].includes(app.activeTab?.kind ?? '')) throw new Error('details follow an editor or a table; open one first');
+      app.showPanel('details');
+      return 'showing the details of what is selected';
+    } else if (what === 'drivers') {
       app.dialog = { kind: 'drivers' };
       return 'showing the drivers';
     }

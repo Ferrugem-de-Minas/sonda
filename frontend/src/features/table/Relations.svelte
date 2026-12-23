@@ -33,7 +33,7 @@
   }
 </script>
 
-<div class="rel scroll-thin">
+<div class="rel">
   <section>
     <h3>{tr(`${tab.name} aponta para`, `${tab.name} points to`)}</h3>
     {#each out as c (c.name)}
@@ -64,9 +64,7 @@
 
 <style>
   .rel {
-    height: 100%;
-    overflow: auto;
-    padding: 18px;
+    padding: 4px 18px;
     max-width: 760px;
   }
   section {

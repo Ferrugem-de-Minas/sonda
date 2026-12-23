@@ -4,7 +4,7 @@
   import { tr } from './lib/i18n';
   import logo from './assets/logo.svg';
   import { onMount } from 'svelte';
-  import { app } from './state/app.svelte';
+  import { app, editCount } from './state/app.svelte';
   import { isDemo, isTauri } from './api';
   import Sidebar from './features/sidebar/Sidebar.svelte';
   import SqlTabView from './features/sql/SqlTabView.svelte';
@@ -36,6 +36,7 @@
   import TasksTabView from './features/tasks/TasksTabView.svelte';
   import CompareTabView from './features/compare/CompareTabView.svelte';
   import DebugTabView from './features/debug/DebugTabView.svelte';
+  import DetailsPanel from './features/details/DetailsPanel.svelte';
   import AiPanel from './features/assistant/AiPanel.svelte';
   import { added, applyTheme } from './lib/themes.svelte';
   import Icon from './components/Icon.svelte';
@@ -44,17 +45,23 @@
 
   let sideW = $state(Number(localStorage.getItem('sonda.side') ?? 280));
   let aiW = $state(Number(localStorage.getItem('sonda.aiWidth') ?? 420));
+  let detailsW = $state(Number(localStorage.getItem('sonda.detailsWidth') ?? 320));
 
   function dragAi(e: PointerEvent) {
     const start = e.clientX;
-    const w0 = aiW;
+    const details = app.shownPanel === 'details';
+    const w0 = details ? detailsW : aiW;
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => (aiW = Math.max(320, Math.min(760, w0 + start - ev.clientX)));
+    const move = (ev: PointerEvent) => {
+      const w = Math.max(details ? 260 : 320, Math.min(760, w0 + start - ev.clientX));
+      if (details) detailsW = w;
+      else aiW = w;
+    };
     const up = () => {
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
-      localStorage.setItem('sonda.aiWidth', String(aiW));
+      localStorage.setItem(details ? 'sonda.detailsWidth' : 'sonda.aiWidth', String(details ? detailsW : aiW));
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
@@ -65,6 +72,15 @@
   const active = $derived(app.activeTab);
   const activeConn = $derived(app.conn(active?.connId ?? app.activeConnId));
   const env = $derived(environmentOf(activeConn?.environment));
+  const schemaHere = $derived(active && 'schema' in active && active.schema ? active.schema : active?.kind === 'sql' ? app.sqlSchema(active) : null);
+
+  // Rows changed in any tab that aren't in the database yet.
+  const unsaved = $derived(app.tabs.flatMap((t) => (t.kind === 'table' && editCount(t.edits) ? [{ id: t.id, n: editCount(t.edits) }] : [])));
+  const unsavedCount = $derived(unsaved.reduce((a, t) => a + t.n, 0));
+  function toUnsaved() {
+    const i = unsaved.findIndex((t) => t.id === app.activeTabId);
+    app.activeTabId = unsaved[(i + 1) % unsaved.length].id;
+  }
   const server = $derived(activeConn ? app.servers[activeConn.id] : undefined);
 
   // Theme and text sizes. "Automático" follows the system as it changes.
@@ -134,6 +150,7 @@
     },
     new_editor: () => app.newSqlTab(),
     close_tab: () => app.activeTabId && app.requestClose(app.activeTabId),
+    details: () => app.toggleDetails(),
     assistant: () => app.toggleAi(),
     settings: () => (app.dialog = { kind: 'settings' }),
     next_tab: () => turn(1),
@@ -195,7 +212,7 @@
 
 <svelte:window onkeydowncapture={shortcuts} />
 
-<div class="shell" class:withai={app.aiOpen} class:prod={activeConn?.environment === 'production'} style:--side="{sideW}px" style:--ai="{aiW}px">
+<div class="shell" class:withai={!!app.shownPanel} class:prod={activeConn?.environment === 'production'} style:--side="{sideW}px" style:--ai="{app.shownPanel === 'details' ? detailsW : aiW}px">
   <header class="top">
     <div class="brand">
       <img src={logo} width="22" height="22" alt="" draggable="false" />
@@ -208,6 +225,7 @@
         <span class="chip" style:--c={activeConn.color ?? 'var(--faint)'}>
           <span class="led" class:live={!!server}></span>
           <b>{activeConn.name}</b>
+          {#if server && schemaHere}<span class="crumb">›</span><span class="schemahere">{schemaHere}</span>{/if}
           {#if server}<span class="ver">{server.version.split(/[ ,(]/).slice(0, 2).join(' ')}</span>{/if}
           {#if env}<span class="env" style:--e={env.color}>{env.label}</span>{/if}
           {#if activeConn.readOnly}<span class="ro" title={tr('Somente leitura', 'Read-only')}><Icon name="lock" size={12} />{tr('leitura', 'read')}</span>{/if}
@@ -215,6 +233,7 @@
       {/if}
     </div>
 
+    {#if unsavedCount}<button class="unsavedpill" onclick={toUnsaved} title={tr('Ir para o que falta salvar', 'Go to what is not saved')}>{unsavedCount} {unsavedCount === 1 ? tr('alteração por salvar', 'unsaved change') : tr('alterações por salvar', 'unsaved changes')}</button>{/if}
     <button class="goto" onclick={() => (app.palette = true)} title={tr('Ir para tabela, script ou ação', 'Go to a table, script or action') + app.hint('palette')}>
       <Icon name="search" size={14} /><span>{tr('Ir para…', 'Go to…')}</span>{#if app.keys('palette')}<kbd>{app.keys('palette')}</kbd>{/if}
     </button>
@@ -223,6 +242,7 @@
       <button class="btn icon ghost" onclick={() => app.openHistory()} title={tr('Histórico de comandos', 'Command history') + app.hint('history')} aria-label={tr('Histórico de comandos', 'Command history')}><Icon name="history" size={15} /></button>
       <button class="btn sm ghost" onclick={() => app.openTasks()} title={tr('Exportações, backups e cópias guardados', 'Saved exports, backups and copies')}><Icon name="event" size={14} /><span class="tl">{tr('Tarefas', 'Tasks')}</span>{#if app.tasks.some((t) => t.runs[0] && !t.runs[0].ok)}<span class="taskbad" title={tr('A última execução de uma tarefa falhou', 'The last run of a task failed')}></span>{/if}</button>
       <button class="btn sm ghost" onclick={() => app.newSqlTab()} title={tr('Novo editor SQL', 'New SQL editor') + app.hint('new_editor')}><Icon name="plus" size={14} />{tr('Editor SQL', 'SQL editor')}</button>
+      <button class="btn icon ghost aibtn" class:on={app.shownPanel === 'details'} disabled={!['sql', 'table'].includes(active?.kind ?? '')} onclick={() => app.toggleDetails()} title={tr('Detalhes da linha ou da tabela', 'Details of the row or table') + app.hint('details')} aria-label={tr('Detalhes', 'Details')} aria-pressed={app.shownPanel === 'details'}><Icon name="record" size={15} /></button>
       <button class="btn sm ghost aibtn" class:on={app.aiOpen} onclick={() => app.toggleAi()} title={tr('Assistente com o Claude', 'Assistant with Claude') + app.hint('assistant')} aria-pressed={app.aiOpen}><Icon name="sparkle" size={14} /><span class="tl">{tr('Assistente', 'Assistant')}</span></button>
       {#if isTauri && !isDemo}<McpButton />{/if}
       <button class="btn icon ghost" aria-label={tr('Tema e preferências', 'Theme and preferences')} title={tr('Tema e preferências', 'Theme and preferences') + app.hint('settings')} onclick={() => (app.dialog = { kind: 'settings' })}>
@@ -282,9 +302,16 @@
       {:else}<Welcome />{/if}
     {/if}
   </main>
-  {#if app.aiOpen}
-    <div class="aidrag" role="separator" aria-orientation="vertical" aria-label={tr('Largura do assistente', 'Assistant width')} onpointerdown={dragAi}></div>
-    <aside class="assist"><AiPanel /></aside>
+  {#if app.shownPanel}
+    <div class="aidrag" role="separator" aria-orientation="vertical" aria-label={tr('Largura do painel', 'Panel width')} onpointerdown={dragAi}></div>
+    <aside class="assist">
+      <div class="ptabs" role="tablist">
+        {#if ['sql', 'table'].includes(active?.kind ?? '')}<button role="tab" aria-selected={app.shownPanel === 'details'} onclick={() => app.showPanel('details')}>{tr('Detalhes', 'Details')}</button>{/if}
+        <button role="tab" aria-selected={app.shownPanel === 'assistant'} onclick={() => app.showPanel('assistant')}>{tr('Assistente', 'Assistant')}</button>
+        <button class="close" aria-label={tr('Fechar o painel', 'Close the panel')} title={tr('Fechar', 'Close') + app.hint(app.shownPanel)} onclick={() => app.showPanel(null)}><Icon name="close" size={13} /></button>
+      </div>
+      <div class="pbody">{#if app.shownPanel === 'details'}<DetailsPanel />{:else}<AiPanel />{/if}</div>
+    </aside>
   {/if}
 </div>
 
@@ -330,12 +357,37 @@
 {/if}
 
 <style>
+  .chip > :not(.ver) {
+    flex-shrink: 0;
+  }
+  .chip > .ver {
+    flex-shrink: 1;
+    min-width: 0;
+  }
   .taskbad {
     width: 6px;
     height: 6px;
     border-radius: 50%;
     background: var(--red);
     margin-left: 2px;
+  }
+  .unsavedpill {
+    all: unset;
+    flex: none;
+    padding: 3px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    white-space: nowrap;
+    color: var(--yellow);
+    background: color-mix(in srgb, var(--yellow) 14%, transparent);
+    cursor: pointer;
+  }
+  .unsavedpill:focus-visible {
+    outline: 2px solid var(--accent);
+  }
+  .crumb,
+  .schemahere {
+    color: var(--muted);
   }
   .unsaved {
     width: 7px;
@@ -354,6 +406,47 @@
   .assist {
     min-height: 0;
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .pbody {
+    flex: 1;
+    min-height: 0;
+  }
+  .ptabs {
+    display: flex;
+    gap: 14px;
+    flex: none;
+    height: 34px;
+    padding: 0 8px 0 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ptabs button {
+    all: unset;
+    display: grid;
+    align-items: center;
+    font-size: 12.5px;
+    color: var(--muted);
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+  }
+  .ptabs button:hover,
+  .ptabs [aria-selected='true'] {
+    color: var(--ink);
+  }
+  .ptabs [aria-selected='true'] {
+    font-weight: 600;
+    border-bottom-color: var(--accent);
+  }
+  .ptabs button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .ptabs .close {
+    margin-left: auto;
+    padding: 0 6px;
   }
   .aidrag {
     position: relative;

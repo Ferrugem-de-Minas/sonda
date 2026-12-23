@@ -23,7 +23,7 @@ The interface follows the system language: Portuguese or English.
   comes with Sonda; the data is crossed on your computer.
 - **Any JDBC driver.** Give the `.jar`, the Maven coordinates or an address, and Sonda finds the driver class.
 - **Coming from DBeaver?** Sonda reads your connections, folders and saved passwords from it, on your computer.
-- **Production is protected.** Mark a connection as production and every change shows its SQL and asks first.
+- **Production is protected.** Mark a connection as production and every change shows its SQL and asks first. What reaches a whole table (`DROP`, `TRUNCATE`, `DELETE` or `UPDATE` without `WHERE`) also asks you to type its name.
 - **Scripts with Git, for the whole team.** Save versions, see what changed line by line, send and receive, without
   leaving Sonda.
 - **Extensions.** Commands, themes and exporters made by anyone, run apart from the app: no network and no files.
@@ -67,8 +67,10 @@ The interface follows the system language: Portuguese or English.
   views, ClickHouse dictionaries, functions, procedures and sequences,
   with estimated counts. From the menu: generate SELECT, INSERT, UPDATE, DELETE and
   DDL; rename, empty and delete, always showing the SQL first.
-- Table tab: data with `WHERE` filter and `ORDER BY`, columns, indexes,
-  constraints and DDL.
+- Table tab: data with `WHERE` filter, where each condition can be removed by itself, and `ORDER BY`, and the whole structure in
+  one page: columns, indexes, constraints, relations and DDL.
+- Details panel (Ctrl+Shift+D): follows the selected row and shows all its values,
+  to read and edit, with the old value and the SQL that will run, or the columns of the open table.
 - Grid editing: edit cells, paste blocks from a spreadsheet, add,
   duplicate and delete rows, see the SQL before saving. Everything goes in one
   transaction, and nothing is saved if a command changes zero rows or more than one.
@@ -112,7 +114,7 @@ The interface follows the system language: Portuguese or English.
   whom, accounts and roles, permissions, password changes, and `.sql` backups that
   restore into the same database, all or nothing. For large databases, backups also run with the server's own
   `pg_dump` and `mysqldump`.
-- Viewers next to the grid (Shift+Enter on a cell): JSON as a tree,
+- Viewers in the details panel (Shift+Enter on a cell): JSON as a tree,
   image, map for geometries (MySQL and PostGIS WKB/EWKB, WKT, GeoJSON),
   text and hexadecimal. The OpenStreetMap background is optional and only downloads
   when turned on.
@@ -129,8 +131,8 @@ The interface follows the system language: Portuguese or English.
   in a folder per connection, saved as you type, and open scripts
   come back when Sonda opens again. The Scripts panel lists, renames, moves
   between folders, marks favorites and deletes. **Versions** keeps them in Git, in one repository for everything or
-  one per project; when you and the server changed the same lines, it asks what stays. Tables and views can also go
-  to each connection's Favorites in the tree.
+  one per project; when you and the server changed the same lines, it asks what stays. Tables and views can also be
+  pinned to the top of each connection's tree, above the last ones you opened.
 - Tasks: a query export, a backup or a copy between
   connections is stored with the choices you made, runs again with one click
   and shows the history of the latest runs. With an interval, it runs by itself

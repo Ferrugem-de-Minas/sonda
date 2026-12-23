@@ -257,7 +257,7 @@
             "test",
             "production"
           ],
-          "description": "In production the app asks before anything that changes data."
+          "description": "Required, except for SQLite: when you don't know it, ask the user. In production the app asks before anything that changes data."
         },
         "init_sql": {
           "type": "string",
@@ -3060,7 +3060,7 @@
   },
   {
     "name": "list_favorites",
-    "description": "Lists the favorite tables and objects.",
+    "description": "Lists the favorite tables and objects: the ones pinned to the top of the tree.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -3074,7 +3074,7 @@
   },
   {
     "name": "set_favorite",
-    "description": "Adds an object to the favorites, or removes it.",
+    "description": "Adds an object to the favorites, which are pinned to the top of the tree, or removes it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3695,6 +3695,7 @@
             "tasks",
             "tree",
             "scripts",
+            "details",
             "assistant",
             "script",
             "history",
@@ -3702,7 +3703,7 @@
             "drivers",
             "builder"
           ],
-          "description": "design without a name starts a new table; tree and scripts are the side panel. builder assembles a query by picking tables; dashboard with a name opens one of list_dashboards."
+          "description": "design without a name starts a new table; tree and scripts are the side panel; details is the panel that follows the selected row or table. builder assembles a query by picking tables; dashboard with a name opens one of list_dashboards."
         },
         "schema": {
           "type": "string"

@@ -12,6 +12,7 @@
   import { badge, qualified, selectFirst } from '../../lib/dialects.svelte';
   import { rpc } from '../../api';
   import type { ObjectInfo, SavedConnection } from '../../api/types';
+  import type { Favorite } from '../../api/generated/Favorite';
   import type { DbUser } from '../../api/generated/DbUser';
   import Icon from '../../components/Icon.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
@@ -177,6 +178,7 @@
       title: tr(`Excluir ${o.name}?`, `Delete ${o.name}?`),
       body: tr(`${NOUN[o.kind][0].toUpperCase() + NOUN[o.kind].slice(1)} sai do banco${tables ? ' com todos os dados' : ''}. Não dá para desfazer.${c.driver === 'postgres' ? ' Se outros objetos dependerem disso, o banco recusa.' : ''}`, `${NOUN[o.kind][0].toUpperCase() + NOUN[o.kind].slice(1)} is removed from the database${tables ? ' with all its data' : ''}. This can't be undone.${c.driver === 'postgres' ? ' If other objects depend on it, the database refuses.' : ''}`),
       sql,
+      input: tables ? app.typeToConfirm(c.id, [o.name]) : undefined,
       buttons: [{ label: tr('Excluir', 'Delete'), tone: 'danger', action: () => runChange(c, schema, sql, tr(`${o.name} saiu do banco.`, `${o.name} was deleted.`), o.name) }],
     });
   }
@@ -214,6 +216,7 @@
       title: tr(`Esvaziar ${o.name}?`, `Empty ${o.name}?`),
       body: tr(`Todas as linhas${n} são apagadas e a estrutura fica. Não dá para desfazer.`, `All rows${n} are deleted and the structure stays. This can't be undone.`),
       sql,
+      input: app.typeToConfirm(c.id, [o.name]),
       buttons: [{ label: tr('Esvaziar', 'Empty'), tone: 'danger', action: () => runChange(c, schema, sql, tr(`${o.name} foi esvaziada.`, `${o.name} was emptied.`)) }],
     });
   }
@@ -406,7 +409,7 @@
       }
     }
     items.push('-');
-    items.push({ label: app.isFavorite(c.id, schema, o.name) ? tr('Tirar dos favoritos', 'Remove from favorites') : tr('Adicionar aos favoritos', 'Add to favorites'), icon: 'star', action: () => app.toggleFavorite(c.id, schema, o.name, o.kind) });
+    items.push({ label: app.isFavorite(c.id, schema, o.name) ? tr('Soltar do alto', 'Unpin from the top') : tr('Fixar no alto', 'Pin to the top'), icon: 'pin', action: () => app.toggleFavorite(c.id, schema, o.name, o.kind) });
     items.push({ label: tr('Copiar nome', 'Copy name'), icon: 'copy', action: () => navigator.clipboard?.writeText(q).catch(() => {}) });
     if (o.kind === 'matview' && c.driver === 'postgres')
       items.push({ label: tr('Atualizar view materializada', 'Refresh materialized view'), icon: 'refresh', action: () => app.newSqlTab(c.id, `REFRESH MATERIALIZED VIEW ${q};`, schema) });
@@ -536,30 +539,9 @@
       {/if}
 
       {#if open}
-        {@const favs = app.favorites.filter((f) => f.connId === c.id && (!filter || f.name.toLowerCase().includes(filter)))}
-        {#if favs.length}
-          {@const fk = `f:${c.id}`}
-          {@const fOpen = app.expanded[fk] ?? true}
-          <div class="node lvl1" role="treeitem" aria-selected="false" aria-expanded={fOpen}>
-            <button class="row" onclick={() => toggle(fk, !fOpen)}>
-              <span class="chev" class:open={fOpen}><Icon name="chevron" size={12} /></span>
-              <span class="ico fav"><Icon name="star" size={14} /></span>
-              <span class="name">{tr('Favoritos', 'Favorites')}</span>
-              <span class="count">{favs.length}</span>
-            </button>
-          </div>
-          {#if fOpen}
-            {#each favs as f (f.schema + '.' + f.name)}
-              <div class="node lvl2" role="treeitem" aria-selected="false">
-                <button class="row" onclick={() => app.openTable(c.id, f.schema, f.name, f.kind)} oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY, items: [{ label: tr('Abrir', 'Open'), icon: 'table', action: () => app.openTable(c.id, f.schema, f.name, f.kind) }, { label: tr('Tirar dos favoritos', 'Remove from favorites'), icon: 'star', action: () => app.toggleFavorite(c.id, f.schema, f.name, f.kind) }] }; }} title="{f.schema}.{f.name}">
-                  <span class="chev hide"><Icon name="chevron" size={12} /></span>
-                  <span class="ico k-{f.kind}"><Icon name={f.kind === 'system' ? 'table' : f.kind} size={14} /></span>
-                  <span class="name">{f.name}<span class="note">{f.schema}</span></span>
-                </button>
-              </div>
-            {/each}
-          {/if}
-        {/if}
+        {@const found = (f: { name: string }) => !filter || f.name.toLowerCase().includes(filter)}
+        {@render quick(c, 'f', tr('Fixadas', 'Pinned'), 'pin', app.favorites.filter((f) => f.connId === c.id && found(f)))}
+        {@render quick(c, 'r', tr('Recentes', 'Recent'), 'history', app.recentOf(c.id).filter(found))}
         {#each (app.schemas[c.id] ?? []).filter((s) => app.showSystem || !s.system) as s (s.name)}
           {@const sk = `s:${c.id}|${s.name}`}
           {@const sOpen = app.expanded[sk] || (!!filter && !!objectsOf(c.id, s.name))}
@@ -608,6 +590,7 @@
                           <span class="name">{o.name}{#if o.detail && isNote(o.kind)}<span class="note">{o.detail}</span>{:else if o.detail}<span class="args">({o.detail})</span>{/if}</span>
                           {#if o.rowEstimate}<span class="count" title={tr('Linhas (estimativa)', 'Rows (estimate)')}>{formatCount(o.rowEstimate)}</span>{/if}
                         </button>
+                        {@render pinButton(c.id, s.name, o.name, o.kind)}
                       </div>
                       {#if oOpen && hasColumns(o.kind)}
                         {@const d = app.tableCache[`${c.id}|${s.name}|${o.name}`]}
@@ -673,9 +656,70 @@
   {/if}
 </aside>
 
+{#snippet pinButton(connId: string, schema: string, name: string, kind: string)}
+  {@const on = app.isFavorite(connId, schema, name)}
+  <button class="pin" class:on aria-pressed={on} aria-label={on ? tr(`Soltar ${name}`, `Unpin ${name}`) : tr(`Fixar ${name}`, `Pin ${name}`)} title={on ? tr('Soltar do alto', 'Unpin from the top') : tr('Fixar no alto', 'Pin to the top')} onclick={() => app.toggleFavorite(connId, schema, name, kind)}><Icon name="pin" size={12} /></button>
+{/snippet}
+
+{#snippet quick(c: SavedConnection, id: string, label: string, icon: string, list: Favorite[])}
+  {#if list.length}
+    {@const key = `${id}:${c.id}`}
+    {@const open = app.expanded[key] ?? true}
+    <div class="node lvl1" role="treeitem" aria-selected="false" aria-expanded={open}>
+      <button class="row" onclick={() => toggle(key, !open)}>
+        <span class="chev" class:open><Icon name="chevron" size={12} /></span>
+        <span class="ico"><Icon name={icon} size={14} /></span>
+        <span class="name">{label}</span>
+        <span class="count">{list.length}</span>
+      </button>
+    </div>
+    {#if open}
+      {#each list as f (f.schema + '.' + f.name)}
+        {@const o = objectsOf(c.id, f.schema)?.find((x) => x.name === f.name)}
+        <div class="node lvl2" role="treeitem" aria-selected="false">
+          <button class="row" onclick={() => app.openTable(c.id, f.schema, f.name, f.kind)} oncontextmenu={(e) => objectMenu(e, c, f.schema, o ?? { name: f.name, kind: f.kind, comment: null, rowEstimate: null, detail: null })} title="{f.schema}.{f.name}">
+            <span class="chev hide"><Icon name="chevron" size={12} /></span>
+            <span class="ico k-{f.kind}"><Icon name={f.kind === 'system' ? 'table' : f.kind} size={14} /></span>
+            <span class="name">{f.name}<span class="note">{f.schema}</span></span>
+          </button>
+          {@render pinButton(c.id, f.schema, f.name, f.kind)}
+        </div>
+      {/each}
+    {/if}
+  {/if}
+{/snippet}
+
 {#if menu}<ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />{/if}
 
 <style>
+  .pin {
+    all: unset;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    color: var(--muted);
+    cursor: pointer;
+    opacity: 0;
+  }
+  .node:hover .pin,
+  .pin:focus-visible,
+  .pin.on {
+    opacity: 1;
+  }
+  .pin.on {
+    color: var(--accent);
+  }
+  .pin:hover {
+    color: var(--ink);
+    background: var(--panel-3);
+  }
+  .pin:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
   .project {
     display: flex;
     align-items: center;
@@ -917,9 +961,6 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  .ico.fav {
-    color: var(--yellow);
   }
   .ico.fav :global(path) {
     fill: color-mix(in srgb, var(--yellow) 35%, transparent);

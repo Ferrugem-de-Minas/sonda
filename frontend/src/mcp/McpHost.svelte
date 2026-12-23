@@ -8,7 +8,7 @@
 
   let question = $state.raw<Question | undefined>(questions.get()[0]);
   let values = $state<Record<string, string>>({});
-  const missing = $derived(!!question?.fields.some((f) => !f.optional && !values[f.key]));
+  const missing = $derived(!!question?.fields.some((f) => (f.match === undefined ? !f.optional && !values[f.key] : values[f.key]?.trim() !== f.match)));
 
   onMount(() => {
     const off = questions.subscribe(() => {
@@ -47,7 +47,7 @@
       {#each q.fields as f (f.key)}
         <label class="mcp-field">
           <span>{f.label}</span>
-          <input type={f.secret ? 'password' : 'text'} autocomplete="off" value={values[f.key] ?? ''} oninput={(e) => (values[f.key] = e.currentTarget.value)} />
+          <input type={f.secret ? 'password' : 'text'} autocomplete="off" placeholder={f.match} value={values[f.key] ?? ''} oninput={(e) => (values[f.key] = e.currentTarget.value)} />
         </label>
       {/each}
       {#if q.fields.some((f) => f.secret)}

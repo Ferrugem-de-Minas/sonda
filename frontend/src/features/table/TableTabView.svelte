@@ -7,7 +7,9 @@
   import type { Cell } from '../../api/types';
   import type { RowChange } from '../../api/generated/RowChange';
   import type { CellValue } from '../../api/generated/CellValue';
-  import Relations from './Relations.svelte';
+  import StructureView from './StructureView.svelte';
+  import { conditions, unwrap } from './conditions';
+  import type { CellPick } from '../details/pick';
   import { foreignKeys, incoming, type Incoming } from './relations';
   import Grid, { type FilterOp, type Sort } from '../../components/Grid.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -43,11 +45,7 @@
       ? ([['ddl', tr('Definição', 'Definition')]] as const)
       : ([
           ['data', tr('Dados', 'Data')],
-          ['columns', tr(`Colunas ${d ? d.columns.length : ''}`, `Columns ${d ? d.columns.length : ''}`)],
-          ['indexes', tr(`Índices ${d ? d.indexes.length : ''}`, `Indexes ${d ? d.indexes.length : ''}`)],
-          ['constraints', tr(`Restrições ${d ? d.constraints.length : ''}`, `Constraints ${d ? d.constraints.length : ''}`)],
-          ...(['table', 'partitioned'].includes(tab.objKind) && conn?.driver !== 'clickhouse' ? [['relations', tr('Relações', 'Relations')] as const] : []),
-          ['ddl', 'DDL'],
+          ['structure', tr('Estrutura', 'Structure')],
         ] as const),
   );
 
@@ -85,7 +83,7 @@
   }
 
   function openInEditor() {
-    app.newSqlTab(tab.connId, (tab.view === 'ddl' && d?.ddl ? d.ddl : app.tableSql(tab)) + '\n', tab.schema);
+    app.newSqlTab(tab.connId, (tab.view !== 'data' && d?.ddl ? d.ddl : app.tableSql(tab)) + '\n', tab.schema);
   }
 
   async function copy(text: string) {
@@ -102,11 +100,6 @@
   }
 
   const keys = $derived(foreignKeys(tab.connId, tab.schema, tab.name, d));
-  const fkByColumn = $derived.by(() => {
-    const m: Record<string, string> = {};
-    for (const c of keys) if (c.columns.length === 1) m[c.columns[0]] = `${c.refTable}.${c.refColumns[0]}`;
-    return m;
-  });
 
   // ------------------------------------------------------------ editing
 
@@ -229,18 +222,20 @@
     tab.edits = noEdits();
   }
 
-  function changes(): RowChange[] {
+  /** What was edited: everything, or only in one row. */
+  function changes(only?: number): RowChange[] {
+    const mine = (r: number) => only === undefined || r === only;
     const e = tab.edits;
     const idx = (n: string) => cols.findIndex((c) => c.name === n);
     const key = (r: number): CellValue[] => keyInfo.cols.map((n) => ({ column: n, value: base[r][idx(n)] }));
     const out: RowChange[] = [];
     for (const [r, cs] of Object.entries(e.changed)) {
       const row = Number(r);
-      if (e.deleted.includes(row)) continue;
+      if (e.deleted.includes(row) || !mine(row)) continue;
       out.push({ kind: 'update', key: key(row), values: Object.entries(cs).map(([c, v]) => ({ column: cols[Number(c)].name, value: v })) });
     }
-    for (const r of [...e.deleted].sort((a, b) => a - b)) out.push({ kind: 'delete', key: key(r) });
-    for (const a of e.added) out.push({ kind: 'insert', values: [...a.set].sort((x, y) => x - y).map((c) => ({ column: cols[c].name, value: a.values[c] })) });
+    for (const r of e.deleted.filter(mine).sort((a, b) => a - b)) out.push({ kind: 'delete', key: key(r) });
+    for (const a of e.added.filter((_, j) => mine(base.length + j))) out.push({ kind: 'insert', values: [...a.set].sort((x, y) => x - y).map((c) => ({ column: cols[c].name, value: a.values[c] })) });
     return out;
   }
 
@@ -399,8 +394,40 @@
     void app.reloadTableData(tab);
   }
 
-  const CONSTRAINT: Record<string, string> = { primary: tr('Chave primária', 'Primary key'), foreign: tr('Chave estrangeira', 'Foreign key'), unique: tr('Única', 'Unique'), check: tr('Verificação', 'Check'), exclusion: tr('Exclusão', 'Exclusion') };
+  const pinned = $derived(app.isFavorite(tab.connId, tab.schema, tab.name));
   const computedKey = $derived(app.computedKey(tab));
+
+  /** The selected row, with what this table knows about it. */
+  const picked = $derived.by((): CellPick | null => {
+    const p = grid?.picked();
+    if (!p) return null;
+    const at = p.at;
+    const key = keyInfo.weak ? [] : keyInfo.cols.map((n) => p.values[cols.findIndex((c) => c.name === n)]);
+    const old = at < base.length;
+    return { ...p, name: old && key.length ? `${tab.name} ${key.join(', ')}` : undefined, before: old ? (c) => base[at][c] : undefined, restore: old ? (c) => onEdit(at, c, base[at][c]) : undefined, sql: rowSql };
+  });
+  $effect(() => app.pickFrom(tab.id, () => picked));
+
+  // The SQL that saves the selected row, while it has changes.
+  let rowSql = $state<string | null>(null);
+  $effect(() => {
+    const at = grid?.picked()?.at;
+    const list = at === undefined || app.shownPanel !== 'details' ? [] : changes(at);
+    if (!list.length) return void (rowSql = null);
+    let live = true;
+    const wait = setTimeout(async () => {
+      const r = await rpc('saveChanges', { id: tab.connId, schema: tab.schema, table: tab.name, columns: cols, changes: list, dryRun: true }).catch(() => null);
+      if (live) rowSql = r?.statements.length ? r.statements.join(';\n') + ';' : null;
+    }, 150);
+    return () => ((live = false), clearTimeout(wait));
+  });
+
+  const filters = $derived(conditions(tab.where));
+  function removeFilter(i: number) {
+    if (blockedByEdits()) return;
+    tab.where = whereDraft = filters.filter((_, k) => k !== i).join(' AND ');
+    void app.reloadTableData(tab);
+  }
 </script>
 
 <section class="tt">
@@ -420,10 +447,11 @@
       </div>
     </div>
     <div class="actions">
-      {#if ['table', 'partitioned'].includes(tab.objKind)}
-        <button class="btn sm" onclick={() => app.openDesign(tab.connId, tab.schema, tab.name)}><Icon name="edit" size={14} />{app.conn(tab.connId)?.readOnly ? tr('Ver estrutura', 'View structure') : tr('Editar estrutura', 'Edit structure')}</button>
+      {#if ['table', 'partitioned'].includes(tab.objKind) && !conn?.readOnly}
+        <button class="btn sm" onclick={() => app.openDesign(tab.connId, tab.schema, tab.name)}><Icon name="edit" size={14} />{tr('Editar estrutura', 'Edit structure')}</button>
       {/if}
       <button class="btn sm" onclick={openInEditor}><Icon name="sql" size={14} />{tr('Abrir no editor', 'Open in editor')}</button>
+      <button class="btn sm icon ghost" class:on={pinned} aria-pressed={pinned} title={pinned ? tr('Soltar do alto da árvore', 'Unpin from the top of the tree') : tr('Fixar no alto da árvore', 'Pin to the top of the tree')} aria-label={tr('Fixar', 'Pin')} onclick={() => app.toggleFavorite(tab.connId, tab.schema, tab.name, tab.objKind)}><Icon name="pin" size={15} /></button>
       <button class="btn sm icon ghost" title={tr('Atualizar', 'Refresh')} aria-label={tr('Atualizar', 'Refresh')} onclick={() => app.refreshTable(tab, tab.view === 'data')}><Icon name="refresh" size={15} /></button>
     </div>
   </header>
@@ -449,8 +477,16 @@
           <span>ORDER BY</span>
           <input class="mono" placeholder={d?.columns.find((c) => c.primaryKey)?.name ?? d?.columns[0]?.name ?? ''} bind:value={orderDraft} onkeydown={key} spellcheck="false" />
         </label>
-        <button class="btn sm primary" onclick={applyFilter} disabled={tab.loading}><Icon name="filter" size={13} />{tr('Aplicar', 'Apply')}</button>
+        <button class="btn sm" onclick={applyFilter} disabled={tab.loading}><Icon name="filter" size={13} />{tr('Aplicar', 'Apply')}</button>
       </div>
+      {#if filters.length}
+        <div class="chips" role="group" aria-label={tr('Filtros', 'Filters')}>
+          {#each filters as f, i (i + f)}
+            <span class="chip" title={f}><span>{unwrap(f)}</span><button aria-label={tr(`Tirar o filtro ${unwrap(f)}`, `Remove the filter ${unwrap(f)}`)} title={tr('Tirar', 'Remove')} onclick={() => removeFilter(i)}><Icon name="close" size={11} /></button></span>
+          {/each}
+          {#if filters.length > 1}<button class="btn sm ghost" onclick={clearFilter}>{tr('Limpar', 'Clear')}</button>{/if}
+        </div>
+      {/if}
       <div class="gridwrap">
         {#if tab.data?.error}
           <div class="err"><Icon name="warn" size={16} />{tab.data.error.message}</div>
@@ -481,6 +517,7 @@
             {onFilterIn}
             onAppendRows={appendRows}
             {rowActions}
+            onInspect={() => app.showPanel('details')}
             {keyColumns}
             onFollowKey={followKey}
             bind:stats
@@ -516,74 +553,8 @@
           <button class="btn sm" onclick={exportMenu}><Icon name="download" size={14} />{tr('Exportar', 'Export')}</button>
         </footer>
       {/if}
-    {:else if tab.view === 'columns' && d}
-      <div class="tablewrap scroll-thin">
-        <table>
-          <thead><tr><th class="n">#</th><th>{tr('Coluna', 'Column')}</th><th>{tr('Tipo', 'Type')}</th><th>{tr('Nulo', 'Null')}</th><th>{tr('Padrão', 'Default')}</th><th>{tr('Comentário', 'Comment')}</th></tr></thead>
-          <tbody>
-            {#each d.columns as c (c.name)}
-              <tr>
-                <td class="n">{c.position}</td>
-                <td class="name">
-                  {#if c.primaryKey}<span class="pk" title={tr('Chave primária', 'Primary key')}><Icon name="key" size={13} /></span>{:else if fkByColumn[c.name]}<span class="fk" title={tr(`Referencia ${fkByColumn[c.name]}`, `References ${fkByColumn[c.name]}`)}><Icon name="link" size={13} /></span>{/if}
-                  <button class="copyable" title={tr('Copiar nome', 'Copy name')} onclick={() => copy(quoteIdent(c.name, conn?.driver))}>{c.name}</button>
-                  {#if fkByColumn[c.name]}<span class="ref">→ {fkByColumn[c.name]}</span>{/if}
-                </td>
-                <td class="mono type">{c.dataType}{#if c.extra}<span class="extra">{c.extra}</span>{/if}</td>
-                <td>{#if c.nullable}<span class="muted">{tr('sim', 'yes')}</span>{:else}<b class="nn">{tr('não', 'no')}</b>{/if}</td>
-                <td class="mono dim">{c.default ?? ''}</td>
-                <td class="dim">{c.comment ?? ''}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {:else if tab.view === 'indexes' && d}
-      <div class="tablewrap scroll-thin">
-        {#if d.indexes.length === 0}<p class="none">{tr('Esta tabela não tem índices.', 'This table has no indexes.')}</p>{:else}
-          <table>
-            <thead><tr><th>{tr('Índice', 'Index')}</th><th>{tr('Colunas', 'Columns')}</th><th>{tr('Tipo', 'Type')}</th><th>{tr('Definição', 'Definition')}</th></tr></thead>
-            <tbody>
-              {#each d.indexes as ix (ix.name)}
-                <tr>
-                  <td class="name">{ix.name}</td>
-                  <td class="mono">{ix.columns.join(', ')}</td>
-                  <td>
-                    {#if ix.primary}<span class="tag pk">{tr('primária', 'primary')}</span>{:else if ix.unique}<span class="tag">{tr('única', 'unique')}</span>{/if}
-                    {#if ix.method}<span class="muted">{ix.method}</span>{/if}
-                  </td>
-                  <td class="mono dim def">{ix.definition ?? ''}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        {/if}
-      </div>
-    {:else if tab.view === 'constraints' && d}
-      <div class="tablewrap scroll-thin">
-        {#if d.constraints.length === 0}<p class="none">{tr('Esta tabela não tem restrições.', 'This table has no constraints.')}</p>{:else}
-          <table>
-            <thead><tr><th>{tr('Restrição', 'Constraint')}</th><th>{tr('Tipo', 'Type')}</th><th>{tr('Colunas', 'Columns')}</th><th>{tr('Referência', 'Reference')}</th><th>{tr('Definição', 'Definition')}</th></tr></thead>
-            <tbody>
-              {#each d.constraints as c (c.name)}
-                <tr>
-                  <td class="name">{c.name}</td>
-                  <td><span class="tag {c.kind}">{CONSTRAINT[c.kind] ?? c.kind}</span></td>
-                  <td class="mono">{c.columns.join(', ')}</td>
-                  <td class="mono">
-                    {#if c.refTable}{c.refSchema ? c.refSchema + '.' : ''}{c.refTable}({c.refColumns.join(', ')})
-                      {#if c.onDelete && c.onDelete !== 'NO ACTION'}<span class="muted"> {tr('· ao excluir', '· on delete')} {c.onDelete.toLowerCase()}</span>{/if}
-                    {/if}
-                  </td>
-                  <td class="mono dim def">{c.definition ?? ''}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        {/if}
-      </div>
-    {:else if tab.view === 'relations' && d}
-      <Relations {tab} details={d} />
+    {:else if tab.view === 'structure' && d}
+      <StructureView {tab} {d} {copy} />
     {:else if tab.view === 'ddl'}
       <div class="ddl">
         <button class="btn sm copybtn" onclick={() => copy(d?.ddl ?? '')}><Icon name="copy" size={13} />{tr('Copiar', 'Copy')}</button>
@@ -598,6 +569,43 @@
 {/if}
 
 <style>
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    max-width: 340px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font: 12px var(--mono);
+    color: var(--ink-2);
+  }
+  .chip span {
+    padding: 3px 0 3px 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chip button {
+    all: unset;
+    display: grid;
+    padding: 5px 7px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .chip button:hover {
+    color: var(--ink);
+  }
+  .chip button:focus-visible {
+    outline: 2px solid var(--accent);
+    border-radius: 5px;
+  }
   .pending {
     color: var(--yellow);
   }
@@ -812,7 +820,7 @@
     animation: pulse 1s ease-in-out infinite;
   }
   @keyframes pulse {
-    50% {
+  50% {
       opacity: 0.3;
       transform: scale(0.7);
     }
@@ -834,116 +842,6 @@
     to {
       background-position: 140% 0;
     }
-  }
-  .tablewrap {
-    overflow: auto;
-    flex: 1;
-  }
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font-size: 13px;
-  }
-  th {
-    position: sticky;
-    top: 0;
-    background: var(--panel-2);
-    text-align: left;
-    font-weight: 600;
-    font-size: 11.5px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--muted);
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--line);
-    white-space: nowrap;
-  }
-  td {
-    padding: 7px 12px;
-    border-bottom: 1px solid var(--line-soft);
-    vertical-align: top;
-  }
-  tr:hover td {
-    background: var(--row-hover);
-  }
-  .n {
-    width: 32px;
-    color: var(--faint);
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-  }
-  .name {
-    white-space: nowrap;
-    font-weight: 500;
-  }
-  .copyable {
-    all: unset;
-    cursor: pointer;
-  }
-  .copyable:hover {
-    text-decoration: underline dotted;
-  }
-  .pk {
-    color: var(--yellow);
-    margin-right: 5px;
-    vertical-align: -1px;
-  }
-  .fk {
-    color: var(--teal);
-    margin-right: 5px;
-    vertical-align: -1px;
-  }
-  .ref {
-    margin-left: 6px;
-    font-size: 11.5px;
-    color: var(--faint);
-    font-weight: 400;
-  }
-  .type {
-    color: var(--accent);
-    white-space: nowrap;
-  }
-  .extra {
-    margin-left: 8px;
-    font-size: 11px;
-    color: var(--teal);
-  }
-  .nn {
-    font-weight: 600;
-  }
-  .dim {
-    color: var(--muted);
-  }
-  .def {
-    font-size: 12px;
-    word-break: break-word;
-  }
-  .tag {
-    display: inline-block;
-    padding: 1px 7px;
-    border-radius: 99px;
-    font-size: 11.5px;
-    background: var(--panel-3);
-    color: var(--ink-2);
-    margin-right: 6px;
-    white-space: nowrap;
-  }
-  .tag.pk,
-  .tag.primary {
-    background: color-mix(in srgb, var(--yellow) 18%, transparent);
-    color: var(--yellow);
-  }
-  .tag.foreign {
-    background: color-mix(in srgb, var(--teal) 16%, transparent);
-    color: var(--teal);
-  }
-  .tag.check {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .none {
-    padding: 18px;
-    color: var(--muted);
   }
   .ddl {
     position: relative;

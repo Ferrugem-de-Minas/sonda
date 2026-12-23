@@ -24,6 +24,8 @@
   let { tab }: { tab: SqlTab } = $props();
 
   let editor: SqlEditor | undefined = $state();
+  let grid: Grid | undefined = $state();
+  $effect(() => app.pickFrom(tab.id, () => grid?.picked() ?? null));
   let split = $state(0.46);
   let box: HTMLDivElement | undefined = $state();
   let showHistory = $state(false);
@@ -43,6 +45,7 @@
   // Running clock
   $effect(() => {
     if (!tab.running) return;
+    now = performance.now();
     const t = setInterval(() => (now = performance.now()), 100);
     return () => clearInterval(t);
   });
@@ -289,26 +292,26 @@
 <section class="sqltab">
   <div class="toolbar">
     <div class="left">
-      <button class="btn primary run" disabled={tab.running} onclick={() => editor?.runCurrent()} title={tr('Executar o comando sob o cursor', 'Run the command under the cursor') + app.hint('run')}>
-        <Icon name="play" size={14} />{tr('Executar', 'Run')}
-        {#if app.keys('run')}<kbd>{app.keys('run')}</kbd>{/if}
-      </button>
-      <button class="btn" disabled={tab.running} onclick={() => editor?.runAll()} title={tr('Executar o script inteiro', 'Run the whole script') + app.hint('run_script')}>
+      {#if tab.running}
+        <button class="btn run going" onclick={() => app.cancel(tab)} disabled={dialect === 'sqlite'} title={dialect === 'sqlite' ? tr('O SQLite não permite cancelar', "SQLite can't cancel") : tr('Cancelar o comando em andamento', 'Cancel the running command')}>
+          <Icon name="stop" size={13} />{dialect === 'sqlite' ? tr('Executando', 'Running') : tr('Cancelar', 'Cancel')}<span class="clock">{formatMs(Math.max(0, now - tab.startedAt))}</span>
+        </button>
+      {:else}
+        <button class="btn primary run" onclick={() => editor?.runCurrent()} title={tr('Executar o comando sob o cursor', 'Run the command under the cursor') + app.hint('run')}>
+          <Icon name="play" size={14} />{tr('Executar', 'Run')}
+          {#if app.keys('run')}<kbd>{app.keys('run')}</kbd>{/if}
+        </button>
+      {/if}
+      <button class="btn ghost" disabled={tab.running} onclick={() => editor?.runAll()} title={tr('Executar o script inteiro', 'Run the whole script') + app.hint('run_script')}>
         <Icon name="playall" size={14} />Script
       </button>
-      <button class="btn" disabled={tab.running} onclick={() => explain()} title={tr('Plano de execução do comando sob o cursor', 'Execution plan of the command under the cursor') + app.hint('explain')}>
+      <button class="btn ghost" disabled={tab.running} onclick={() => explain()} title={tr('Plano de execução do comando sob o cursor', 'Execution plan of the command under the cursor') + app.hint('explain')}>
         <Icon name="plan" size={14} />{tr('Plano', 'Plan')}
       </button>
-      <button class="btn icon ghost" onclick={format} title={tr('Formatar SQL', 'Format SQL') + app.hint('format')} aria-label={tr('Formatar SQL', 'Format SQL')}><Icon name="wand" size={15} /></button>
       <button class="btn ghost ai" onclick={askAbout} title={tr('Perguntar ao assistente sobre o comando sob o cursor', 'Ask the assistant about the command under the cursor')} disabled={tab.aiWorking}>
         {#if tab.aiWorking}<span class="spin"></span>{tr('Escrevendo…', 'Writing…')}{:else}<Icon name="sparkle" size={14} />{tr('IA', 'AI')}{/if}
       </button>
       <button class="btn icon ghost" onclick={moreMenu} title={tr('Arquivo e mais opções', 'File and more options')} aria-label={tr('Mais opções', 'More options')}><Icon name="dots" size={15} /></button>
-      {#if tab.running}
-        <button class="btn danger" onclick={() => app.cancel(tab)} disabled={dialect === 'sqlite'} title={dialect === 'sqlite' ? tr('O SQLite não permite cancelar', "SQLite can't cancel") : tr('Cancelar o comando em andamento', 'Cancel the running command')}>
-          <Icon name="stop" size={13} />{tr('Cancelar', 'Cancel')}
-        </button>
-      {/if}
     </div>
     <div class="right">
       {#if canTransact}
@@ -318,7 +321,7 @@
         </div>
         {#if tab.inTransaction}
           <span class="txn" title={tr('Há alterações que só valem depois de confirmar', 'There are changes that only take effect after you commit')}><span class="pip"></span>{tr('Transação aberta', 'Open transaction')}</span>
-          <button class="btn sm primary" onclick={() => app.endTransaction(tab, true)} disabled={tab.running}><Icon name="check" size={13} />{tr('Confirmar', 'Commit')}</button>
+          <button class="btn sm" onclick={() => app.endTransaction(tab, true)} disabled={tab.running}><Icon name="check" size={13} />{tr('Confirmar', 'Commit')}</button>
           <button class="btn sm" onclick={() => app.endTransaction(tab, false)} disabled={tab.running}><Icon name="undo" size={13} />{tr('Desfazer', 'Roll back')}</button>
         {/if}
       {/if}
@@ -427,7 +430,7 @@
         {:else if rs.isQuery && rs.view === 'text'}
           <TextView columns={seen!.columns} rows={seen!.rows} />
         {:else if rs.isQuery}
-          <Grid columns={rs.columns} rows={rs.rows} computed={rs.computed} onComputed={(list) => (rs.computed = list)} truncated={rs.truncated} loading={tab.running} onLoadMore={() => app.loadMore(tab)} emptyText={tr('A consulta não retornou linhas', 'The query returned no rows')} {dialect} bind:stats bind:recordView />
+          <Grid bind:this={grid} onInspect={() => app.showPanel('details')} columns={rs.columns} rows={rs.rows} computed={rs.computed} onComputed={(list) => (rs.computed = list)} truncated={rs.truncated} loading={tab.running} onLoadMore={() => app.loadMore(tab)} emptyText={tr('A consulta não retornou linhas', 'The query returned no rows')} {dialect} bind:stats bind:recordView />
         {:else}
           <div class="state done">
             <Icon name="info" size={16} />
@@ -450,8 +453,8 @@
             {#each VIEWS as [v, icon, label] (v)}<button class:on={(rs.view ?? 'grid') === v} title={label} aria-label={label} aria-pressed={(rs.view ?? 'grid') === v} onclick={() => (rs.view = v)}><Icon name={icon} size={14} /></button>{/each}
           </span>
           <button class="btn sm ghost" onclick={(e) => toBoard(e, rs)} title={tr('Mostra este resultado num painel que se atualiza sozinho', 'Shows this result on a dashboard that refreshes by itself')}><Icon name="chart" size={13} />{tr('Pôr no painel', 'Add to dashboard')}</button>
-          <button class="btn sm ghost" class:on={!!rs.pinned} onclick={() => pin(rs)} title={tr('Guarda este resultado quando você rodar outra consulta', 'Keeps this result when you run another query')}><Icon name="pin" size={13} />{rs.pinned ? tr('Soltar', 'Unpin') : tr('Fixar', 'Pin')}</button>
-          <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title={tr('Ver uma linha por vez', 'View one row at a time')}><Icon name="record" size={13} />{tr('Registro', 'Record')}</button>
+          <button class="btn sm ghost" class:on={!!rs.pinned} onclick={() => pin(rs)} title={tr('Guarda este resultado quando você rodar outra consulta', 'Keeps this result when you run another query')}><Icon name="pin" size={13} /><span class="lb">{rs.pinned ? tr('Soltar', 'Unpin') : tr('Fixar', 'Pin')}</span></button>
+          <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title={tr('Ver uma linha por vez', 'View one row at a time')}><Icon name="record" size={13} /><span class="lb">{tr('Registro', 'Record')}</span></button>
           <button class="btn sm" onclick={(e) => exportMenu(e, rs)} title={tr('Exporta o resultado completo, não só as linhas carregadas', 'Exports the complete result, not just the loaded rows')}><Icon name="download" size={14} />{tr('Exportar', 'Export')}</button>
         </footer>
       {/if}
@@ -464,6 +467,15 @@
 {/if}
 
 <style>
+  .run {
+    min-width: 150px;
+    justify-content: center;
+  }
+  .clock {
+    margin-left: 4px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
   .commit {
     display: inline-flex;
     height: 30px;
@@ -899,12 +911,25 @@
     font-size: 12.5px;
     background: var(--panel-2);
   }
+  .results {
+    container-type: inline-size;
+  }
+  .rfoot > * {
+    flex: none;
+    white-space: nowrap;
+  }
+  .rfoot > .grow {
+    flex: 1;
+  }
+  @container (max-width: 900px) {
+    .rfoot .lb {
+      display: none;
+    }
+  }
   .rfoot b {
     font-variant-numeric: tabular-nums;
   }
   .grow {
     flex: 1;
   }
-  @media (max-width: 760px) {
-    }
 </style>

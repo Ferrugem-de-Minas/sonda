@@ -10,7 +10,7 @@
   import { formatRows, parseTyped, type CopyFormat, type SelectionStats } from '../lib/format';
   import Icon from './Icon.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
-  import ValueViewer from './ValueViewer.svelte';
+  import type { CellPick } from '../features/details/pick';
   import ValuesFilter from './ValuesFilter.svelte';
   import { parseBlock } from '../lib/format';
   import { withComputed, type ComputedColumn } from '../lib/formula';
@@ -49,6 +49,7 @@
     rowActions,
     keyColumns = {},
     onFollowKey,
+    onInspect,
     stats = $bindable(null),
     recordView = $bindable(false),
   }: {
@@ -89,6 +90,8 @@
     /** Column index → what it references, for "open referenced row". */
     keyColumns?: Record<number, string>;
     onFollowKey?: (col: number, value: Cell) => void;
+    /** Shows the whole value and its row, in the details panel. */
+    onInspect: () => void;
     stats?: SelectionStats | null;
     recordView?: boolean;
   } = $props();
@@ -121,7 +124,6 @@
   let tint = $state<number | null>(null);
   let anchor = $state<{ r: number; c: number } | null>(null);
   let focus = $state<{ r: number; c: number } | null>(null);
-  let viewer = $state<{ r: number; c: number } | null>(null);
   let copied = $state<string | null>(null);
   let editing = $state<{ r: number; c: number; text: string } | null>(null);
   let editor: HTMLTextAreaElement | undefined = $state();
@@ -160,7 +162,7 @@
         localSort = localSort.filter((s) => there(s.col));
         kept = Object.fromEntries(Object.entries(kept).filter(([i]) => Number(i) < given.length));
         if (tint !== null && !there(tint)) tint = null;
-        anchor = focus = viewer = editing = null;
+        anchor = focus = editing = null;
       });
     } else if (given !== lastCols) {
       lastCols = given;
@@ -178,7 +180,7 @@
         kept = {};
         tint = null;
       }
-      anchor = focus = viewer = editing = null;
+      anchor = focus = editing = null;
       if (scroller) scroller.scrollTop = 0;
     }
   });
@@ -304,7 +306,7 @@
     }
     const { [ci]: _, ...rest } = kept;
     kept = values ? { ...rest, [ci]: values } : rest;
-    anchor = focus = viewer = null;
+    anchor = focus = null;
     if (scroller) scroller.scrollTop = 0;
   }
 
@@ -585,7 +587,7 @@
     if (e.key === 'Enter' && focus) {
       e.preventDefault();
       if (editable && !e.shiftKey) void startEdit(focus.r, focus.c);
-      else viewer = { ...focus };
+      else onInspect();
       return;
     }
     if (e.key === 'F2' && focus) {
@@ -599,8 +601,7 @@
       return;
     }
     if (e.key === 'Escape') {
-      if (viewer) viewer = null;
-      else if (colsOpen) colsOpen = false;
+      if (colsOpen) colsOpen = false;
       return;
     }
     if (editable && focus && !mod && !e.altKey && e.key.length === 1) {
@@ -618,7 +619,6 @@
     if (!e.shiftKey || e.key === 'Tab') anchor = next;
     focus = next;
     ensureVisible(next.r);
-    if (viewer) viewer = { ...next };
   }
 
   // ------------------------------------------------------------ context menu
@@ -641,7 +641,7 @@
       { label: tr('Copiar como SQL INSERT', 'Copy as SQL INSERT'), action: () => void copyAs('sql') },
       { label: tr('Copiar como Markdown', 'Copy as Markdown'), action: () => void copyAs('markdown') },
       '-',
-      { label: viewLabel(v, col), icon: viewIcon(v, col), hint: editable ? 'Shift+Enter' : 'Enter', action: () => (viewer = { r, c }) },
+      { label: viewLabel(v, col), icon: viewIcon(v, col), hint: editable ? 'Shift+Enter' : 'Enter', action: onInspect },
       { label: recordView ? tr('Ver como grade', 'View as grid') : tr('Ver como registro', 'View as record'), icon: 'record', action: () => (recordView = !recordView) },
     ];
     items.push({ label: groupBy.includes(ci) ? tr(`Tirar ${col.name} do agrupamento`, `Remove ${col.name} from grouping`) : tr(`Agrupar por ${col.name}`, `Group by ${col.name}`), icon: 'group', action: () => toggleGroup(ci) });
@@ -680,21 +680,50 @@
     menu = { x: e.clientX, y: e.clientY, items };
   }
 
-  // ------------------------------------------------------------ viewer, record and stats
+  // ------------------------------------------------------------ details, record and stats
 
-  const viewerValue = $derived.by(() => {
-    if (!viewer) return null;
-    const ci = vis[viewer.c];
-    const col = columns[ci];
-    if (!col) return null;
-    const v = rows[order[viewer.r]]?.[ci] ?? null;
+  const pick = $derived.by((): CellPick | null => {
+    if (!focus) return null;
+    const { r, c } = focus;
+    const di = order[r];
+    const ci = vis[c];
+    const row = rows[di];
+    if (!row || !columns[ci]) return null;
     // Other rows go to the map only for a column that holds shapes.
-    const spatial = parseGeometry(v, col.typeName) !== null;
+    const spatial = parseGeometry(row[ci], columns[ci].typeName) !== null;
     const g = range;
     const selected: number[] = [];
-    if (spatial && g && g.r2 > g.r1 && viewer.c >= g.c1 && viewer.c <= g.c2) for (let r = g.r1; r <= Math.min(g.r2, g.r1 + 4999); r++) selected.push(r);
-    return { v, col, column: spatial ? order.map((di) => rows[di][ci]) : [], selected };
+    if (spatial && g && g.r2 > g.r1) for (let x = g.r1; x <= Math.min(g.r2, g.r1 + 4999); x++) selected.push(x);
+    return {
+      columns,
+      values: row,
+      col: ci,
+      at: di,
+      row: r,
+      total,
+      more: truncated,
+      mark: rowMarks[di],
+      column: spatial ? order.map((x) => rows[x][ci]) : [],
+      selected,
+      references: onFollowKey ? keyColumns : {},
+      edited: (x) => !!editedCells?.has(`${di}:${x}`),
+      isDefault: (x) => !!defaults?.has(`${di}:${x}`),
+      canEdit: (x) => canEditData(r, x),
+      edit: (x, text) => editText(di, x, text),
+      setNull: (x) => onEdit?.(di, x, null),
+      follow: onFollowKey && ((x) => onFollowKey(x, row[x])),
+      move: (by) => goTo(r + by),
+      choose: (x) => {
+        const at = vis.indexOf(x);
+        if (at >= 0) anchor = focus = { r, c: at };
+      },
+      copy: writeClipboard,
+    };
   });
+  /** What is selected, for the details panel. */
+  export function picked() {
+    return pick;
+  }
 
   function viewLabel(v: Cell, col: ColumnInfo) {
     if (v !== null && parseGeometry(v, col.typeName)) return tr('Ver no mapa', 'View on map');
@@ -715,7 +744,7 @@
     const d = vis.indexOf(ci);
     vis = vis.filter((x) => x !== ci);
     if (d >= 0 && d < frozen) frozen--;
-    anchor = focus = viewer = null;
+    anchor = focus = null;
   }
   function showColumn(ci: number, on: boolean) {
     if (on) {
@@ -724,12 +753,12 @@
       vis = columns.map((_, i) => i).filter((i) => set.has(i));
       if (frozen && vis.indexOf(ci) < frozen) frozen++;
     } else hideColumn(ci);
-    anchor = focus = viewer = null;
+    anchor = focus = null;
   }
   function showAll() {
     vis = columns.map((_, i) => i);
     frozen = 0;
-    anchor = focus = viewer = null;
+    anchor = focus = null;
   }
   function freezeTo(ci: number) {
     const d = vis.indexOf(ci);
@@ -742,7 +771,7 @@
   }
   function pickGroup(key: string | null) {
     groupPick = groupPick === key ? null : key;
-    anchor = focus = viewer = null;
+    anchor = focus = null;
     if (scroller) scroller.scrollTop = 0;
   }
 
@@ -796,11 +825,13 @@
   }
   const recordRow = $derived(recordView && total ? Math.min(focus?.r ?? 0, total - 1) : 0);
 
-  function moveRecord(d: number) {
-    const r = Math.min(total - 1, Math.max(0, recordRow + d));
+  function goTo(row: number) {
+    const r = Math.min(total - 1, Math.max(0, row));
     anchor = focus = { r, c: focus?.c ?? 0 };
+    if (!recordView) ensureVisible(r);
     if (r >= total - 3 && truncated && !loading) onLoadMore?.();
   }
+  const moveRecord = (d: number) => goTo(recordRow + d);
 
   function recordKey(e: KeyboardEvent) {
     if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
@@ -813,11 +844,10 @@
     }
   }
 
-  function recordEdit(c: number, text: string, wasNull: boolean) {
-    const row = order[recordRow];
+  /** Changes a value to what was typed, unless it is the same. */
+  function editText(row: number, c: number, text: string) {
     const old = rows[row][c];
-    if (wasNull && text === '') return;
-    if (old !== null && String(old) === text) return;
+    if (old === null ? text === '' : String(old) === text) return;
     onEdit?.(row, c, parseTyped(text, columns[c]));
   }
 
@@ -887,7 +917,7 @@
                 placeholder={v === null ? 'NULL' : ''}
                 value={v === null ? '' : String(v)}
                 spellcheck="false"
-                onchange={(e) => recordEdit(ci, (e.target as HTMLTextAreaElement).value, v === null)}
+                onchange={(e) => editText(order[recordRow], ci, (e.target as HTMLTextAreaElement).value)}
               ></textarea>
             {:else}
               <div class="rval ro k-{c.kind}" class:null={v === null}>{v === null ? 'NULL' : String(v)}</div>
@@ -980,7 +1010,7 @@
                   tabindex="-1"
                   onmousedown={(e) => clickCell(e, r, d)}
                   oncontextmenu={(e) => openMenu(e, r, d)}
-                  ondblclick={() => (canEdit(r, d) ? startEdit(r, d) : (viewer = { r, c: d }))}
+                  ondblclick={() => (canEdit(r, d) ? startEdit(r, d) : onInspect())}
                 >
                   {defaults?.has(`${di}:${ci}`) ? tr('padrão', 'default') : display(v, c.kind)}
                 </div>
@@ -1081,9 +1111,6 @@
           {#if groups.length > 500}<li class="gnote">{tr('e mais', 'and')} {(groups.length - 500).toLocaleString(locale)} {tr('grupos', 'more groups')}</li>{/if}
         </ul>
       </aside>
-    {/if}
-    {#if viewer && viewerValue}
-      <ValueViewer value={viewerValue.v} col={viewerValue.col} row={viewer.r} column={viewerValue.column} selected={viewerValue.selected} onCopy={(t, label) => writeClipboard(t, label)} onClose={() => (viewer = null)} />
     {/if}
   {/if}
   {#if copied}<div class="copied">{copied}</div>{/if}

@@ -5,7 +5,7 @@ import { tr } from '../lib/i18n';
 import { qualified } from '../lib/dialects.svelte';
 import { app } from '../state/app.svelte';
 import type { Cell, ColumnInfo, DbError, ObjectInfo, ResultSet, SavedConnection } from '../api/types';
-import { find, hide, HIDDEN, hideText, type Args, type Call } from './bridge';
+import { DECLINED, find, hide, HIDDEN, hideText, type Args, type Call } from './bridge';
 
 /** Plain data, without Svelte's proxies. */
 export const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -142,3 +142,11 @@ export async function target(path: string, call: Call) {
 
 export const columnsOf = async (c: SavedConnection, schema: string, table: string, call: Call): Promise<ColumnInfo[]> => (await readOne(c, `SELECT * FROM ${fullName(c, schema, table)}`, call, { limit: 1 })).columns;
 export { hideText };
+
+/** Confirms a change; in production, what reaches a whole table also asks for its name to be typed. */
+export async function confirmChange(c: SavedConnection, title: string, items: string[], yes: string, sql: string, call: Call): Promise<void> {
+  const input = app.isProduction(c.id) ? app.typeToConfirm(c.id, await rpc('wipes', { sql, dialect: c.driver })) : undefined;
+  if (!input) return call.confirm(title, items, yes);
+  const typed = await call.ask(title, items, yes, [{ key: 'name', label: input.label, match: input.match }]);
+  if (typed.name?.trim() !== input.match) throw new Error(DECLINED);
+}

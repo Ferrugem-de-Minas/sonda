@@ -119,6 +119,11 @@ export const connections: Record<string, Handler> = {
   create_connection: async (a, call) => {
     const base: ConnectionConfig = { id: '', name: '', driver: a.driver ?? 'ansi', host: 'localhost', port: DEFAULT_PORT[a.driver as Dialect], database: '', user: '', password: null, savePassword: true, sslMode: a.driver === 'clickhouse' ? 'disable' : 'prefer', file: null, color: null, readOnly: false, ssh: null };
     if (!a.driver && !a.jdbc_driver && !a.join) throw new Error('missing "driver", "jdbc_driver" or "join"');
+    // A production database that enters as any other runs changes without asking.
+    if (!a.environment || a.environment === 'none') {
+      if (a.driver !== 'sqlite') throw new Error('missing "environment": ask the user whether this database is of development, test or production');
+      base.environment = 'development';
+    }
     let c = await apply(base, a);
     if (c.jdbc && (c.noPassword || a.ask_password === false) && !c.ssh && !c.proxy?.user) await call.confirm(tr(`Criar a conexão ${c.name}?`, `Create the connection ${c.name}?`), describe(c), tr('Criar', 'Create'));
     if (c.driver !== 'sqlite') c = await secrets(c, a.ask_password !== false && !c.noPassword, true, tr(`Criar a conexão ${c.name}`, `Create the connection ${c.name}`), call);
