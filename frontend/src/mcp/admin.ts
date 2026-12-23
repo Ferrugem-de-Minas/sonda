@@ -1,11 +1,17 @@
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
+import { overJdbc } from '../lib/dialects.svelte';
 import { endSessionSql, HELD, SESSIONS, WAITS } from '../features/admin/serverSql';
 import type { UserChange } from '../api/generated/UserChange';
 import type { Cell, SavedConnection } from '../api/types';
 import { find, hideText, show, type Handler } from './bridge';
 import { change, label, message, open, readOne, records, rowsText, sqlItem, writable } from './common';
 
+/** Which databases show their sessions. */
+const withSessions = (c: SavedConnection) => {
+  notSqlite(c);
+  if (!SESSIONS[c.driver]) throw new Error('Sonda does not know how to list the sessions of this database; use run_sql');
+};
 const notSqlite = (c: SavedConnection) => {
   if (c.driver === 'sqlite') throw new Error('SQLite is a file: it has no server, sessions or users');
 };
@@ -28,14 +34,14 @@ export const admin: Record<string, Handler> = {
 
   list_sessions: async (a, call) => {
     const c = await open(a.connection, call);
-    notSqlite(c);
+    withSessions(c);
     const rows = records(await readOne(c, SESSIONS[c.driver], call, { limit: 2000 }));
     return table(rows.filter((r) => !a.only_active || (r.estado ?? 'idle') !== 'idle'));
   },
 
   list_locks: async (a, call) => {
     const c = await open(a.connection, call);
-    notSqlite(c);
+    withSessions(c);
     if (c.driver === 'clickhouse') return `pending mutations:\n${table(records(await readOne(c, HELD.clickhouse, call, { limit: 2000 })))}`;
     const waits = records(await readOne(c, WAITS[c.driver], call, { limit: 2000 }));
     const held = await readOne(c, HELD[c.driver], call, { limit: 500 }).then((r) => table(records(r)), (e) => `couldn't be read: ${message(e)}`);
@@ -44,7 +50,7 @@ export const admin: Record<string, Handler> = {
 
   end_session: async (a, call) => {
     const c = await open(a.connection, call);
-    notSqlite(c);
+    withSessions(c);
     writable(c);
     if (a.whole && c.driver === 'clickhouse') throw new Error('in ClickHouse only the query can be canceled');
     const s = find(records(await readOne(c, SESSIONS[c.driver], call, { limit: 5000 })), a.session, (r) => [String(r.id)], 'session');
@@ -64,6 +70,7 @@ export const admin: Record<string, Handler> = {
   list_users: async (a, call) => {
     const c = await open(a.connection, call);
     notSqlite(c);
+    if (overJdbc(c.driver)) throw new Error('users are managed with run_sql in this database');
     const r = await rpc('users', { id: c.id });
     return [
       ...r.users.map((u) => `${account(u)}${u.current ? ' (this connection)' : ''}${u.canLogin ? '' : ', role'}${u.superuser ? ', superuser' : ''}${u.flags.length ? `, ${u.flags.join(', ')}` : ''}${u.memberOf.length ? `, member of ${u.memberOf.join(', ')}` : ''}${u.comment ? ` — ${u.comment}` : ''}`),
@@ -74,6 +81,7 @@ export const admin: Record<string, Handler> = {
   view_user: async (a, call) => {
     const c = await open(a.connection, call);
     notSqlite(c);
+    if (overJdbc(c.driver)) throw new Error('users are managed with run_sql in this database');
     const u = find((await rpc('users', { id: c.id })).users.filter((x) => !a.host || x.host === a.host), a.name, (x) => [account(x), x.name], 'user');
     const list = await rpc('userPrivileges', { id: c.id, name: u.name, host: u.host });
     return list.map((p) => `${p.scope} ${p.object || '(whole server)'}: ${p.privileges.join(', ')}${p.grantable ? ', can pass on' : ''}`).join('\n') || 'It has no privileges.';
@@ -82,6 +90,7 @@ export const admin: Record<string, Handler> = {
   change_user: async (a, call) => {
     const c = await open(a.connection, call);
     notSqlite(c);
+    if (overJdbc(c.driver)) throw new Error('users are managed with run_sql in this database');
     writable(c);
     const who = { name: a.name as string, host: (a.host ?? (c.driver === 'mysql' ? '%' : null)) as string | null };
     let make: (password: string) => UserChange;

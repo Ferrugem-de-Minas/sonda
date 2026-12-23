@@ -115,6 +115,34 @@ impl Service {
         })
     }
 
+    /// Says something on every quiet connection of the editors, so the network
+    /// doesn't cut them. The ones in use are already speaking.
+    pub(super) async fn keep_alive(&self, id: &str) -> Result<()> {
+        let prefix = format!("{id}\u{1}");
+        let sessions: Vec<_> = self
+            .sessions
+            .lock()
+            .await
+            .iter()
+            .filter(|(k, _)| k.starts_with(&prefix))
+            .map(|(_, s)| s.clone())
+            .collect();
+        for session in sessions {
+            let Ok(mut conn) = session.try_lock() else {
+                continue;
+            };
+            let sql = match conn.dialect() {
+                Dialect::Oracle => "SELECT 1 FROM dual",
+                // The others are a file, HTTP, or services that charge by query.
+                Dialect::Postgres | Dialect::Mysql | Dialect::Sqlserver => "SELECT 1",
+                _ => continue,
+            };
+            // A dead connection is reported, and replaced, by the next statement.
+            let _ = conn.run_simple(sql).await;
+        }
+        Ok(())
+    }
+
     pub(super) async fn end_transaction(&self, a: &EndTransactionArg) -> Result<()> {
         let key = format!("{}\u{1}{}", a.id, a.session);
         let session = self.sessions.lock().await.get(&key).cloned();

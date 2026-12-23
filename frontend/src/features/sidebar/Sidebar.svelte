@@ -1,8 +1,14 @@
 <script lang="ts">
-  import { DROP, dropSql, emptySql, renameSql } from './objectSql';
+  import { canDrop, canRename, dropSql, editableCode, emptySql, renameSql } from './objectSql';
+  import { codeToEdit } from './editCode';
+  import { connectionRows } from './connectionTree';
+  import { tools } from '../admin/maintenance';
+  import { hasSessions } from '../admin/serverSql';
+  import { colorOf } from '../connections/databases';
+  import { environmentOf } from '../connections/environments';
   import { tr } from '../../lib/i18n';
   import { app, formatCount, quoteIdent } from '../../state/app.svelte';
-  import { badge, qualified, selectFirst } from '../../lib/dialects.svelte';
+  import { badge, overJdbc, qualified, selectFirst } from '../../lib/dialects.svelte';
   import { rpc } from '../../api';
   import type { ObjectInfo, SavedConnection } from '../../api/types';
   import type { DbUser } from '../../api/generated/DbUser';
@@ -130,10 +136,12 @@
   /** Runs one change from the tree in a session of its own, then reloads the schema. */
   async function runChange(c: SavedConnection, schema: string, sql: string, done: string, gone?: string) {
     const session = `tree-${Date.now()}`;
+    const at = Date.now();
     try {
       await app.ensureConnected(c.id);
       const r = await rpc('query', { id: c.id, session, sql, mode: 'exact', limit: 1 });
       const rs = r.results[0];
+      app.remember({ sql, connId: c.id, at, ms: rs?.durationMs ?? 0, ok: !rs?.error });
       if (rs?.error) throw new Error(rs.error.message);
       if (gone) {
         for (const t of app.tabs.filter((t) => t.kind === 'table' && t.connId === c.id && t.schema === schema && t.name === gone)) app.closeTab(t.id);
@@ -148,16 +156,25 @@
     }
   }
 
-  const NOUN: Record<string, string> = { table: tr('a tabela', 'the table'), partitioned: tr('a tabela', 'the table'), view: tr('a view', 'the view'), matview: tr('a view materializada', 'the materialized view'), dictionary: tr('o dicionário', 'the dictionary'), foreign: tr('a tabela estrangeira', 'the foreign table') };
+  const NOUN: Record<string, string> = { table: tr('a tabela', 'the table'), partitioned: tr('a tabela', 'the table'), view: tr('a view', 'the view'), matview: tr('a view materializada', 'the materialized view'), dictionary: tr('o dicionário', 'the dictionary'), foreign: tr('a tabela estrangeira', 'the foreign table'),
+    function: tr('a função', 'the function'), procedure: tr('o procedimento', 'the procedure'), sequence: tr('a sequência', 'the sequence'), trigger: tr('o trigger', 'the trigger'), package: tr('o pacote', 'the package'), synonym: tr('o sinônimo', 'the synonym'), type: tr('o tipo', 'the type'), event: tr('o evento', 'the event'), extension: tr('a extensão', 'the extension'),
+  };
 
-  function dropObject(c: SavedConnection, schema: string, o: ObjectInfo) {
-    const sql = dropSql(c.driver, schema, o);
+  async function dropObject(c: SavedConnection, schema: string, o: ObjectInfo) {
+    let sql: string;
+    try {
+      const ddl = o.kind === 'trigger' ? (await app.tableDetails(c.id, schema, o.name)).ddl : null;
+      sql = dropSql(c.driver, schema, o, ddl);
+    } catch (e) {
+      app.notify(String((e as Error).message ?? e), 'error');
+      return;
+    }
     const tables = o.kind === 'table' || o.kind === 'partitioned';
     app.confirm({
       title: tr(`Excluir ${o.name}?`, `Delete ${o.name}?`),
-      body: tr(`${NOUN[o.kind][0].toUpperCase() + NOUN[o.kind].slice(1)} sai do banco${tables ? ' com todos os dados' : ''}. Não dá para desfazer.${c.driver === 'postgres' ? ' Se outros objetos dependerem dela, o banco recusa.' : ''}`, `${NOUN[o.kind][0].toUpperCase() + NOUN[o.kind].slice(1)} is removed from the database${tables ? ' with all its data' : ''}. This can't be undone.${c.driver === 'postgres' ? ' If other objects depend on it, the database refuses.' : ''}`),
+      body: tr(`${NOUN[o.kind][0].toUpperCase() + NOUN[o.kind].slice(1)} sai do banco${tables ? ' com todos os dados' : ''}. Não dá para desfazer.${c.driver === 'postgres' ? ' Se outros objetos dependerem disso, o banco recusa.' : ''}`, `${NOUN[o.kind][0].toUpperCase() + NOUN[o.kind].slice(1)} is removed from the database${tables ? ' with all its data' : ''}. This can't be undone.${c.driver === 'postgres' ? ' If other objects depend on it, the database refuses.' : ''}`),
       sql,
-      buttons: [{ label: tr('Excluir', 'Delete'), tone: 'danger', action: () => runChange(c, schema, sql, tr(`${o.name} foi excluída.`, `${o.name} was deleted.`), o.name) }],
+      buttons: [{ label: tr('Excluir', 'Delete'), tone: 'danger', action: () => runChange(c, schema, sql, tr(`${o.name} saiu do banco.`, `${o.name} was deleted.`), o.name) }],
     });
   }
 
@@ -203,15 +220,60 @@
         on ? { label: tr('Desconectar', 'Disconnect'), icon: 'unplug', action: () => app.disconnect(c.id) } : { label: tr('Conectar', 'Connect'), icon: 'plug', action: () => clickConnection(c) },
         on ? { label: tr('Atualizar', 'Refresh'), icon: 'refresh', action: () => app.loadSchemas(c.id) } : '-',
         ...(on ? [{ label: tr('Administração', 'Administration'), icon: 'gear', action: () => app.openAdmin(c.id) }] : []),
-        ...(on && c.driver !== 'sqlite' ? [{ label: tr('Sessões do servidor', 'Server sessions'), icon: 'activity', action: () => app.openSessions(c.id) }] : []),
+        ...(on && hasSessions(c.driver) ? [{ label: tr('Sessões do servidor', 'Server sessions'), icon: 'activity', action: () => app.openSessions(c.id) }] : []),
         ...(on ? [{ label: tr('Backup e restauração', 'Backup and restore'), icon: 'save', action: () => app.openAdmin(c.id, 'backup') }] : []),
         '-',
+        { label: tr('Mover para pasta…', 'Move to folder…'), icon: 'folder', action: () => moveTo(c) },
         { label: tr('Editar conexão', 'Edit connection'), icon: 'edit', action: () => (app.dialog = { kind: 'connection', config: { ...c } }) },
         { label: tr('Duplicar', 'Duplicate'), icon: 'copy', action: () => (app.dialog = { kind: 'connection', config: { ...c, id: '', name: c.name + tr(' (cópia)', ' (copy)') } }) },
         { label: tr('Excluir conexão', 'Delete connection'), icon: 'trash', danger: true, action: () => confirmDelete(c) },
       ],
     };
   }
+
+  function moveTo(c: SavedConnection) {
+    app.confirm({
+      title: tr(`Mover ${c.name}`, `Move ${c.name}`),
+      body: tr('Use / para criar pastas dentro de pastas. Um ponto (.) tira da pasta. Também dá para arrastar.', 'Use / to create folders inside folders. A dot (.) takes it out of the folder. You can also drag it.'),
+      input: { label: tr('Pasta', 'Folder'), value: c.folder || '' },
+      buttons: [{ label: tr('Mover', 'Move'), tone: 'primary', action: (to) => app.setFolder(c, to === '.' ? '' : to) }],
+    });
+  }
+
+  function folderMenu(e: MouseEvent, folder: string) {
+    e.preventDefault();
+    const inside = (c: SavedConnection) => c.folder === folder || !!c.folder?.startsWith(folder + '/');
+    menu = {
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: tr('Nova conexão aqui', 'New connection here'), icon: 'plus', action: () => (app.dialog = { kind: 'connection', config: { folder } }) },
+        {
+          label: tr('Renomear pasta…', 'Rename folder…'),
+          icon: 'edit',
+          action: () =>
+            app.confirm({
+              title: tr('Renomear pasta', 'Rename folder'),
+              body: tr('As conexões vão junto.', 'The connections go along.'),
+              input: { label: tr('Nome', 'Name'), value: folder },
+              buttons: [{ label: tr('Renomear', 'Rename'), tone: 'primary', action: async (to) => { for (const c of app.connections.filter(inside)) await app.setFolder(c, to + c.folder!.slice(folder.length)); } }],
+            }),
+        },
+        { label: tr('Desfazer a pasta', 'Remove the folder'), icon: 'undo', action: async () => { for (const c of app.connections.filter(inside)) await app.setFolder(c, c.folder!.slice(folder.length).replace(/^\//, '')); } },
+      ],
+    };
+  }
+
+  // Dragging a connection onto a folder, or onto the empty space, moves it.
+  let dragged = $state<SavedConnection | null>(null);
+  let over = $state<string | null>(null);
+  function dropIn(e: DragEvent, folder: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (dragged && (dragged.folder ?? '') !== folder) void app.setFolder(dragged, folder);
+    dragged = over = null;
+  }
+  const rows = $derived(connectionRows(app.connections, (f) => app.expanded[`d:${f}`] === false));
 
   let confirming = $state<string | null>(null);
   function confirmDelete(c: SavedConnection) {
@@ -243,16 +305,21 @@
       if (writable && (o.kind !== 'partitioned' || c.driver === 'postgres')) {
         items.push({ label: c.readOnly ? tr('Ver estrutura', 'View structure') : tr('Editar estrutura…', 'Edit structure…'), icon: 'edit', action: () => app.openDesign(c.id, schema, o.name) });
       }
+      if (!writable && !c.readOnly && editableCode(c.driver, o.kind)) items.push({ label: tr('Editar código', 'Edit code'), icon: 'edit', action: () => editRoutine(c, schema, o) });
       items.push('-');
       if (writable && !c.readOnly && o.kind !== 'foreign')
         items.push({ label: tr('Importar CSV, JSON ou Excel…', 'Import CSV, JSON or Excel…'), icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: o.name }) });
       items.push({ label: tr('Copiar para outra conexão…', 'Copy to another connection…'), icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [o.name] }) });
-      if (o.kind === 'table' || o.kind === 'partitioned') items.push({ label: tr('Comparar dados com…', 'Compare data with…'), icon: 'compare', action: () => app.openCompare(c.id, schema, o.name) });
+      if (o.kind === 'table' || o.kind === 'partitioned') {
+        items.push({ label: tr('Comparar dados com…', 'Compare data with…'), icon: 'compare', action: () => app.openCompare(c.id, schema, o.name) });
+        if (c.driver !== 'clickhouse') items.push({ label: tr('Gerar dados de teste…', 'Generate test data…'), icon: 'dice', action: () => (app.dialog = { kind: 'mock', connId: c.id, schema, table: o.name }) });
+        if (tools(c.driver, schema, o.name).length) items.push({ label: tr('Manutenção…', 'Maintenance…'), icon: 'wrench', action: () => (app.dialog = { kind: 'maintenance', connId: c.id, schema, tables: [o.name] }) });
+      }
     } else {
       items.push({ label: tr('Ver definição', 'View definition'), icon: 'braces', action: () => app.openTable(c.id, schema, o.name, o.kind) });
-      if ((o.kind === 'function' || o.kind === 'procedure') && !c.readOnly && c.driver !== 'sqlite') {
+      if (editableCode(c.driver, o.kind) && !c.readOnly) {
         items.push({ label: tr('Editar código', 'Edit code'), icon: 'edit', action: () => editRoutine(c, schema, o) });
-        if (c.driver === 'postgres') items.push({ label: tr('Depurar…', 'Debug…'), icon: 'bug', action: () => app.openDebug(c.id, schema, o.name) });
+        if (c.driver === 'postgres' && o.kind !== 'trigger') items.push({ label: tr('Depurar…', 'Debug…'), icon: 'bug', action: () => app.openDebug(c.id, schema, o.name) });
       }
     }
     items.push('-');
@@ -260,9 +327,9 @@
     items.push({ label: tr('Copiar nome', 'Copy name'), icon: 'copy', action: () => navigator.clipboard?.writeText(q).catch(() => {}) });
     if (o.kind === 'matview' && c.driver === 'postgres')
       items.push({ label: tr('Atualizar view materializada', 'Refresh materialized view'), icon: 'refresh', action: () => app.newSqlTab(c.id, `REFRESH MATERIALIZED VIEW ${q};`, schema) });
-    if (!c.readOnly && o.kind in DROP && !(o.kind === 'matview' && c.driver !== 'postgres' && c.driver !== 'clickhouse')) {
+    if (!c.readOnly && canDrop(c.driver, o.kind)) {
       items.push('-');
-      if (o.kind !== 'dictionary' || c.driver === 'clickhouse') items.push({ label: tr('Renomear…', 'Rename…'), icon: 'edit', action: () => renameObject(c, schema, o) });
+      if (canRename(c.driver, o.kind)) items.push({ label: tr('Renomear…', 'Rename…'), icon: 'edit', action: () => renameObject(c, schema, o) });
       if (o.kind === 'table' || o.kind === 'partitioned') items.push({ label: tr('Esvaziar…', 'Empty…'), icon: 'undo', danger: true, action: () => truncateObject(c, schema, o) });
       items.push({ label: tr('Excluir…', 'Delete…'), icon: 'trash', danger: true, action: () => dropObject(c, schema, o) });
     }
@@ -283,17 +350,12 @@
       app.notify(ddl.replace(/^--\s*/gm, '') || tr('O servidor não mostrou o código deste objeto.', "The server didn't show this object's code."), 'error');
       return;
     }
-    const q = qualified(schema, o.name, c.driver);
-    let sql = ddl;
-    if (c.driver === 'mysql') {
-      const what = o.kind === 'procedure' ? 'PROCEDURE' : 'FUNCTION';
-      sql = tr(`-- O MySQL não tem CREATE OR REPLACE para rotinas: rodar o script todo (Ctrl+Shift+Enter)\n-- apaga a versão atual e cria a nova.\nDROP ${what} IF EXISTS ${q};\n\n${ddl.replace(/;\s*$/, '')};\n`, `-- MySQL has no CREATE OR REPLACE for routines: running the whole script (Ctrl+Shift+Enter)\n-- deletes the current version and creates the new one.\nDROP ${what} IF EXISTS ${q};\n\n${ddl.replace(/;\s*$/, '')};\n`);
-    } else if (c.driver === 'clickhouse') {
-      sql = ddl.replace(/^CREATE FUNCTION/i, 'CREATE OR REPLACE FUNCTION');
-    } else {
-      sql = ddl.replace(/^CREATE (FUNCTION|PROCEDURE)/i, 'CREATE OR REPLACE $1');
-      if (!/;\s*$/.test(sql)) sql += ';';
-      sql = tr(`-- Rode com Ctrl+Enter para salvar a nova versão.\n${sql}\n`, `-- Run with Ctrl+Enter to save the new version.\n${sql}\n`);
+    let sql: string;
+    try {
+      sql = codeToEdit(c.driver, schema, o, ddl);
+    } catch (e) {
+      app.notify(String((e as Error).message ?? e), 'error');
+      return;
     }
     app.newSqlTab(c.id, sql, schema);
   }
@@ -311,6 +373,7 @@
         ...(c.readOnly ? [] : [{ label: tr('Importar arquivo para nova tabela…', 'Import file into a new table…'), icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
         { label: tr('Copiar tabelas…', 'Copy tables…'), icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [] }) },
         { label: tr('Comparar com outro esquema…', 'Compare with another schema…'), icon: 'compare', action: () => app.openCompare(c.id, schema) },
+        ...(tools(c.driver, schema, null).length && !c.readOnly ? [{ label: tr('Manutenção…', 'Maintenance…'), icon: 'wrench', action: () => (app.dialog = { kind: 'maintenance', connId: c.id, schema, tables: [] }) }] : []),
         { label: tr('Fazer backup…', 'Back up…'), icon: 'save', action: () => app.openAdmin(c.id, 'backup', schema) },
         { label: tr('Atualizar', 'Refresh'), icon: 'refresh', action: () => app.loadObjects(c.id, schema, true) },
         { label: tr('Copiar nome', 'Copy name'), icon: 'copy', action: () => navigator.clipboard?.writeText(schema).catch(() => {}) },
@@ -336,7 +399,7 @@
   {#if app.sideView === 'scripts'}
     <ScriptsPanel />
   {:else}
-  <div class="tree scroll-thin" role="tree">
+  <div class="tree scroll-thin" role="tree" tabindex="-1" ondragover={(e) => dragged && e.preventDefault()} ondrop={(e) => dropIn(e, '')}>
     {#if app.connections.length === 0}
       <div class="first">
         <p>{tr('Nenhuma conexão ainda.', 'No connections yet.')}</p>
@@ -344,14 +407,29 @@
       </div>
     {/if}
 
-    {#each app.connections as c (c.id)}
+    {#each rows as r ('folder' in r ? `d:${r.folder}` : r.conn.id)}
+      {#if 'folder' in r}
+        {@const fOpen = app.expanded[`d:${r.folder}`] !== false}
+        <div class="node lvl0 folder" class:over={over === r.folder} style:--d={r.depth} role="treeitem" aria-selected="false" aria-expanded={fOpen} tabindex="-1" ondragover={(e) => dragged && (e.preventDefault(), (over = r.folder))} ondragleave={() => (over = null)} ondrop={(e) => dropIn(e, r.folder)}>
+          <button class="row" onclick={() => (app.expanded[`d:${r.folder}`] = !fOpen)} oncontextmenu={(e) => folderMenu(e, r.folder)}>
+            <span class="chev" class:open={fOpen}><Icon name="chevron" size={12} /></span>
+            <span class="ico"><Icon name="folder" size={15} /></span>
+            <span class="name">{r.label}</span>
+            <span class="count">{r.count}</span>
+          </button>
+        </div>
+      {:else}
+      {@const c = r.conn}
+      {@const env = environmentOf(c.environment)}
       {@const on = !!app.servers[c.id]}
       {@const open = on && app.expanded[`c:${c.id}`]}
+      <div class="branch" style:--d={r.depth}>
       <div class="node lvl0" class:active={app.activeConnId === c.id} role="treeitem" aria-selected={app.activeConnId === c.id} aria-expanded={open}>
-        <button class="row" onclick={() => clickConnection(c)} ondblclick={() => on && app.newSqlTab(c.id)} oncontextmenu={(e) => connMenu(e, c)}>
+        <button class="row" draggable="true" ondragstart={() => (dragged = c)} ondragend={() => (dragged = over = null)} onclick={() => clickConnection(c)} ondblclick={() => on && app.newSqlTab(c.id)} oncontextmenu={(e) => connMenu(e, c)}>
           <span class="chev" class:open><Icon name="chevron" size={12} /></span>
-          <span class="badge d-{c.driver}" style:--tag={c.color ?? 'transparent'}>{badge(c)}</span>
+          <span class="badge" style:--b={colorOf(c.jdbc?.driver, c.driver)} style:--tag={c.color ?? 'transparent'}>{badge(c)}</span>
           <span class="name">{c.name}</span>
+          {#if env}<span class="env" style:--e={env.color}>{env.short}</span>{/if}
           {#if c.readOnly}<span class="ro" title={tr('Somente leitura', 'Read-only')}><Icon name="lock" size={12} /></span>{/if}
           {#if app.connecting[c.id]}<span class="spin"></span>
           {:else if on}<span class="live" title={tr('Conectado', 'Connected')}></span>
@@ -464,7 +542,7 @@
             {/if}
           {/if}
         {/each}
-        {#if c.driver !== 'sqlite' && app.schemas[c.id]}
+        {#if c.driver !== 'sqlite' && !overJdbc(c.driver) && app.schemas[c.id]}
           {@const ak = `a:${c.id}`}
           {@const aOpen = !!app.expanded[ak]}
           {@const acc = accounts[c.id]}
@@ -498,6 +576,8 @@
         {#if (app.schemas[c.id] ?? []).some((s) => s.system)}
           <button class="sys lvl1" onclick={() => (app.showSystem = !app.showSystem)}>{app.showSystem ? tr('Ocultar', 'Hide') : tr('Mostrar', 'Show')} {tr('esquemas do sistema', 'system schemas')}</button>
         {/if}
+      {/if}
+      </div>
       {/if}
     {/each}
   </div>
@@ -676,8 +756,29 @@
     display: grid;
     place-items: center;
     border-radius: 4px;
-    color: #fff;
+    color: color-mix(in srgb, var(--b) 70%, var(--ink));
+    background: color-mix(in srgb, var(--b) 24%, var(--panel));
     position: relative;
+  }
+  .branch,
+  .folder {
+    margin-left: calc(var(--d, 0) * 13px);
+  }
+  .folder .ico {
+    color: var(--muted);
+  }
+  .folder.over .row {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .env {
+    flex: none;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font: 600 9.5px var(--font);
+    letter-spacing: 0.03em;
+    color: color-mix(in srgb, var(--e) 78%, var(--ink));
+    background: color-mix(in srgb, var(--e) 18%, transparent);
   }
   .badge::after {
     content: '';
@@ -689,10 +790,6 @@
     border-radius: 2px;
     background: var(--tag);
   }
-  .d-postgres { background: #3b5bdb; }
-  .d-mysql { background: #c76b12; }
-  .d-sqlite { background: #2f7d84; }
-  .d-clickhouse { background: #a8911c; }
   .name {
     flex: 1;
     min-width: 0;

@@ -83,6 +83,38 @@ export function formatRows(format: CopyFormat, columns: ColumnInfo[], rows: Cell
   }
 }
 
+/** A result drawn with characters, numbers to the right. */
+export function textTable(columns: ColumnInfo[], rows: Cell[][]): string {
+  const text = (v: Cell) => (v === null ? 'NULL' : String(v).replace(/\r?\n/g, '⏎').replace(/\t/g, ' '));
+  const cells = rows.map((r) => r.map(text));
+  const wide = columns.map((c, i) => cells.reduce((n, r) => Math.max(n, [...r[i]].length), [...c.name].length));
+  const pad = (s: string, i: number, right: boolean) => (right ? ' '.repeat(wide[i] - [...s].length) + s : s + ' '.repeat(wide[i] - [...s].length));
+  const line = (r: string[], head = false) => r.map((s, i) => pad(s, i, !head && columns[i].kind === 'number')).join(' │ ').trimEnd();
+  return [line(columns.map((c) => c.name), true), wide.map((n) => '─'.repeat(n)).join('─┼─'), ...cells.map((r) => line(r))].join('\n') + '\n';
+}
+
+/** Reads a block copied from a spreadsheet: tabs between cells, quotes around what has a line break. */
+export function parseBlock(text: string): string[][] {
+  const out: string[][] = [[]];
+  const s = text.replace(/\r\n?/g, '\n').replace(/\n$/, '');
+  for (let i = 0; ; ) {
+    let cell = '';
+    const quoted = s[i] === '"' && /^"(?:[^"]|"")*"(?=[\t\n]|$)/.exec(s.slice(i))?.[0];
+    if (quoted) {
+      cell = quoted.slice(1, -1).replace(/""/g, '"');
+      i += quoted.length;
+    } else {
+      const end = s.slice(i).search(/[\t\n]/);
+      cell = end < 0 ? s.slice(i) : s.slice(i, i + end);
+      i += cell.length;
+    }
+    out[out.length - 1].push(cell);
+    if (i >= s.length) return out;
+    if (s[i] === '\n') out.push([]);
+    i++;
+  }
+}
+
 export { quoteIdent as quoteName };
 
 /** Reads what was typed into a cell editor as the value for its column. */

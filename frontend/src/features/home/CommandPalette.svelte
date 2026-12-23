@@ -1,0 +1,224 @@
+<script lang="ts">
+  import { tr } from '../../lib/i18n';
+  import { app } from '../../state/app.svelte';
+  import { databaseLabel } from '../../lib/dialects.svelte';
+  import { hasSessions } from '../admin/serverSql';
+  import Icon from '../../components/Icon.svelte';
+
+  interface Item {
+    label: string;
+    note?: string;
+    icon: string;
+    group: string;
+    keys?: string;
+    words?: string;
+    run: () => unknown;
+  }
+
+  let query = $state('');
+  let at = $state(0);
+  let list: HTMLDivElement | undefined = $state();
+  const conn = $derived(app.conn(app.activeTab?.connId || app.activeConnId) ?? app.connections.find((c) => app.servers[c.id]) ?? null);
+  const live = $derived(conn && app.servers[conn.id] ? conn : null);
+
+  // The names of every schema, so a table is found without opening the tree.
+  $effect(() => {
+    if (!live) return;
+    for (const s of (app.schemas[live.id] ?? []).filter((s) => !s.system).slice(0, 40)) void app.loadObjects(live.id, s.name).catch(() => {});
+  });
+
+  const TAB = tr('Abas abertas', 'Open tabs');
+  const DO = tr('Ações', 'Actions');
+  const OBJ = tr('Tabelas e objetos', 'Tables and objects');
+  const items = $derived.by((): Item[] => {
+    const out: Item[] = [];
+    for (const t of app.tabs) if (t.id !== app.activeTabId) out.push({ label: t.title, note: app.conn(t.connId)?.name, icon: t.kind === 'table' ? 'table' : 'sql', group: TAB, run: () => (app.activeTabId = t.id) });
+    const act = (label: string, icon: string, run: () => unknown, keys?: string, words?: string) => out.push({ label, icon, run, keys, words, group: DO, note: undefined });
+    act(tr('Novo editor SQL', 'New SQL editor'), 'sql', () => app.newSqlTab(conn?.id), 'Ctrl T');
+    act(tr('Nova conexão', 'New connection'), 'plus', () => (app.dialog = { kind: 'connection', config: null }));
+    if (live) {
+      act(tr(`Buscar em ${live.name}`, `Search ${live.name}`), 'search', () => app.openSearch(live.id), 'Ctrl Shift F');
+      act(tr(`Administração de ${live.name}`, `Administration of ${live.name}`), 'gear', () => app.openAdmin(live.id), undefined, 'painel dashboard servidor server');
+      if (hasSessions(live.driver)) act(tr('Sessões e travas', 'Sessions and locks'), 'activity', () => app.openSessions(live.id), undefined, 'kill lock');
+      act(tr('Fazer backup', 'Back up'), 'save', () => app.openAdmin(live.id, 'backup'), undefined, 'dump restaurar restore');
+      act(tr(`Desconectar de ${live.name}`, `Disconnect from ${live.name}`), 'unplug', () => app.disconnect(live.id));
+    }
+    act(tr('Histórico de comandos', 'Command history'), 'history', () => app.openHistory(), 'Ctrl H', 'log query manager');
+    act(tr('Tarefas', 'Tasks'), 'event', () => app.openTasks(), undefined, 'agendar schedule');
+    act(tr('Drivers JDBC', 'JDBC drivers'), 'plug', () => (app.dialog = { kind: 'drivers' }), undefined, 'oracle jar');
+    act(tr('Trazer conexões do DBeaver', 'Bring connections from DBeaver'), 'download', () => (app.dialog = { kind: 'importConnections' }), undefined, 'importar import');
+    act(tr('Assistente', 'Assistant'), 'sparkle', () => app.toggleAi(), 'Ctrl J', 'claude ia ai');
+    act(tr('Aparência e preferências', 'Appearance and preferences'), 'gear', () => (app.dialog = { kind: 'settings' }), 'Ctrl ,', 'tema theme');
+    for (const c of app.connections) {
+      out.push({
+        label: c.name,
+        note: `${c.folder ? c.folder + ' · ' : ''}${databaseLabel(c)}`,
+        icon: 'db',
+        group: tr('Conexões', 'Connections'),
+        run: async () => {
+          app.activeConnId = c.id;
+          if (await app.ensureConnected(c.id)) app.expanded[`c:${c.id}`] = true;
+        },
+      });
+    }
+    for (const s of app.scripts) out.push({ label: s.name, note: 'Script', icon: 'script', group: 'Scripts', run: () => app.openScript(s) });
+    for (const [key, objs] of Object.entries(app.objects)) {
+      if (!Array.isArray(objs)) continue;
+      const i = key.indexOf('|');
+      const [id, schema] = [key.slice(0, i), key.slice(i + 1)];
+      const c = app.conn(id);
+      if (!c || !app.servers[id]) continue;
+      for (const o of objs) out.push({ label: o.name, note: `${c.name} · ${schema}`, icon: o.kind === 'system' ? 'table' : o.kind, group: OBJ, run: () => app.openTable(id, schema, o.name, o.kind) });
+    }
+    return out;
+  });
+
+  const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  /** How well the words match: the start of the name first, then of a word, then anywhere. */
+  function score(it: Item, words: string[]): number {
+    const name = plain(it.label);
+    const rest = plain(`${it.note ?? ''} ${it.words ?? ''} ${it.group}`);
+    let n = 0;
+    for (const w of words) {
+      const i = name.indexOf(w);
+      if (i === 0) n += name.length === w.length ? 12 : 8;
+      else if (i > 0) n += /[^a-z0-9]/.test(name[i - 1]) ? 6 : 4;
+      else if (rest.includes(w)) n += 1;
+      else {
+        // Letters in order: `clped` finds `clientes_pedidos`.
+        let p = -1;
+        for (const ch of w) if ((p = name.indexOf(ch, p + 1)) < 0) return 0;
+        n += 1.5;
+      }
+    }
+    return n - name.length / 200;
+  }
+  const found = $derived.by(() => {
+    const words = plain(query).split(/\s+/).filter(Boolean);
+    if (!words.length) return items.filter((i) => i.group !== OBJ).slice(0, 60);
+    return items
+      .map((it) => ({ it, n: score(it, words) }))
+      .filter((x) => x.n > 0)
+      .sort((a, b) => b.n - a.n)
+      .slice(0, 60)
+      .map((x) => x.it);
+  });
+  $effect(() => {
+    void query;
+    at = 0;
+  });
+
+  function go(it: Item | undefined) {
+    if (!it) return;
+    app.palette = false;
+    void it.run();
+  }
+  function key(e: KeyboardEvent) {
+    if (e.key === 'Escape') app.palette = false;
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      at = (at + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % Math.max(1, found.length);
+      list?.querySelectorAll('[role=option]')[at]?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') go(found[at]);
+    else return;
+    e.preventDefault();
+  }
+</script>
+
+<div class="modal-backdrop" role="presentation" onclick={() => (app.palette = false)}></div>
+<div class="palette" role="dialog" aria-modal="true" aria-label={tr('Ir para', 'Go to')}>
+  <div class="q">
+    <Icon name="search" size={16} />
+    <!-- svelte-ignore a11y_autofocus -->
+    <input autofocus bind:value={query} onkeydown={key} placeholder={live ? tr('Tabela, script, conexão ou ação', 'Table, script, connection or action') : tr('Conexão, script ou ação', 'Connection, script or action')} role="combobox" aria-expanded="true" aria-controls="palettelist" aria-activedescendant={found.length ? `pi${at}` : undefined} spellcheck="false" />
+  </div>
+  <div class="list scroll-thin" id="palettelist" role="listbox" aria-label={tr('Resultados', 'Results')} bind:this={list}>
+    {#each found as it, i (i)}
+      {#if !query && it.group !== found[i - 1]?.group}<h3>{it.group}</h3>{/if}
+      <button id="pi{i}" role="option" aria-selected={i === at} class:on={i === at} onpointermove={() => (at = i)} onclick={() => go(it)}>
+        <Icon name={it.icon} size={15} /><span class="l">{it.label}</span>
+        {#if it.note}<span class="n">{it.note}</span>{/if}
+        {#if it.keys}<kbd>{it.keys}</kbd>{/if}
+      </button>
+    {:else}
+      <p>{tr('Nada com esse nome.', 'Nothing with that name.')}{#if !live} {tr('Conecte num banco para achar tabelas.', 'Connect to a database to find tables.')}{/if}</p>
+    {/each}
+  </div>
+</div>
+
+<style>
+  .palette {
+    position: fixed;
+    z-index: 42;
+    left: 50%;
+    top: 12vh;
+    transform: translateX(-50%);
+    width: min(620px, calc(100vw - 24px));
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .q {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 0 16px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
+  .q input {
+    all: unset;
+    flex: 1;
+    height: 48px;
+    font-size: 15px;
+    color: var(--ink);
+  }
+  .q input::placeholder {
+    color: var(--faint);
+  }
+  .list {
+    max-height: 56vh;
+    overflow: auto;
+    padding: 6px;
+  }
+  h3 {
+    margin: 9px 10px 4px;
+    font: 600 11.5px var(--font);
+    color: var(--muted);
+  }
+  button {
+    all: unset;
+    box-sizing: border-box;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    font-size: 13.5px;
+    cursor: pointer;
+    color: var(--ink-2);
+  }
+  button.on {
+    background: var(--accent-soft);
+    color: var(--ink);
+  }
+  .l {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .n {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  p {
+    margin: 0;
+    padding: 18px 12px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+</style>

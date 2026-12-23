@@ -1,3 +1,4 @@
+import type { ChartSpec } from '../features/sql/chartData';
 import { locale, tr } from '../lib/i18n';
 import { rpc, exportResult as exportFile } from '../api';
 import type { Cell, ConnectionConfig, ObjectInfo, SavedConnection, ResultSet, SchemaInfo, ServerInfo, TableDetails } from '../api/types';
@@ -39,6 +40,14 @@ export function firstSql(text: string): string | null {
   return m ? m[1].trim() : null;
 }
 
+/** A result with how the window shows it. */
+export type ShownResult = ResultSet & {
+  /** Stays when the editor runs again. */
+  pinned?: string;
+  view?: 'grid' | 'chart' | 'text';
+  chart?: ChartSpec | null;
+};
+
 export interface SqlTab {
   id: string;
   kind: 'sql';
@@ -46,7 +55,8 @@ export interface SqlTab {
   connId: string;
   schema: string | null;
   sql: string;
-  results: ResultSet[];
+  results: ShownResult[];
+  /** -1 shows the output of the whole run. */
   activeResult: number;
   running: boolean;
   startedAt: number;
@@ -86,13 +96,13 @@ export interface TableTab {
   schema: string;
   name: string;
   objKind: string;
-  view: 'data' | 'columns' | 'indexes' | 'constraints' | 'ddl';
+  view: 'data' | 'columns' | 'indexes' | 'constraints' | 'relations' | 'ddl';
   details: TableDetails | null;
   data: ResultSet | null;
   where: string;
   orderBy: string;
   /** Header sort, turned into ORDER BY. */
-  sort: { col: string; dir: 1 | -1 } | null;
+  sort: { col: string; dir: 1 | -1 }[];
   edits: PendingEdits;
   loading: boolean;
   error: string | null;
@@ -191,7 +201,18 @@ export interface DebugTab {
   name: string;
 }
 
-export type Tab = SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab | DebugTab;
+/** The commands that ran, of every connection. */
+export interface HistoryTab {
+  id: string;
+  kind: 'history';
+  title: string;
+  /** Shows only this connection; empty for all. */
+  connId: string;
+  filter: string;
+  onlyErrors: boolean;
+}
+
+export type Tab = HistoryTab | SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab | DebugTab;
 
 export interface Settings {
   /** A theme id from themes.ts, or 'auto' to follow the system. */
@@ -213,6 +234,8 @@ export interface ConfirmDialog {
   sql?: string;
   /** Text field asked before confirming (e.g. the new name). */
   input?: { label: string; value: string };
+  /** Closed without choosing a button. */
+  cancel?: () => void;
   buttons: { label: string; tone?: 'primary' | 'danger'; action: (input: string) => void | Promise<void> }[];
 }
 
@@ -225,6 +248,7 @@ export interface HistoryItem {
   at: number;
   ms: number;
   ok: boolean;
+  error?: string;
 }
 
 let seq = 0;
@@ -289,12 +313,16 @@ class AppState {
     | { kind: 'settings' }
     | { kind: 'drivers'; add?: boolean; name?: string }
     | { kind: 'importConnections' }
+    | { kind: 'mock'; connId: string; schema: string; table: string }
+    | { kind: 'maintenance'; connId: string; schema: string; tables: string[] }
     | { kind: 'import'; connId: string; schema: string; table: string | null }
     | { kind: 'copy'; connId: string; schema: string; tables: string[] }
     | ConfirmDialog
     | { kind: 'variables'; names: string[]; values: Record<string, string>; resolve: (v: Record<string, string> | null) => void }
     | null
   >(null);
+  /** The window that goes to anything by its name is open. */
+  palette = $state(false);
   /** Last values typed for ${name} and :name variables. */
   variables = $state<Record<string, string>>(store('sonda.variables', {}));
 
@@ -494,6 +522,21 @@ class AppState {
     }
   }
 
+  async setFolder(c: SavedConnection, folder: string) {
+    const clean = folder.split('/').map((x) => x.trim()).filter(Boolean).join('/');
+    try {
+      // The secrets stay where they are: an empty one means "keep it".
+      const { hasPassword: _, hasSshSecret: __, ...cfg } = $state.snapshot(this.conn(c.id) ?? c) as SavedConnection;
+      // Not through saveConnection: an open connection stays open.
+      const saved = await rpc('saveConnection', { ...cfg, folder: clean });
+      const i = this.connections.findIndex((x) => x.id === saved.id);
+      if (i >= 0) this.connections[i] = saved;
+      if (clean) this.expanded[`d:${clean}`] = true;
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
   async saveConnection(cfg: ConnectionConfig) {
     const saved = await rpc('saveConnection', cfg);
     const i = this.connections.findIndex((c) => c.id === saved.id);
@@ -514,6 +557,27 @@ class AppState {
   needsPassword(id: string) {
     const c = this.conn(id);
     return !!c && c.driver !== 'sqlite' && !c.noPassword && !c.hasPassword && !c.savePassword;
+  }
+
+  /** Once a minute, for the connections that asked for it. */
+  keepAlive() {
+    for (const c of this.connections) if (c.keepAlive && this.servers[c.id]) void rpc('keepAlive', { id: c.id }).catch(() => {});
+  }
+
+  /** What a name of the SQL means: its table, view or routine, in the schema of the editor or in the one written. */
+  async openDefinition(connId: string, schema: string | undefined, names: string[]) {
+    if (!(await this.ensureConnected(connId))) return;
+    const name = names[names.length - 1];
+    const written = names.slice(0, -1).join('.');
+    const places = written ? [written, ...(this.schemas[connId] ?? []).map((s) => s.name).filter((s) => s.toLowerCase() === written.toLowerCase() || s.toLowerCase().endsWith(`.${written.toLowerCase()}`))] : [schema, ...(this.schemas[connId] ?? []).filter((s) => !s.system).map((s) => s.name)];
+    for (const place of new Set(places)) {
+      if (!place || !(this.schemas[connId] ?? []).some((s) => s.name === place)) continue;
+      await this.loadObjects(connId, place);
+      const list = this.objects[`${connId}|${place}`];
+      const o = Array.isArray(list) ? (list.find((x) => x.name === name) ?? list.find((x) => x.name.toLowerCase() === name.toLowerCase())) : undefined;
+      if (o) return this.openTable(connId, place, o.name, o.kind);
+    }
+    this.notify(tr(`Não encontrei ${names.join('.')}.`, `Couldn't find ${names.join('.')}.`), 'info');
   }
 
   async connect(id: string, password?: string) {
@@ -608,7 +672,7 @@ class AppState {
       running: false,
       startedAt: 0,
       lastMode: 'current',
-      manualCommit: this.settings.manualCommit && this.conn(id)?.driver !== 'clickhouse',
+      manualCommit: (this.conn(id)?.manualCommit ?? this.settings.manualCommit) && this.conn(id)?.driver !== 'clickhouse',
       inTransaction: false,
       filePath: null,
       dirty: false,
@@ -649,7 +713,7 @@ class AppState {
       data: null,
       where,
       orderBy: '',
-      sort: null,
+      sort: [],
       edits: noEdits(),
       loading: true,
       error: null,
@@ -976,10 +1040,44 @@ class AppState {
 
   // ------------------------------------------------------------ queries
 
-  private remember(item: HistoryItem) {
+  clearHistory() {
+    this.history = [];
+    persist('sonda.history', []);
+  }
+
+  openHistory(connId = '') {
+    const open = this.tabs.find((t) => t.kind === 'history') as HistoryTab | undefined;
+    if (open) {
+      open.connId = connId;
+      this.activeTabId = open.id;
+      return open;
+    }
+    const tab: HistoryTab = { id: uid('h'), kind: 'history', title: tr('Histórico', 'History'), connId, filter: '', onlyErrors: false };
+    this.tabs.push(tab);
+    this.activeTabId = tab.id;
+    return tab;
+  }
+
+  /** In production, shows the SQL that changes something and waits for a yes. */
+  async mayChange(connId: string, sql: string): Promise<boolean> {
+    const c = this.conn(connId);
+    if (c?.environment !== 'production' || c.readOnly) return true;
+    if (await rpc('onlyReads', { sql, dialect: c.driver })) return true;
+    return new Promise((resolve) => {
+      this.confirm({
+        title: tr(`Alterar ${c.name}?`, `Change ${c.name}?`),
+        body: tr('Esta conexão está marcada como produção.', 'This connection is marked as production.'),
+        sql: sql.trim(),
+        buttons: [{ label: tr('Rodar em produção', 'Run in production'), tone: 'danger', action: () => resolve(true) }],
+        cancel: () => resolve(false),
+      });
+    });
+  }
+
+  remember(item: HistoryItem) {
     if (this.history[0]?.sql === item.sql && this.history[0]?.connId === item.connId) this.history.shift();
     this.history.unshift(item);
-    if (this.history.length > 200) this.history.length = 200;
+    if (this.history.length > 2000) this.history.length = 2000;
     persist('sonda.history', this.history);
   }
 
@@ -1031,6 +1129,13 @@ class AppState {
       this.rememberVariables(values);
       params = { ...params, sql: substituteVariables(params.sql, values, dialect) };
     }
+    let runs = params.sql;
+    if (params.mode === 'current' && this.conn(tab.connId)?.environment === 'production') {
+      const stmts = await rpc('split', { sql: runs, dialect });
+      const at = params.cursor;
+      runs = (stmts.find((s) => at >= s.start && at <= s.end + 1) ?? [...stmts].reverse().find((s) => s.start <= at) ?? stmts[0])?.text ?? runs;
+    }
+    if (!(await this.mayChange(tab.connId, runs))) return;
     tab.running = true;
     tab.startedAt = performance.now();
     tab.lastMode = mode;
@@ -1045,10 +1150,16 @@ class AppState {
       });
       tab.inTransaction = r.inTransaction;
       tab.plan = null;
-      tab.results = r.results;
-      const firstError = r.results.findIndex((x) => x.error);
-      tab.activeResult = firstError >= 0 ? firstError : Math.max(0, r.results.length - 1);
-      for (const x of r.results) this.remember({ sql: x.statement, connId: tab.connId, at: Date.now(), ms: x.durationMs, ok: !x.error });
+      // The same query run again keeps the way it was shown.
+      const before = new Map(tab.results.map((x) => [x.statement, x]));
+      const pinned = tab.results.filter((x) => x.pinned);
+      for (const x of pinned) x.start = -1;
+      const fresh = r.results.map((x): ShownResult => ({ ...x, view: before.get(x.statement)?.view, chart: before.get(x.statement)?.chart }));
+      tab.results = [...pinned, ...fresh];
+      const firstError = fresh.findIndex((x) => x.error);
+      const rows = fresh.map((x) => x.isQuery).lastIndexOf(true);
+      tab.activeResult = pinned.length + (firstError >= 0 ? firstError : rows >= 0 ? rows : Math.max(0, fresh.length - 1));
+      for (const x of r.results) this.remember({ sql: x.statement, connId: tab.connId, at: Date.now(), ms: x.durationMs, ok: !x.error, ...(x.error ? { error: x.error.message } : {}) });
       if (r.results.some((x) => !x.error && !x.isQuery)) this.refreshTreeAfterChange(tab.connId, r.results);
     } catch (e) {
       this.notify(String((e as Error).message ?? e), 'error');
@@ -1066,6 +1177,11 @@ class AppState {
   async loadMore(tab: SqlTab) {
     const rs = tab.results[tab.activeResult];
     if (!rs || !rs.truncated || tab.running) return;
+    // Asking for the next rows runs the statement again.
+    if (!(await rpc('onlyReads', { sql: rs.statement, dialect: this.conn(tab.connId)?.driver ?? 'postgres' }))) {
+      this.notify(tr('Este comando pode alterar dados, então não roda de novo sozinho. Aumente as linhas por consulta e rode outra vez.', "This command may change data, so it doesn't run again by itself. Raise the rows per query and run it once more."), 'info');
+      return;
+    }
     tab.running = true;
     try {
       const r = await rpc('query', {
@@ -1200,7 +1316,7 @@ class AppState {
     const q = qualified(tab.schema, tab.name, driver);
     let sql = `SELECT * FROM ${q}`;
     if (tab.where.trim()) sql += `\nWHERE ${tab.where.trim()}`;
-    if (tab.sort) sql += `\nORDER BY ${quoteIdent(tab.sort.col, driver)} ${tab.sort.dir === 1 ? 'ASC' : 'DESC'}`;
+    if (tab.sort.length) sql += `\nORDER BY ${tab.sort.map((s) => `${quoteIdent(s.col, driver)} ${s.dir === 1 ? 'ASC' : 'DESC'}`).join(', ')}`;
     else if (tab.orderBy.trim()) sql += `\nORDER BY ${tab.orderBy.trim()}`;
     else if (driver !== 'clickhouse' && tab.details?.columns.some((c) => c.primaryKey)) {
       // Keeps rows in place after an edit and makes "load more" page without repeats.

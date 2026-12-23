@@ -17,7 +17,7 @@ export const sqlItem = (sql: string, max = 6000) => (sql.length > max ? `${sql.s
 
 export const connection = (wanted: string): SavedConnection => find(app.connections, wanted, (c) => [c.id, c.name], 'connection');
 /** How a connection is named in the window, with its server: names may mislead. */
-export const label = (c: SavedConnection) => `${c.name} (${c.driver === 'sqlite' ? c.file : `${c.host}${c.database ? `/${c.database}` : ''}`})`;
+export const label = (c: SavedConnection) => `${c.name} (${c.jdbc?.sources?.length ? c.jdbc.sources.map((s) => s.alias).join(' + ') : c.jdbc?.url ? hideText(c.jdbc.url) : c.driver === 'sqlite' || (c.jdbc && c.file) ? c.file : `${c.host}${c.database ? `/${c.database}` : ''}`})`;
 
 const opening = new Map<string, Promise<void>>();
 
@@ -62,8 +62,9 @@ export const rowsText = (columns: string[], rows: Cell[][]) => [columns.join('\t
 
 export function resultText(rs: ResultSet): string {
   if (rs.error) return `error: ${errorText(rs.error)}`;
-  if (!rs.isQuery) return rs.rowsAffected === null ? 'done' : `${rs.rowsAffected} row(s) affected`;
-  return `${rowsText(rs.columns.map((c) => c.name), rs.rows)}\n(${rs.rows.length} row(s)${rs.truncated ? `; there are more, use offset ${rs.offset + rs.rows.length}` : ''}, ${Math.round(rs.durationMs)} ms)`;
+  const said = rs.messages?.length ? `\nmessages:\n${hideText(rs.messages.join('\n'))}` : '';
+  if (!rs.isQuery) return (rs.rowsAffected === null ? 'done' : `${rs.rowsAffected} row(s) affected`) + said;
+  return `${rowsText(rs.columns.map((c) => c.name), rs.rows)}\n(${rs.rows.length} row(s)${rs.truncated ? `; there are more, use offset ${rs.offset + rs.rows.length}` : ''}, ${Math.round(rs.durationMs)} ms)${said}`;
 }
 
 export const fullName = (c: SavedConnection, schema: string, name: string) => qualified(schema, name, c.driver);
