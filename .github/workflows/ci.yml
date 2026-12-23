@@ -32,7 +32,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Testes do núcleo (também geram os tipos do frontend)
-        run: cargo test --locked -p sonda-core --lib
+        run: cargo test --locked -p sonda-core --lib --test architecture
       - name: Tipos do frontend iguais aos do Rust
         run: |
           git diff --exit-code -- frontend/src/api/generated
@@ -49,6 +49,33 @@ jobs:
         env:
           SONDA_TEST_DATABASES: "1"
           # Os testes comparam as mensagens em português.
+          LC_ALL: pt_BR.UTF-8
+
+  # Os bancos que o Sonda alcança por drivers JDBC, com Oracle e SQL Server de verdade.
+  jdbc:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Ponte JDBC igual ao código dela
+        run: |
+          jar=crates/core/src/infrastructure/db/jdbc/bridge.jar
+          mkdir -p /tmp/kept /tmp/built
+          unzip -q "$jar" -d /tmp/kept
+          sh jdbc/build.sh
+          unzip -q "$jar" -d /tmp/built
+          git checkout -- "$jar"
+          diff -r -x MANIFEST.MF /tmp/kept /tmp/built
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: docker compose -f dev/docker-compose.yml --profile jdbc up -d --wait oracle sqlserver
+      - run: cargo test --locked -p sonda-core --test jdbc -- --test-threads=1
+        env:
+          SONDA_TEST_JDBC: servers
           LC_ALL: pt_BR.UTF-8
 
   build:
@@ -91,7 +118,7 @@ jobs:
           retention-days: 3
 
   publish:
-    needs: [test, build]
+    needs: [test, jdbc, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

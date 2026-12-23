@@ -12,4 +12,8 @@ link?: string | null,
 /**
  * A file of this computer, in drivers the user added.
  */
-path?: string | null, sha256: string, size: number, };
+path?: string | null, 
+/**
+ * Empty in the files the user points to.
+ */
+sha256: string, size: number, };

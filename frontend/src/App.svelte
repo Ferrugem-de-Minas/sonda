@@ -432,6 +432,11 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 22%, transparent);
   }
   .ver {
+    /* The first to give way when the bar is short. */
+    flex: 0 100 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--muted);
     font-family: var(--mono);
     font-size: 11.5px;

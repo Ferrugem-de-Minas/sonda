@@ -2,21 +2,51 @@
 
 [English](README.md) | **Português**
 
-Cliente de banco de dados leve para PostgreSQL, MySQL/MariaDB, ClickHouse e SQLite.
+Cliente de banco de dados leve, gratuito e de código aberto. PostgreSQL, MySQL/MariaDB, ClickHouse e SQLite conectam
+direto; Oracle, SQL Server e mais de 40 outros por drivers JDBC que o Sonda baixa sozinho, além de qualquer driver
+seu. E um SELECT pode juntar tabelas de bancos diferentes.
 App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
 
 > **Leve na memória: o Sonda usa cerca de 225 MB de RAM.**
 > Sem Electron e sem Chromium embutido: a janela usa o WebKit que o Linux já tem, e o resto roda em Rust.
 > Medido no Ubuntu 24.04 logo depois de abrir, somando todos os processos do app (PSS).
+> Conexões por driver JDBC somam um processo Java enquanto estão abertas.
 
 A interface segue o idioma do sistema: português ou inglês.
 
+## Destaques
+
+- **JOIN entre bancos.** "Juntar bancos diferentes" transforma conexões que você já tem em uma só: uma tabela do
+  PostgreSQL, outra do Oracle e uma pasta de arquivos CSV no mesmo SELECT. Usa o
+  [Trevo](https://github.com/Ferrugem-de-Minas/trevo), nosso driver federado; os dados se cruzam no seu computador.
+- **Qualquer driver JDBC.** Informe o `.jar`, a coordenada do Maven ou um endereço, e o Sonda descobre a classe.
+- **Vindo do DBeaver?** O Sonda lê dele as conexões, as pastas e as senhas salvas, no seu computador.
+- **Produção protegida.** Marque a conexão como produção e cada alteração mostra o SQL e pergunta antes.
+- **Painéis, gráficos e montador de consultas**, que em outros clientes costumam ficar na edição paga.
+
 ## O que já faz
 
+- Bancos por JDBC: Oracle, SQL Server, Db2, Sybase, Firebird, Informix, SAP HANA, Teradata, Snowflake, BigQuery,
+  Redshift, Databricks, Trino, Hive, Spark, DuckDB, H2, Derby, MongoDB (Atlas SQL), Elasticsearch, Access, arquivos CSV
+  e outros. O driver é baixado e conferido na primeira conexão. O Java 17 do computador é usado, se houver; senão o
+  Sonda baixa um só para ele.
+- Conexões em pastas, com cores e ambientes (desenvolvimento, homologação, produção), SQL que roda ao conectar,
+  confirmação automática ou manual, e um sinal por minuto para redes que derrubam sessões paradas.
+- Paleta de comandos (Ctrl+K): vai para qualquer tabela, script, painel ou ação.
+- Montador de consultas: escolha as tabelas, que já entram ligadas pelas chaves, marque colunas, resuma e filtre.
+- Resultado em grade, gráfico ou texto; fixe um para comparar com o próximo; mensagens do servidor na aba Saída.
+- Painéis: gráficos, números grandes e tabelas de consultas de várias conexões, atualizados sozinhos.
+- Histórico de todos os comandos, de todas as conexões, com busca (Ctrl+H).
+- No editor SQL, Ctrl+clique ou F12 abre a tabela ou função sob o cursor, passar o mouse mostra as colunas, os
+  comandos se dobram, e Ctrl+Shift+O lista os do script.
+- Relações da tabela, de ida e de volta, e as linhas que usam uma linha. Em bancos sem chaves declaradas dá para
+  anotar uma relação só no Sonda.
+- Dados de teste: preenche uma tabela com linhas que respeitam tipos, chaves e unicidade.
+- Manutenção: estatísticas, vacuum, compactar, refazer índices e conferir a integridade, com o SQL à vista.
 - Conexões salvas com cor, modo somente leitura, SSL e colar URL
   (`postgres://…`, `mysql://…`, `clickhouse://…` ou `https://…:8443`, caminho
   de arquivo SQLite).
-- Túnel SSH por senha ou chave privada. A chave do servidor SSH fica guardada
+- Túnel SSH por senha, chave privada ou agente SSH, também passando por um servidor intermediário. A chave do servidor SSH fica guardada
   na primeira conexão; se ela mudar, o Sonda recusa conectar.
 - Árvore de objetos: esquemas, tabelas, tabelas particionadas, views, views
   materializadas, dicionários do ClickHouse, funções, procedures e sequências,
@@ -24,11 +54,12 @@ A interface segue o idioma do sistema: português ou inglês.
   DDL; renomear, esvaziar e excluir, sempre mostrando o SQL antes.
 - Aba de tabela: dados com filtro `WHERE` e `ORDER BY`, colunas, índices,
   restrições e DDL.
-- Edição na grade (PostgreSQL, MySQL e SQLite): editar células, incluir,
+- Edição na grade: editar células, colar blocos de uma planilha, incluir,
   duplicar e excluir linhas, ver o SQL antes de salvar. Tudo vai numa
   transação, e nada é salvo se um comando mudar zero ou mais de uma linha.
   Usa a chave primária, ou um índice único de colunas não nulas.
-- Grade: ordenar pelo cabeçalho no banco, filtrar pelo valor da célula, abrir
+- Grade: ordenar no banco por uma ou mais colunas (Shift+clique), filtrar pelo valor da célula ou por uma lista de
+  valores, colorir linhas pelo valor, abrir
   a linha da chave estrangeira, ver um registro por vez, soma, média, mínimo e
   máximo da seleção, copiar como CSV, JSON, SQL INSERT ou Markdown.
 - Editor SQL (CodeMirror 6): executa o comando sob o cursor (Ctrl+Enter), a
@@ -201,6 +232,15 @@ para paginação; no ClickHouse, `UInt64` e `Int128` nos extremos, `nan`, `Map`,
 banco com espaço no nome. O teste de SQLite roda sempre, porque não precisa de
 servidor.
 
+Os testes de JDBC precisam do Java 17 e da internet na primeira vez. Com `servers` usam também Oracle e SQL Server,
+cujas imagens são grandes:
+
+```sh
+SONDA_TEST_JDBC=1 cargo test -p sonda-core --test jdbc -- --test-threads=1
+docker compose -f dev/docker-compose.yml --profile jdbc up -d --wait
+LC_ALL=pt_BR.UTF-8 SONDA_TEST_JDBC=servers cargo test -p sonda-core --test jdbc -- --test-threads=1
+```
+
 O depurador tem um teste à parte, que precisa de um PostgreSQL com a extensão
 pldebugger (`shared_preload_libraries = 'plugin_debugger'`) na porta 55434,
 usuário e senha `sonda`, banco `loja`:
@@ -215,6 +255,7 @@ SONDA_TEST_DEBUGGER=1 cargo test -p sonda-core --test databases debugger_steps -
 |---|---|
 | `crates/core` | Núcleo em Rust, usado pelo app de desktop e pelo modo navegador, em camadas (abaixo) |
 | `crates/server` | Modo navegador (axum), o mesmo núcleo por HTTP local |
+| `jdbc` | A ponte para os drivers JDBC, em Java. `sh jdbc/build.sh` compila o JAR guardado no repositório |
 | `src-tauri` | App de desktop |
 | `frontend` | Interface em Svelte 5 |
 | `dev` | Bancos de teste em Docker e seus dados |
@@ -244,6 +285,12 @@ navegador e protótipo usam o mesmo código de tela. Em `frontend/src`:
 
 ## Limites conhecidos
 
+- **Bancos por JDBC**: o que aparece depende do que cada driver informa. Oracle e SQL Server têm editor de estrutura,
+  código das rotinas, backup e plano; nos outros, a árvore, a grade, o editor, a importação e a exportação funcionam do
+  jeito padrão. Oracle, SQL Server, H2, DuckDB, HSQLDB, Derby e CSV são testados de verdade; os outros drivers
+  da lista não foram experimentados num servidor.
+- Painéis, relações anotadas e o histórico ficam neste computador. Proxy SOCKS e HTTP não são suportados; use o túnel
+  SSH.
 - **Senhas salvas** ficam no chaveiro do sistema (Chaves no macOS,
   Gerenciador de Credenciais no Windows, GNOME Keyring ou KWallet no Linux).
   Se nenhum chaveiro responder, voltam ao arquivo `connections.json` da pasta

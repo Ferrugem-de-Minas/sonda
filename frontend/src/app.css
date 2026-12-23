@@ -370,3 +370,14 @@ input[type='checkbox']:disabled {
   opacity: 0.45;
   cursor: default;
 }
+
+/* The arrow that tells a list from a text field. */
+select.input {
+  appearance: none;
+  padding-right: 26px;
+  text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%);
+  background-position: right 13px center, right 9px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
