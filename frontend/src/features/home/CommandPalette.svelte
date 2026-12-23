@@ -54,6 +54,7 @@
     act(tr('Tarefas', 'Tasks'), 'event', () => app.openTasks(), undefined, 'agendar schedule');
     act(tr('Drivers JDBC', 'JDBC drivers'), 'plug', () => (app.dialog = { kind: 'drivers' }), undefined, 'oracle jar');
     act(tr('Trazer conexões do DBeaver', 'Bring connections from DBeaver'), 'download', () => (app.dialog = { kind: 'importConnections' }), undefined, 'importar import');
+    act(tr('Detalhes da linha ou da tabela', 'Details of the row or table'), 'record', () => app.toggleDetails(), app.keys('details'), 'painel panel inspector valor value');
     act(tr('Assistente', 'Assistant'), 'sparkle', () => app.toggleAi(), app.keys('assistant'), 'claude ia ai');
     act(tr('Aparência e preferências', 'Appearance and preferences'), 'gear', () => (app.dialog = { kind: 'settings' }), app.keys('settings'), 'tema theme');
     act(tr('Extensões', 'Extensions'), 'extension', () => (app.dialog = { kind: 'settings', pane: 'extensions' }), undefined, 'plugin');

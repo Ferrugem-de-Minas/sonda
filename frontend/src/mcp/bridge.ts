@@ -15,6 +15,8 @@ export interface Field {
   label: string;
   secret?: boolean;
   optional?: boolean;
+  /** Only this text confirms. */
+  match?: string;
 }
 
 export interface Question {

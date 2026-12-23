@@ -149,6 +149,164 @@ pub fn only_reads(stmt: &str, dialect: Dialect) -> bool {
     }
 }
 
+/// A piece of a statement, with how many parentheses it is inside of.
+struct Piece {
+    text: String,
+    /// A name between quotes is never a keyword.
+    quoted: bool,
+    depth: usize,
+}
+
+impl Piece {
+    fn is(&self, word: &str) -> bool {
+        !self.quoted && self.text.eq_ignore_ascii_case(word)
+    }
+    fn named(&self) -> bool {
+        self.quoted
+            || self
+                .text
+                .starts_with(|c: char| c.is_alphanumeric() || "_#@".contains(c))
+    }
+}
+
+/// Words, names and signs of a statement. Texts stay out, as a quote sign.
+fn pieces(stmt: &str, dialect: Dialect) -> Vec<Piece> {
+    let c: Vec<char> = split::strip_comments(stmt, dialect).chars().collect();
+    let mut out = vec![];
+    let (mut i, mut depth) = (0, 0);
+    while i < c.len() {
+        let ch = c[i];
+        let close = match ch {
+            '"' | '`' | '\'' => Some(ch),
+            '[' if dialect == Dialect::Sqlserver => Some(']'),
+            _ => None,
+        };
+        let mut piece = |text: String, quoted, depth| {
+            out.push(Piece {
+                text,
+                quoted,
+                depth,
+            })
+        };
+        if let Some(close) = close {
+            let mut text = String::new();
+            i += 1;
+            while i < c.len() {
+                if c[i] == close {
+                    if c.get(i + 1) != Some(&close) {
+                        break;
+                    }
+                    i += 1;
+                }
+                text.push(c[i]);
+                i += 1;
+            }
+            i += 1;
+            if ch == '\'' {
+                piece("'".into(), false, depth);
+            } else {
+                piece(text, true, depth);
+            }
+        } else if ch.is_alphanumeric() || "_#@$".contains(ch) {
+            let from = i;
+            while i < c.len() && (c[i].is_alphanumeric() || "_#@$".contains(c[i])) {
+                i += 1;
+            }
+            piece(c[from..i].iter().collect(), false, depth);
+        } else {
+            i += 1;
+            match ch {
+                '(' => {
+                    piece("(".into(), false, depth);
+                    depth += 1;
+                }
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    piece(")".into(), false, depth);
+                }
+                _ if ch.is_whitespace() => {}
+                _ => piece(ch.to_string(), false, depth),
+            }
+        }
+    }
+    out
+}
+
+/// The last part of the name at `at` (`users` in `app.users`).
+fn name_at(p: &[Piece], mut at: usize) -> Option<String> {
+    while p.get(at + 1).is_some_and(|x| x.is(".")) && p.get(at + 2).is_some_and(Piece::named) {
+        at += 2;
+    }
+    p.get(at).filter(|x| x.named()).map(|x| x.text.clone())
+}
+
+/// What a statement empties, removes or changes from end to end: the name of
+/// the table, schema or database of a DROP, a TRUNCATE, or a DELETE or UPDATE
+/// without WHERE. In production these ask for the name to be typed.
+pub fn wipes(stmt: &str, dialect: Dialect) -> Option<String> {
+    let p = pieces(stmt, dialect);
+    let skip = |mut at: usize, words: &[&str]| {
+        while p.get(at).is_some_and(|x| words.iter().any(|w| x.is(w))) {
+            at += 1;
+        }
+        at
+    };
+    let first = p.first()?;
+    if first.is("truncate") {
+        return name_at(&p, skip(1, &["table", "only", "if", "exists"]));
+    }
+    if first.is("drop") {
+        let what = p.get(1)?;
+        let data = ["table", "schema", "database", "keyspace"];
+        if !data.iter().any(|w| what.is(w)) {
+            return None;
+        }
+        return name_at(&p, skip(2, &["if", "exists"]));
+    }
+    let with = first.is("with");
+    for (i, x) in p.iter().enumerate() {
+        let (delete, update) = (x.is("delete"), x.is("update"));
+        if !delete && !update {
+            continue;
+        }
+        // Only where a statement can start: ON UPDATE, FOR UPDATE and DO
+        // UPDATE are parts of others.
+        let starts = match i.checked_sub(1).map(|b| &p[b]) {
+            None => true,
+            Some(b) => b.is("(") || b.is("analyze") || (with && b.is(")")),
+        };
+        if !starts {
+            continue;
+        }
+        let filtered = p[i..]
+            .iter()
+            .take_while(|y| y.depth >= x.depth && !(y.depth == x.depth && y.is(")")))
+            .any(|y| y.depth == x.depth && y.is("where"));
+        if filtered {
+            continue;
+        }
+        let mut at = skip(i + 1, &["low_priority", "quick", "ignore"]);
+        if p.get(at).is_some_and(|y| y.is("top")) {
+            at += 1;
+            while p
+                .get(at)
+                .is_some_and(|y| y.depth > x.depth || y.is("(") || y.is(")") || y.is("percent"))
+            {
+                at += 1;
+            }
+        }
+        // SQLite: UPDATE OR IGNORE t.
+        if update && p.get(at).is_some_and(|y| y.is("or")) {
+            at += 2;
+        }
+        at = skip(at, &["from", "only"]);
+        if let Some(name) = name_at(&p, at) {
+            return Some(name);
+        }
+    }
+    None
+}
+
 /// `Some(true)` for a statement that opens a transaction, `Some(false)` for
 /// one that ends it (COMMIT, ROLLBACK), `None` for anything else.
 pub fn transaction_control(stmt: &str, dialect: Dialect) -> Option<bool> {
@@ -212,6 +370,60 @@ mod tests {
         assert_eq!(t("end"), Some(false));
         assert_eq!(t("select 1"), None);
         assert_eq!(t("begin; select 1"), None);
+    }
+
+    #[test]
+    fn what_reaches_a_whole_table_is_recognised() {
+        use Dialect::*;
+        let hit = |s, d| wipes(s, d);
+        for (sql, d, name) in [
+            ("drop table if exists app.users", Postgres, "users"),
+            ("DROP DATABASE shop", Mysql, "shop"),
+            ("truncate only \"Odd Name\"", Postgres, "Odd Name"),
+            ("truncate table a, b", Mysql, "a"),
+            ("delete from users", Postgres, "users"),
+            ("-- where\ndelete from users /* where */", Postgres, "users"),
+            ("delete from users returning 'where'", Postgres, "users"),
+            (
+                "update users set a = (select 1 from b where c)",
+                Postgres,
+                "users",
+            ),
+            ("delete from dbo.[My Table]", Sqlserver, "My Table"),
+            ("delete top (10) from t", Sqlserver, "t"),
+            ("update or ignore t set a = 1", Sqlite, "t"),
+            ("update `where` set a = 1", Mysql, "where"),
+            (
+                "with d as (delete from t returning *) select * from d where a",
+                Postgres,
+                "t",
+            ),
+            (
+                "with a as (select 1 where true) delete from t",
+                Postgres,
+                "t",
+            ),
+            ("explain analyze delete from t", Postgres, "t"),
+        ] {
+            assert_eq!(hit(sql, d).as_deref(), Some(name), "{sql}");
+        }
+        for sql in [
+            "select 1",
+            "delete from users where id = 1",
+            "update users set a = 1 where id in (select 1)",
+            "with d as (delete from t where a returning *) select * from d",
+            "select * from t for update",
+            "insert into t values (1) on conflict (id) do update set a = 1",
+            "create table a (b int references c on delete cascade on update cascade)",
+            "create trigger x after update on t for each row execute function f()",
+            "drop index i",
+            "drop view v",
+            "alter table t drop column a",
+            "select 'delete from t'",
+            "",
+        ] {
+            assert_eq!(hit(sql, Postgres), None, "{sql}");
+        }
     }
 
     #[test]

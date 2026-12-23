@@ -6,6 +6,7 @@
   // svelte-ignore state_referenced_locally
   let value = $state(d.input?.value ?? '');
   let busy = $state(false);
+  const ready = $derived(!d.input || (d.input.match === undefined ? !!value.trim() : value.trim() === d.input.match));
   let field: HTMLInputElement | undefined = $state();
   let first: HTMLButtonElement | undefined = $state();
 
@@ -25,7 +26,7 @@
 
   async function act(i: number) {
     if (busy) return;
-    if (d.input && !value.trim()) return;
+    if (!ready) return;
     busy = true;
     // Read everything first: closing the dialog clears the `d` prop.
     const action = d.buttons[i].action;
@@ -54,7 +55,7 @@
     {#if d.input}
       <label class="fld">
         <span>{d.input.label}</span>
-        <input class="input mono" bind:this={field} bind:value spellcheck="false" />
+        <input class="input mono" bind:this={field} bind:value placeholder={d.input.match} spellcheck="false" autocomplete="off" />
       </label>
     {/if}
     {#if d.sql}<pre class="sql">{d.sql}</pre>{/if}
@@ -62,7 +63,7 @@
       <button type="button" class="btn ghost" onclick={() => close()}>{tr('Cancelar', 'Cancel')}</button>
       {#each d.buttons as b, i (i)}
         {#if i === 0}
-          <button type="submit" class="btn {b.tone ?? 'primary'}" bind:this={first} disabled={busy || (!!d.input && !value.trim())}>{b.label}</button>
+          <button type="submit" class="btn {b.tone ?? 'primary'}" bind:this={first} disabled={busy || !ready}>{b.label}</button>
         {:else}
           <button type="button" class="btn {b.tone ?? ''}" onclick={() => act(i)} disabled={busy}>{b.label}</button>
         {/if}

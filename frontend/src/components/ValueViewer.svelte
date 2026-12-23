@@ -18,7 +18,6 @@
     column = [],
     selected = [],
     onCopy,
-    onClose,
   }: {
     value: Cell;
     col: ColumnInfo;
@@ -29,7 +28,6 @@
     /** Grid rows selected in this column, for the map. */
     selected?: number[];
     onCopy: (text: string, label?: string) => void;
-    onClose: () => void;
   } = $props();
 
   const showType = (t: string) => (t === t.toUpperCase() ? t.toLowerCase() : t);
@@ -109,34 +107,9 @@
       app.notify(String((e as Error).message ?? e), 'error');
     }
   }
-
-  // Resizable width, kept between values.
-  let width = $state(Number(localStorage.getItem('sonda.viewerW')) || 440);
-  function startResize(e: PointerEvent) {
-    e.preventDefault();
-    const x0 = e.clientX;
-    const w0 = width;
-    const max = Math.max(320, window.innerWidth * 0.7);
-    const mv = (ev: PointerEvent) => (width = Math.round(Math.min(max, Math.max(300, w0 - (ev.clientX - x0)))));
-    const up = () => {
-      window.removeEventListener('pointermove', mv);
-      window.removeEventListener('pointerup', up);
-      localStorage.setItem('sonda.viewerW', String(width));
-    };
-    window.addEventListener('pointermove', mv);
-    window.addEventListener('pointerup', up);
-  }
-  function resizeKey(e: KeyboardEvent) {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    width = Math.min(window.innerWidth * 0.7, Math.max(300, width + (e.key === 'ArrowLeft' ? 40 : -40)));
-    localStorage.setItem('sonda.viewerW', String(width));
-  }
 </script>
 
-<aside class="viewer" style:width="{width}px">
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div class="handle" role="separator" aria-orientation="vertical" aria-label={tr('Largura do painel', 'Panel width')} tabindex="0" onpointerdown={startResize} onkeydown={resizeKey}></div>
+<section class="viewer">
   <header>
     <div class="who">
       <strong>{col.name}</strong>
@@ -145,7 +118,6 @@
     <div class="vbtns">
       {#if bytes}<button class="btn sm" onclick={saveFile} title={tr('Salvar o conteúdo como arquivo', 'Save the content as a file')}><Icon name="download" size={14} />{tr('Salvar', 'Save')}</button>{/if}
       <button class="btn sm" onclick={() => onCopy(isNull ? '' : tab === 'texto' || tab === 'json' ? text : String(value))}><Icon name="copy" size={14} />{tr('Copiar', 'Copy')}</button>
-      <button class="btn sm icon ghost" aria-label={tr('Fechar', 'Close')} title={tr('Fechar (Esc)', 'Close (Esc)')} onclick={onClose}><Icon name="close" size={14} /></button>
     </div>
   </header>
   {#if tabs.length > 1}
@@ -201,32 +173,14 @@
   {:else}
     <pre class="scroll-thin" class:isnull={isNull}>{text}</pre>
   {/if}
-</aside>
+</section>
 
 <style>
   .viewer {
-    position: relative;
-    max-width: 70%;
-    min-width: 300px;
-    border-left: 1px solid var(--line);
-    background: var(--panel-2);
+    height: 100%;
     display: flex;
     flex-direction: column;
     min-height: 0;
-  }
-  .handle {
-    position: absolute;
-    left: -4px;
-    top: 0;
-    bottom: 0;
-    width: 8px;
-    cursor: col-resize;
-    z-index: 5;
-    outline: none;
-  }
-  .handle:hover,
-  .handle:focus-visible {
-    background: linear-gradient(90deg, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
   }
   header {
     display: flex;

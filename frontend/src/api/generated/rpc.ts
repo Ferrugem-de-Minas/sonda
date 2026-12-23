@@ -164,6 +164,7 @@ export interface RpcMethods {
   completion: { params: SchemaArg; result: { [key in string]: Array<string> } };
   split: { params: SplitArg; result: Array<Statement> };
   onlyReads: { params: SplitArg; result: boolean };
+  wipes: { params: SplitArg; result: Array<string> };
   query: { params: QueryArg; result: QueryResult };
   endTransaction: { params: EndTransactionArg; result: null };
   saveChanges: { params: SaveChangesArg; result: SaveResult };

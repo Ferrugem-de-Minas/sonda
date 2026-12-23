@@ -256,6 +256,14 @@ rpc_methods! {
         let list = split::split(&a.sql, a.dialect);
         !list.is_empty() && list.iter().all(|s| statement::only_reads(&s.text, a.dialect))
     }
+    "wipes" => |_s, a: SplitArg| -> Vec<String> {
+        // What these statements reach from end to end.
+        let mut names: Vec<String> = vec![];
+        for s in split::split(&a.sql, a.dialect) {
+            names.extend(statement::wipes(&s.text, a.dialect).filter(|n| !names.contains(n)));
+        }
+        names
+    }
     "query" => |s, a: QueryArg| -> QueryResult {
         s.query(a).await?
     }

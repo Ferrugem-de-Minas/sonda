@@ -207,7 +207,7 @@ export const library: Record<string, Handler> = {
     if (app.isFavorite(c.id, a.schema, name) === a.on) return a.on ? 'it is already a favorite' : 'it is not a favorite';
     const set = async (on: boolean) => void (app.favorites = await rpc('setFavorite', { favorite: { connId: c.id, schema: a.schema, name, kind }, on }));
     await set(a.on);
-    call.done(a.on ? tr(`${name} nos favoritos`, `${name} added to favorites`) : tr(`${name} fora dos favoritos`, `${name} removed from favorites`), restore(async () => app.isFavorite(c.id, a.schema, name), a.on, () => set(!a.on)));
+    call.done(a.on ? tr(`${name} fixada`, `${name} pinned`) : tr(`${name} não está mais fixada`, `${name} unpinned`), restore(async () => app.isFavorite(c.id, a.schema, name), a.on, () => set(!a.on)));
     return a.on ? 'added' : 'removed';
   },
 

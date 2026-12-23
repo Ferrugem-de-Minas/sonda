@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { focus } from '../../lib/focus';
   import { tr } from '../../lib/i18n';
   import { app } from '../../state/app.svelte';
@@ -70,7 +71,8 @@
     ssh: null,
     folder: initial?.folder ?? '',
     project: initial?.project ?? app.project,
-    environment: initial?.environment ?? 'none',
+    // A new connection has none until it is chosen; a file of this computer hardly is production.
+    environment: (initial?.environment && (initial.id || initial.environment !== 'none') ? initial.environment : initial?.id ? 'none' : initial?.driver === 'sqlite' ? 'development' : '') as Environment,
     initSql: initial?.initSql ?? '',
     keepAlive: initial?.keepAlive ?? false,
     manualCommit: initial?.manualCommit ?? null,
@@ -317,7 +319,7 @@
   }
 
   function payload(): ConnectionConfig {
-    const p: ConnectionConfig = { ...form, password: (!form.noPassword && form.password) || null, ssh: null, folder: form.folder?.trim() ?? '', project: form.project?.trim() ?? '', jdbc: jdbc ? $state.snapshot(jdbc) : null };
+    const p: ConnectionConfig = { ...form, environment: form.environment || 'none', password: (!form.noPassword && form.password) || null, ssh: null, folder: form.folder?.trim() ?? '', project: form.project?.trim() ?? '', jdbc: jdbc ? $state.snapshot(jdbc) : null };
     if (p.jdbc && !p.jdbc.url?.trim()) p.jdbc.url = null;
     if (p.jdbc) p.jdbc.sources = p.jdbc.sources ?? [];
     if (p.jdbc) p.jdbc.kerberos = takesKerberos && kerberosOn ? { principal: kerberos.principal.trim(), keytab: kerberos.keytab.trim(), conf: kerberos.conf.trim() } : null;
@@ -358,7 +360,17 @@
     }
   }
 
+  let envMissing = $state(false);
+  let envBox: HTMLElement | undefined = $state();
   async function save(connect: boolean) {
+    if (!form.environment && isFile) form.environment = 'development';
+    if (!form.environment) {
+      envMissing = true;
+      pane = 'main';
+      await tick();
+      envBox?.scrollIntoView({ block: 'nearest' });
+      return envBox?.querySelector('button')?.focus();
+    }
     saving = true;
     try {
       if (connect) await drivers.following(jdbc?.driver, async () => {});
@@ -485,6 +497,16 @@
             </label>
 
 
+            <div class="full envs" class:missing={envMissing} bind:this={envBox}>
+              <span class="lbl">{tr('Ambiente', 'Environment')}</span>
+              <div class="seg" role="radiogroup" aria-label={tr('Ambiente', 'Environment')}>
+                {#each ENVIRONMENTS.filter((e) => e.color || editing) as e (e.id)}
+                  <button type="button" role="radio" aria-checked={form.environment === e.id} class:on={form.environment === e.id} style:--e={e.color} onclick={() => ((form.environment = e.id as Environment), (envMissing = false))}>{#if e.color}<i></i>{/if}{e.label}</button>
+                {/each}
+              </div>
+              {#if envMissing}<small class="ask" role="alert">{tr('Escolha o ambiente. Em produção, o Sonda pede confirmação antes de alterar.', 'Choose the environment. In production, Sonda asks for confirmation before changing anything.')}</small>{/if}
+            </div>
+            {#if form.environment === 'production'}<p class="full note"><Icon name="lock" size={13} />{tr('Em produção, o Sonda mostra o SQL e pede confirmação antes de cada alteração.', 'In production, Sonda shows the SQL and asks for confirmation before each change.')}</p>{/if}
             {#if joined && jdbc}
               <div class="full"><JoinEditor bind:sources={jdbc.sources} self={form.id} /></div>
             {:else}
@@ -699,15 +721,6 @@
               <input class="input" list="cdfolders" bind:value={form.folder} placeholder={tr('Cliente/Projeto', 'Client/Project')} />
               <datalist id="cdfolders">{#each folders as f (f)}<option value={f}></option>{/each}</datalist>
             </label>
-            <div class="envs">
-              <span class="lbl">{tr('Ambiente', 'Environment')}</span>
-              <div class="seg" role="radiogroup" aria-label={tr('Ambiente', 'Environment')}>
-                {#each ENVIRONMENTS as e (e.id)}
-                  <button type="button" role="radio" aria-checked={form.environment === e.id} class:on={form.environment === e.id} style:--e={e.color} onclick={() => (form.environment = e.id as Environment)}>{#if e.color}<i></i>{/if}{e.label}</button>
-                {/each}
-              </div>
-            </div>
-            {#if form.environment === 'production'}<p class="full note"><Icon name="lock" size={13} />{tr('Em produção, o Sonda mostra o SQL e pede confirmação antes de cada alteração.', 'In production, Sonda shows the SQL and asks for confirmation before each change.')}</p>{/if}
             <div class="full colors">
               <span>{tr('Cor', 'Color')}</span>
               <div class="swatches">
@@ -764,6 +777,14 @@
 </div>
 
 <style>
+  .envs .ask {
+    display: block;
+    margin-top: 6px;
+    color: var(--red);
+  }
+  .envs.missing .seg {
+    border-color: var(--red);
+  }
   .ssh {
     display: grid;
     grid-template-columns: 1fr 1fr;

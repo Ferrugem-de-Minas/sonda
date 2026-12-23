@@ -23,7 +23,7 @@ A interface segue o idioma do sistema: português ou inglês.
   Sonda; os dados se cruzam no seu computador.
 - **Qualquer driver JDBC.** Informe o `.jar`, a coordenada do Maven ou um endereço, e o Sonda descobre a classe.
 - **Vindo do DBeaver?** O Sonda lê dele as conexões, as pastas e as senhas salvas, no seu computador.
-- **Produção protegida.** Marque a conexão como produção e cada alteração mostra o SQL e pergunta antes.
+- **Produção protegida.** Marque a conexão como produção e cada alteração mostra o SQL e pergunta antes. O que atinge uma tabela inteira (`DROP`, `TRUNCATE`, `DELETE` ou `UPDATE` sem `WHERE`) também pede para digitar o nome dela.
 - **Scripts com Git, para a equipe toda.** Salve versões, veja o que mudou linha a linha, envie e receba, sem sair do
   Sonda.
 - **Extensões.** Comandos, temas e exportadores feitos por qualquer pessoa, que rodam separados do app: sem rede e sem
@@ -67,8 +67,10 @@ A interface segue o idioma do sistema: português ou inglês.
   materializadas, dicionários do ClickHouse, funções, procedures e sequências,
   com contagem estimada. Pelo menu: gerar SELECT, INSERT, UPDATE, DELETE e
   DDL; renomear, esvaziar e excluir, sempre mostrando o SQL antes.
-- Aba de tabela: dados com filtro `WHERE` e `ORDER BY`, colunas, índices,
-  restrições e DDL.
+- Aba de tabela: dados com filtro `WHERE`, em que cada condição sai sozinha, e `ORDER BY`, e a estrutura inteira em
+  uma página: colunas, índices, restrições, relações e DDL.
+- Painel de detalhes (Ctrl+Shift+D): acompanha a linha selecionada e mostra todos
+  os valores dela, para ler e editar, com o valor de antes e o SQL que vai rodar, ou as colunas da tabela aberta.
 - Edição na grade: editar células, colar blocos de uma planilha, incluir,
   duplicar e excluir linhas, ver o SQL antes de salvar. Tudo vai numa
   transação, e nada é salvo se um comando mudar zero ou mais de uma linha.
@@ -112,7 +114,7 @@ A interface segue o idioma do sistema: português ou inglês.
   quem, contas e papéis, permissões, troca de senha, e backup em `.sql` que
   restaura no mesmo banco, tudo ou nada. Para bancos grandes, o backup também roda com o `pg_dump` e o `mysqldump`
   do próprio servidor.
-- Visualizadores ao lado da grade (Shift+Enter numa célula): JSON em árvore,
+- Visualizadores no painel de detalhes (Shift+Enter numa célula): JSON em árvore,
   imagem, mapa para geometrias (WKB/EWKB do MySQL e PostGIS, WKT, GeoJSON),
   texto e hexadecimal. O fundo do OpenStreetMap é opcional e só baixa
   quando ligado.
@@ -129,8 +131,8 @@ A interface segue o idioma do sistema: português ou inglês.
   numa pasta por conexão, salvo enquanto você digita, e os scripts abertos
   voltam quando o Sonda abre de novo. O painel Scripts lista, renomeia, move
   entre pastas, marca favoritos e exclui. **Versões** guarda tudo no Git, num repositório só ou em um por projeto;
-  quando você e o servidor mudaram as mesmas linhas, ele pergunta o que fica. Tabelas e views também podem ir
-  para os Favoritos de cada conexão na árvore.
+  quando você e o servidor mudaram as mesmas linhas, ele pergunta o que fica. Tabelas e views também podem ser
+  fixadas no alto da árvore de cada conexão, acima das últimas que você abriu.
 - Tarefas: uma exportação de consulta, um backup ou uma cópia entre
   conexões fica guardada com as escolhas feitas, roda de novo com um clique
   e mostra o histórico das últimas execuções. Com intervalo, roda sozinha
