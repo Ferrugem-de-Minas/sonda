@@ -4,29 +4,16 @@
   import { badge, databaseLabel } from '../../lib/dialects.svelte';
   import { app } from '../../state/app.svelte';
   import Icon from '../../components/Icon.svelte';
+  import { aliasFor, FORBIDDEN } from './alias';
   import { colorOf } from './databases';
 
   let { sources = $bindable(), self }: { sources: JoinedConnection[] | undefined; self: string } = $props();
   const list = $derived(sources ?? []);
   const free = $derived(app.connections.filter((c) => c.id !== self && c.jdbc?.driver !== 'trevo' && !list.some((s) => s.connectionId === c.id)));
 
-  const FORBIDDEN = ['trevo', 'information_schema'];
-  function aliasFor(name: string) {
-    const base =
-      name
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '_')
-        .replace(/^[^a-z]+|_+$/g, '')
-        .slice(0, 20) || 'db';
-    let alias = FORBIDDEN.includes(base) ? `${base}_db` : base;
-    for (let n = 2; list.some((s) => s.alias === alias); n++) alias = `${base}_${n}`;
-    return alias;
-  }
   function add(id: string) {
     const c = app.conn(id);
-    if (c) sources = [...list, { alias: aliasFor(c.name), connectionId: id, writable: false }];
+    if (c) sources = [...list, { alias: aliasFor(c.name, list.map((s) => s.alias)), connectionId: id, writable: false }];
   }
   const problem = (s: JoinedConnection) =>
     !/^[a-z][a-z0-9_]*$/.test(s.alias) || FORBIDDEN.includes(s.alias)
