@@ -14,8 +14,8 @@ traz no código um comentário que aponta a classe de origem.
 
 | Arquivo do Sonda | Adaptado de (`plugins/…`) | O que foi adaptado |
 |---|---|---|
-| `crates/core/src/driver/postgres.rs` | `org.jkiss.dbeaver.ext.postgresql/…/model/PostgreDatabase.java`, `PostgreSchema.java`, `PostgreTableBase.java`, `PostgreProcedure.java`, `impls/PostgreServerExtensionBase.java` | Consultas a `pg_namespace`, `pg_class`, `pg_attribute`, `pg_constraint`, `pg_index` e `pg_proc`; regras para esquemas de sistema, tabelas particionadas, agregações antes do PostgreSQL 11 e tipos de restrição |
-| `crates/core/src/split.rs` | `org.jkiss.dbeaver.model.sql/…/parser/SQLScriptParser.java` | Casos de borda da divisão de scripts: `BEGIN;` como transação e não bloco, `END IF`/`END LOOP`/`END CASE` que não abrem bloco novo, `CASE … END` como expressão, `;` dentro de parênteses, e qual comando fica "sob o cursor". Os testes `dbeaver_block_cases` reproduzem esses casos |
+| `crates/core/src/infrastructure/db/postgres.rs` | `org.jkiss.dbeaver.ext.postgresql/…/model/PostgreDatabase.java`, `PostgreSchema.java`, `PostgreTableBase.java`, `PostgreProcedure.java`, `impls/PostgreServerExtensionBase.java` | Consultas a `pg_namespace`, `pg_class`, `pg_attribute`, `pg_constraint`, `pg_index` e `pg_proc`; regras para esquemas de sistema, tabelas particionadas, agregações antes do PostgreSQL 11 e tipos de restrição |
+| `crates/core/src/domain/sql/split.rs` | `org.jkiss.dbeaver.model.sql/…/parser/SQLScriptParser.java` | Casos de borda da divisão de scripts: `BEGIN;` como transação e não bloco, `END IF`/`END LOOP`/`END CASE` que não abrem bloco novo, `CASE … END` como expressão, `;` dentro de parênteses, e qual comando fica "sob o cursor". Os testes `dbeaver_block_cases` reproduzem esses casos |
 
 O texto completo da licença está em `LICENSE`.
 
@@ -28,6 +28,9 @@ consultado no mesmo commit:
   único de colunas não nulas, e recusar salvar quando um comando atinge zero
   ou mais de uma linha (`org.jkiss.dbeaver.model/…/data/…/ResultSetPersister`
   e afins).
+- Importar conexões: o formato de `data-sources.json` e de
+  `credentials-config.json`, para ler as conexões, as pastas e as senhas que a
+  própria pessoa salvou nele (`crates/core/src/domain/dbeaver.rs`).
 - Sessões do servidor: as consultas a `pg_stat_activity`, `PROCESSLIST` e
   `system.processes` e a diferença entre cancelar a consulta e encerrar a
   sessão (`…/admin/sessions`).
@@ -78,3 +81,9 @@ seguem suas próprias licenças. As que mais pesam no produto:
 | calamine | MIT | Ler planilhas na importação |
 | parquet (Apache Arrow) | Apache-2.0 | Exportar Parquet |
 | keyring | MIT ou Apache-2.0 | Senhas no chaveiro do sistema |
+
+## Drivers JDBC
+
+O Sonda não distribui drivers JDBC. Eles são baixados do Maven Central ou do
+endereço oficial quando alguém conecta, cada um com a sua licença. O mesmo
+vale para o Java (Eclipse Temurin), quando o computador não tem um.

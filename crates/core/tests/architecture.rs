@@ -11,6 +11,10 @@ fn check(dir: &Path, forbidden: &[&str], problems: &mut Vec<String>) {
             check(&path, forbidden, problems);
             continue;
         }
+        // The JDBC bridge is a JAR among the sources.
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
         let text = std::fs::read_to_string(&path).unwrap();
         // Tests may use the disk for temporary files.
         let code = text.split("#[cfg(test)]").next().unwrap();

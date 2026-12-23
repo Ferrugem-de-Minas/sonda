@@ -2,21 +2,51 @@
 
 **English** | [Português](README.pt-BR.md)
 
-A lightweight database client for PostgreSQL, MySQL/MariaDB, ClickHouse and SQLite.
+A free, open source and lightweight database client. PostgreSQL, MySQL/MariaDB, ClickHouse and SQLite connect
+directly; Oracle, SQL Server and over 40 others through JDBC drivers that Sonda downloads by itself, plus any driver of
+your own. And one SELECT can join tables of different databases.
 Desktop app built with Tauri (Rust + Svelte), about 7 MB installed on Linux.
 
 > **Light on memory: Sonda uses about 225 MB of RAM.**
 > No Electron and no bundled Chromium: the window uses the WebKit that Linux already has, and the rest runs in Rust.
 > Measured on Ubuntu 24.04 right after opening, adding up every process of the app (PSS).
+> Connections through a JDBC driver add a Java process while they are open.
 
 The interface follows the system language: Portuguese or English.
 
+## Highlights
+
+- **Joins between databases.** "Join different databases" turns connections you already have into one: a table of
+  PostgreSQL, another of Oracle and a folder of CSV files in the same SELECT. It uses
+  [Trevo](https://github.com/Ferrugem-de-Minas/trevo), our federated driver; the data is crossed on your computer.
+- **Any JDBC driver.** Give the `.jar`, the Maven coordinates or an address, and Sonda finds the driver class.
+- **Coming from DBeaver?** Sonda reads your connections, folders and saved passwords from it, on your computer.
+- **Production is protected.** Mark a connection as production and every change shows its SQL and asks first.
+- **Dashboards, charts and a query builder**, which usually are in the paid edition of other clients.
+
 ## What it does
 
+- Databases through JDBC: Oracle, SQL Server, Db2, Sybase, Firebird, Informix, SAP HANA, Teradata, Snowflake,
+  BigQuery, Redshift, Databricks, Trino, Hive, Spark, DuckDB, H2, Derby, MongoDB (Atlas SQL), Elasticsearch, Access,
+  CSV files and others. The driver is downloaded and checked on the first connection. Java 17 is used if the computer
+  has it; otherwise Sonda downloads one of its own.
+- Connections in folders, with colors and environments (development, test, production), SQL that runs when connecting,
+  automatic or manual commit, and a signal every minute for networks that drop quiet sessions.
+- Command palette (Ctrl+K): goes to any table, script, dashboard or action.
+- Query builder: pick the tables, which come in already joined by their keys, check columns, summarize and filter.
+- Results as a grid, a chart or text; pin one to compare it with the next; server messages in the Output tab.
+- Dashboards: charts, big numbers and tables from queries of several connections, refreshed by themselves.
+- History of every command, of all connections, with search (Ctrl+H).
+- In the SQL editor, Ctrl+click or F12 opens the table or function under the cursor, hovering shows the columns,
+  statements fold, and Ctrl+Shift+O lists the ones of the script.
+- Relations of a table, in and out, and the rows that use a given row. For databases without declared keys you can
+  note a relation in Sonda only.
+- Test data: fills a table with rows that respect types, keys and uniqueness.
+- Maintenance: statistics, vacuum, compacting, rebuilding indexes and integrity checks, with the SQL shown.
 - Saved connections with color, read-only mode, SSL and URL pasting
   (`postgres://…`, `mysql://…`, `clickhouse://…` or `https://…:8443`, SQLite
   file path).
-- SSH tunnel by password or private key. The SSH server key is saved
+- SSH tunnel by password, private key or the SSH agent, also through a jump host. The SSH server key is saved
   on the first connection; if it changes, Sonda refuses to connect.
 - Object tree: schemas, tables, partitioned tables, views, materialized
   views, ClickHouse dictionaries, functions, procedures and sequences,
@@ -24,11 +54,12 @@ The interface follows the system language: Portuguese or English.
   DDL; rename, empty and delete, always showing the SQL first.
 - Table tab: data with `WHERE` filter and `ORDER BY`, columns, indexes,
   constraints and DDL.
-- Grid editing (PostgreSQL, MySQL and SQLite): edit cells, add,
+- Grid editing: edit cells, paste blocks from a spreadsheet, add,
   duplicate and delete rows, see the SQL before saving. Everything goes in one
   transaction, and nothing is saved if a command changes zero rows or more than one.
   It uses the primary key, or a unique index on non-null columns.
-- Grid: sort in the database from the header, filter by the cell value, open
+- Grid: sort in the database by one or more columns (Shift+click), filter by the cell value or by a list of
+  values, color rows by value, open
   the foreign key's row, view one record at a time, sum, average, minimum and
   maximum of the selection, copy as CSV, JSON, SQL INSERT or Markdown.
 - SQL editor (CodeMirror 6): runs the command under the cursor (Ctrl+Enter), the
@@ -203,6 +234,15 @@ for pagination; in ClickHouse, `UInt64` and `Int128` at their limits, `nan`, `Ma
 database with a space in its name. The SQLite test always runs, because it doesn't need a
 server.
 
+The JDBC tests need Java 17 and the internet the first time. With `servers` they also use Oracle and SQL Server,
+whose images are large:
+
+```sh
+SONDA_TEST_JDBC=1 cargo test -p sonda-core --test jdbc -- --test-threads=1
+docker compose -f dev/docker-compose.yml --profile jdbc up -d --wait
+LC_ALL=pt_BR.UTF-8 SONDA_TEST_JDBC=servers cargo test -p sonda-core --test jdbc -- --test-threads=1
+```
+
 The debugger has a separate test, which needs a PostgreSQL with the pldebugger
 extension (`shared_preload_libraries = 'plugin_debugger'`) on port 55434,
 user and password `sonda`, database `loja`:
@@ -217,6 +257,7 @@ SONDA_TEST_DEBUGGER=1 cargo test -p sonda-core --test databases debugger_steps -
 |---|---|
 | `crates/core` | Core in Rust, shared by the desktop app and browser mode, in layers (below) |
 | `crates/server` | Browser mode (axum), the same core over local HTTP |
+| `jdbc` | The bridge to the JDBC drivers, in Java. `sh jdbc/build.sh` compiles it into the JAR kept in the repository |
 | `src-tauri` | Desktop app |
 | `frontend` | Interface in Svelte 5 |
 | `dev` | Test databases in Docker and their data |
@@ -246,6 +287,12 @@ and prototype use the same screen code. In `frontend/src`:
 
 ## Known limitations
 
+- **Databases through JDBC**: what appears depends on what each driver tells. Oracle and SQL Server have the
+  structure editor, the code of routines, backup and plans; in the others the tree, the grid, the editor, import and
+  export work in the standard way. Oracle, SQL Server, H2, DuckDB, HSQLDB, Derby and CSV are tested against
+  the real thing; the other drivers of the list were not tried on a server.
+- Dashboards, noted relations and the history stay on this computer. SOCKS and HTTP proxies are not supported; use
+  the SSH tunnel.
 - **Saved passwords** are kept in the system keychain (Keychain on macOS,
   Credential Manager on Windows, GNOME Keyring or KWallet on Linux).
   If no keychain responds, they go back to the `connections.json` file in the configuration
