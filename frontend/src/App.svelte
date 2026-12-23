@@ -11,6 +11,8 @@
   import MockDialog from './features/table/MockDialog.svelte';
   import MaintenanceDialog from './features/admin/MaintenanceDialog.svelte';
   import CommandPalette from './features/home/CommandPalette.svelte';
+  import BuilderTabView from './features/builder/BuilderTabView.svelte';
+  import DashboardTabView from './features/dashboards/DashboardTabView.svelte';
   import HistoryTabView from './features/home/HistoryTabView.svelte';
   import { environmentOf } from './features/connections/environments';
   import Welcome from './features/home/Welcome.svelte';
@@ -167,6 +169,8 @@
     if (t.kind === 'compare') return 'compare';
     if (t.kind === 'debug') return 'bug';
     if (t.kind === 'history') return 'history';
+    if (t.kind === 'builder') return 'group';
+    if (t.kind === 'dashboard') return 'chart';
     return t.objKind === 'system' ? 'table' : t.objKind;
   }
 
@@ -209,9 +213,9 @@
 
     <div class="tools">
       <button class="btn icon ghost" onclick={() => app.openHistory()} title={tr('Histórico de comandos (Ctrl+H)', 'Command history (Ctrl+H)')} aria-label={tr('Histórico de comandos', 'Command history')}><Icon name="history" size={15} /></button>
-      <button class="btn sm ghost" onclick={() => app.openTasks()} title={tr('Exportações, backups e cópias guardados', 'Saved exports, backups and copies')}><Icon name="event" size={14} />{tr('Tarefas', 'Tasks')}{#if app.tasks.some((t) => t.runs[0] && !t.runs[0].ok)}<span class="taskbad" title={tr('A última execução de uma tarefa falhou', 'The last run of a task failed')}></span>{/if}</button>
+      <button class="btn sm ghost" onclick={() => app.openTasks()} title={tr('Exportações, backups e cópias guardados', 'Saved exports, backups and copies')}><Icon name="event" size={14} /><span class="tl">{tr('Tarefas', 'Tasks')}</span>{#if app.tasks.some((t) => t.runs[0] && !t.runs[0].ok)}<span class="taskbad" title={tr('A última execução de uma tarefa falhou', 'The last run of a task failed')}></span>{/if}</button>
       <button class="btn sm ghost" onclick={() => app.newSqlTab()} title={tr('Novo editor SQL (Ctrl+T)', 'New SQL editor (Ctrl+T)')}><Icon name="plus" size={14} />{tr('Editor SQL', 'SQL editor')}</button>
-      <button class="btn sm ghost aibtn" class:on={app.aiOpen} onclick={() => app.toggleAi()} title={tr('Assistente com o Claude (Ctrl+J)', 'Assistant with Claude (Ctrl+J)')} aria-pressed={app.aiOpen}><Icon name="sparkle" size={14} />{tr('Assistente', 'Assistant')}</button>
+      <button class="btn sm ghost aibtn" class:on={app.aiOpen} onclick={() => app.toggleAi()} title={tr('Assistente com o Claude (Ctrl+J)', 'Assistant with Claude (Ctrl+J)')} aria-pressed={app.aiOpen}><Icon name="sparkle" size={14} /><span class="tl">{tr('Assistente', 'Assistant')}</span></button>
       {#if isTauri && !isDemo}<McpButton />{/if}
       <button class="btn icon ghost" aria-label={tr('Tema e preferências', 'Theme and preferences')} title={tr('Tema e preferências (Ctrl+,)', 'Theme and preferences (Ctrl+,)')} onclick={() => (app.dialog = { kind: 'settings' })}>
         <Icon name="gear" />
@@ -257,7 +261,7 @@
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else if t.kind === 'compare'}<CompareTabView tab={t} />{:else if t.kind === 'history'}<HistoryTabView tab={t} />{:else if t.kind === 'debug'}<DebugTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else if t.kind === 'compare'}<CompareTabView tab={t} />{:else if t.kind === 'builder'}<BuilderTabView tab={t} />{:else if t.kind === 'dashboard'}<DashboardTabView tab={t} visible={t.id === app.activeTabId} />{:else if t.kind === 'history'}<HistoryTabView tab={t} />{:else if t.kind === 'debug'}<DebugTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
           </div>
         {/each}
       </div>
@@ -692,6 +696,23 @@
       transform: translateY(8px);
       opacity: 0;
     }
+  }
+  /* A narrow window keeps the connection readable and drops the words of the buttons. */
+  @media (max-width: 1180px) {
+    .tl,
+    .ver {
+      display: none;
+    }
+    .goto {
+      width: 150px;
+    }
+  }
+  .env,
+  .ro {
+    flex: none;
+  }
+  .chip b {
+    min-width: 0;
   }
   @media (max-width: 720px) {
     .shell {

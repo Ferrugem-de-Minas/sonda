@@ -8,7 +8,7 @@
   import type { RowChange } from '../../api/generated/RowChange';
   import type { CellValue } from '../../api/generated/CellValue';
   import Relations from './Relations.svelte';
-  import { incoming, type Incoming } from './relations';
+  import { foreignKeys, incoming, type Incoming } from './relations';
   import Grid, { type FilterOp, type Sort } from '../../components/Grid.svelte';
   import Icon from '../../components/Icon.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
@@ -101,9 +101,10 @@
     if (e.key === 'Enter') void applyFilter();
   }
 
+  const keys = $derived(foreignKeys(tab.connId, tab.schema, tab.name, d));
   const fkByColumn = $derived.by(() => {
     const m: Record<string, string> = {};
-    for (const c of d?.constraints ?? []) if (c.kind === 'foreign' && c.columns.length === 1 && c.refTable) m[c.columns[0]] = `${c.refTable}.${c.refColumns[0] ?? ''}`;
+    for (const c of keys) if (c.columns.length === 1) m[c.columns[0]] = `${c.refTable}.${c.refColumns[0]}`;
     return m;
   });
 
@@ -246,7 +247,7 @@
   async function save(dryRun = false, sure = dryRun) {
     if (!pending || saving) return;
     // In production the SQL is always shown first.
-    if (!sure && app.conn(tab.connId)?.environment === 'production') return save(true);
+    if (!sure && app.isProduction(tab.connId)) return save(true);
     saving = true;
     try {
       const r = await rpc('saveChanges', { id: tab.connId, schema: tab.schema, table: tab.name, columns: cols, changes: changes(), dryRun });
@@ -358,17 +359,17 @@
 
   const keyColumns = $derived.by(() => {
     const m: Record<number, string> = {};
-    for (const c of d?.constraints ?? []) {
-      if (c.kind !== 'foreign' || c.columns.length !== 1 || !c.refTable) continue;
+    for (const c of keys) {
+      if (c.columns.length !== 1) continue;
       const i = cols.findIndex((x) => x.name === c.columns[0]);
-      if (i >= 0) m[i] = `${c.refTable}.${c.refColumns[0] ?? ''}`;
+      if (i >= 0) m[i] = `${c.refTable}.${c.refColumns[0]}`;
     }
     return m;
   });
 
   function followKey(col: number, value: Cell) {
-    const fk = d?.constraints.find((c) => c.kind === 'foreign' && c.columns.length === 1 && c.columns[0] === cols[col].name);
-    if (!fk?.refTable) return;
+    const fk = keys.find((c) => c.columns.length === 1 && c.columns[0] === cols[col].name);
+    if (!fk) return;
     const refCol = fk.refColumns[0] ?? cols[col].name;
     app.openTable(tab.connId, fk.refSchema ?? tab.schema, fk.refTable, 'table', `${quoteIdent(refCol, dialect)} = ${sqlLiteral(value, cols[col], dialect)}`);
   }

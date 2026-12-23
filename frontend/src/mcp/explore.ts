@@ -1,4 +1,5 @@
 import { rpc } from '../api';
+import { tr } from '../lib/i18n';
 import { app, quoteIdent } from '../state/app.svelte';
 import type { TableDetails } from '../api/types';
 import { hideText, type Handler } from './bridge';
@@ -81,6 +82,24 @@ export const explore: Record<string, Handler> = {
     await Promise.all([worker(), worker(), worker()]);
     if (call.cancelled()) throw new Error('canceled');
     return [...out.sort(), `${nothing} of ${names.length} table(s) don't have it`].join('\n');
+  },
+
+  note_relation: async (a, call) => {
+    const c = await open(a.connection, call);
+    const from = await object(c, a.schema, a.table);
+    const to = await object(c, a.schema, a.ref_table);
+    for (const [t, col] of [[from, a.column], [to, a.ref_column]] as const) {
+      const d = await rpc('table', { id: c.id, schema: a.schema, name: t.name });
+      if (!d.columns.some((x) => x.name === col)) throw new Error(`"${t.name}" has no column "${col}"`);
+    }
+    const k = { connId: c.id, schema: a.schema as string, from: from.name, fromColumns: [a.column as string], to: to.name, toColumns: [a.ref_column as string] };
+    const there = app.virtualKeys.some((x) => JSON.stringify(x) === JSON.stringify(k));
+    if (a.remove) {
+      if (!there) throw new Error('that relation was not noted');
+      app.removeVirtualKey(k);
+    } else if (!there) app.addVirtualKey(k);
+    call.done(tr(`Relação ${k.from} → ${k.to}`, `Relation ${k.from} → ${k.to}`), async () => (a.remove ? app.addVirtualKey(k) : app.removeVirtualKey(k), true));
+    return a.remove ? 'removed' : 'noted; the database was not changed';
   },
 
   view_diagram: async (a, call) => {

@@ -3,6 +3,7 @@
   import { app } from '../../state/app.svelte';
   import { databaseLabel } from '../../lib/dialects.svelte';
   import { hasSessions } from '../admin/serverSql';
+  import { dashboards } from '../../state/dashboards.svelte';
   import Icon from '../../components/Icon.svelte';
 
   interface Item {
@@ -40,9 +41,12 @@
       act(tr(`Buscar em ${live.name}`, `Search ${live.name}`), 'search', () => app.openSearch(live.id), 'Ctrl Shift F');
       act(tr(`Administração de ${live.name}`, `Administration of ${live.name}`), 'gear', () => app.openAdmin(live.id), undefined, 'painel dashboard servidor server');
       if (hasSessions(live.driver)) act(tr('Sessões e travas', 'Sessions and locks'), 'activity', () => app.openSessions(live.id), undefined, 'kill lock');
+      act(tr('Montar consulta sem escrever SQL', 'Build a query without writing SQL'), 'group', () => app.openBuilder(live.id, (app.schemas[live.id] ?? []).find((s) => !s.system)?.name ?? ''), undefined, 'visual builder construtor join');
       act(tr('Fazer backup', 'Back up'), 'save', () => app.openAdmin(live.id, 'backup'), undefined, 'dump restaurar restore');
       act(tr(`Desconectar de ${live.name}`, `Disconnect from ${live.name}`), 'unplug', () => app.disconnect(live.id));
     }
+    for (const d of dashboards.list) out.push({ label: d.name, note: tr('Painel', 'Dashboard'), icon: 'chart', group: tr('Painéis', 'Dashboards'), run: () => app.openDashboard(d.id) });
+    act(tr('Novo painel', 'New dashboard'), 'chart', () => app.newDashboard(), undefined, 'dashboard grafico chart');
     act(tr('Histórico de comandos', 'Command history'), 'history', () => app.openHistory(), 'Ctrl H', 'log query manager');
     act(tr('Tarefas', 'Tasks'), 'event', () => app.openTasks(), undefined, 'agendar schedule');
     act(tr('Drivers JDBC', 'JDBC drivers'), 'plug', () => (app.dialog = { kind: 'drivers' }), undefined, 'oracle jar');

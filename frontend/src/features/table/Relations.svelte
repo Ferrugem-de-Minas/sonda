@@ -3,25 +3,58 @@
   import { app, type TableTab } from '../../state/app.svelte';
   import type { TableDetails } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
-  import { incoming } from './relations';
+  import { foreignKeys, incoming } from './relations';
 
   let { tab, details }: { tab: TableTab; details: TableDetails } = $props();
-  const out = $derived(details.constraints.filter((c) => c.kind === 'foreign' && c.refTable));
+  const out = $derived(foreignKeys(tab.connId, tab.schema, tab.name, details));
+  let adding = $state(false);
+  let column = $state('');
+  let to = $state('');
+  let toColumn = $state('');
+  let theirs = $state<string[]>([]);
+  const tables = $derived.by(() => {
+    const l = app.objects[`${tab.connId}|${tab.schema}`];
+    return (Array.isArray(l) ? l : []).filter((o) => ['table', 'partitioned', 'view', 'matview', 'foreign'].includes(o.kind)).map((o) => o.name);
+  });
+  function start() {
+    adding = true;
+    column ||= details.columns[0]?.name ?? '';
+    void app.loadObjects(tab.connId, tab.schema);
+  }
+  async function pick() {
+    const d = await app.tableDetails(tab.connId, tab.schema, to).catch(() => null);
+    theirs = d?.columns.map((c) => c.name) ?? [];
+    toColumn = d?.columns.find((c) => c.primaryKey)?.name ?? theirs[0] ?? '';
+  }
+  function add() {
+    app.addVirtualKey({ connId: tab.connId, schema: tab.schema, from: tab.name, fromColumns: [column], to, toColumns: [toColumn] });
+    adding = false;
+    to = toColumn = '';
+  }
 </script>
 
 <div class="rel scroll-thin">
   <section>
     <h3>{tr(`${tab.name} aponta para`, `${tab.name} points to`)}</h3>
     {#each out as c (c.name)}
-      <button onclick={() => app.openTable(tab.connId, c.refSchema ?? tab.schema, c.refTable!, 'table')}><Icon name="table" size={15} /><b>{c.refTable}</b><code>{c.columns.join(', ')} → {c.refColumns.join(', ')}</code></button>
+      <div class="item"><button onclick={() => app.openTable(tab.connId, c.refSchema ?? tab.schema, c.refTable, 'table')}><Icon name="table" size={15} /><b>{c.refTable}</b><code>{c.columns.join(', ')} → {c.refColumns.join(', ')}</code></button>{#if c.mine}<button class="x" title={tr('Relação anotada por você. Tirar', 'Relation noted by you. Remove')} aria-label={tr('Tirar a relação', 'Remove the relation')} onclick={() => app.removeVirtualKey(c.mine!)}><Icon name="close" size={12} /></button>{/if}</div>
     {:else}<p>{tr('Nenhuma chave estrangeira.', 'No foreign keys.')}</p>{/each}
+    {#if adding}
+      <form onsubmit={(e) => (e.preventDefault(), add())}>
+        <select class="input sm" bind:value={column} aria-label={tr('Coluna', 'Column')}>{#each details.columns as c (c.name)}<option>{c.name}</option>{/each}</select> →
+        <select class="input sm" bind:value={to} onchange={pick} aria-label={tr('Tabela', 'Table')}><option value="" disabled>{tr('tabela', 'table')}</option>{#each tables as t (t)}<option>{t}</option>{/each}</select>
+        <select class="input sm" bind:value={toColumn} disabled={!theirs.length} aria-label={tr('Coluna de lá', 'Its column')}>{#each theirs as c (c)}<option>{c}</option>{/each}</select>
+        <button type="submit" class="btn sm primary" disabled={!column || !toColumn}>{tr('Anotar', 'Note it')}</button>
+        <button type="button" class="btn sm ghost" onclick={() => (adding = false)}>{tr('Cancelar', 'Cancel')}</button>
+      </form>
+    {:else}<button class="btn sm ghost" onclick={start} title={tr('Para bancos sem chaves declaradas. Fica só no Sonda; o banco não muda.', 'For databases without declared keys. It stays in Sonda only; the database does not change.')}><Icon name="plus" size={12} />{tr('Anotar uma relação que o banco não tem', 'Note a relation the database lacks')}</button>{/if}
   </section>
   <section>
     <h3>{tr(`Apontam para ${tab.name}`, `Point to ${tab.name}`)}</h3>
-    {#await incoming(tab.connId, tab.schema, tab.name)}
+    {#await (app.virtualKeys.length, incoming(tab.connId, tab.schema, tab.name))}
       <p><span class="spin"></span> {tr('Lendo as chaves do esquema…', 'Reading the keys of the schema…')}</p>
     {:then links}
-      {#each links as l (l.from + l.name)}
+      {#each links as l (l.from + l.name + l.fromColumns.join())}
         <button onclick={() => app.openTable(tab.connId, tab.schema, l.from, 'table')}><Icon name="table" size={15} /><b>{l.from}</b><code>{l.fromColumns.join(', ')} → {l.toColumns.join(', ')}</code></button>
       {:else}<p>{tr(`Nenhuma tabela de ${tab.schema}.`, `No table in ${tab.schema}.`)}</p>{/each}
     {:catch e}<p class="bad">{String(e?.message ?? e)}</p>{/await}
@@ -43,7 +76,21 @@
     margin: 0 0 8px;
     font: 600 13.5px var(--font);
   }
-  section button {
+  .item {
+    display: flex;
+  }
+  form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+    margin-top: 6px;
+  }
+  .item .x {
+    width: auto;
+    color: var(--muted);
+  }
+  section button:not(.btn) {
     all: unset;
     box-sizing: border-box;
     width: 100%;
@@ -55,7 +102,7 @@
     cursor: pointer;
     font-size: 13px;
   }
-  section button:hover {
+  section button:not(.btn):hover {
     background: var(--panel-2);
   }
   section button:focus-visible {

@@ -244,7 +244,7 @@
               <path d={path(s.values)} fill="none" style:stroke={color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
               {#each s.values as v, i (i)}{#if v !== null && (i === hover || (s.values[i - 1] ?? null) === null && (s.values[i + 1] ?? null) === null)}<circle class="dot" cx={area.at(i)} cy={area.v(v)} r="4.5" style:fill={color} />{/if}{/each}
             {:else if use.kind === 'scatter'}
-              {#each s.values as v, i (i)}{#if v !== null}<circle class="dot" cx={area.at(i)} cy={area.v(v)} r={i === hover ? 6 : 4} style:fill={color} />{/if}{/each}
+              {#each s.values as v, i (i)}{#if v !== null}<circle class:dot={s.values.length <= 200 || i === hover} cx={area.at(i)} cy={area.v(v)} r={i === hover ? 6 : s.values.length <= 200 ? 4 : 2.5} opacity={s.values.length <= 200 ? 1 : 0.6} style:fill={color} />{/if}{/each}
             {:else}
               {#each s.values as v, i (i)}{#if v}<path d={bar(i, k, v)} style:fill={color} opacity={hover === null || hover === i ? 1 : 0.55} />{/if}{/each}
               {#if flat && data.series.length === 1 && area.band >= 14}{#each s.values as v, i (i)}{#if v !== null && v >= 0}<text class="val" x={area.v(v) + 6} y={area.at(i) + 4}>{tick(v)}</text>{/if}{/each}{/if}

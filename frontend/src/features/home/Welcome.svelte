@@ -4,6 +4,7 @@
   import { badge, databaseLabel } from '../../lib/dialects.svelte';
   import { colorOf } from '../connections/databases';
   import { environmentOf } from '../connections/environments';
+  import { dashboards } from '../../state/dashboards.svelte';
   import Icon from '../../components/Icon.svelte';
 
   // The connections used last come first.
@@ -51,6 +52,12 @@
         {/each}
       </div>
     </section>
+    {#if dashboards.list.length}
+      <section>
+        <h2>{tr('Painéis', 'Dashboards')}</h2>
+        {#each dashboards.list as d (d.id)}<button class="line" onclick={() => app.openDashboard(d.id)}><Icon name="chart" size={14} /><span>{d.name}</span></button>{/each}
+      </section>
+    {/if}
     {#if scripts.length}
       <section>
         <h2>{'Scripts'}</h2>

@@ -91,7 +91,7 @@
 <div class="modal-backdrop" role="presentation" onclick={() => !running && (app.dialog = null)}></div>
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mocktitle" style:--w="820px">
   <h2 id="mocktitle">{tr(`Gerar dados de teste em ${table}`, `Generate test data in ${table}`)}</h2>
-  {#if conn?.environment === 'production'}<p class="bad"><Icon name="warn" size={14} />{tr('Esta conexão é de produção.', 'This is a production connection.')}</p>{/if}
+  {#if conn && app.isProduction(conn.id)}<p class="bad"><Icon name="warn" size={14} />{tr('Esta conexão é de produção.', 'This is a production connection.')}</p>{/if}
   {#if details}
     <div class="cols scroll-thin">
       {#each details.columns as c (c.name)}

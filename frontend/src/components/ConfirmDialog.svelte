@@ -17,8 +17,10 @@
   });
 
   function close() {
+    // Closing the dialog clears the `d` prop.
+    const cancel = d.cancel;
     app.dialog = null;
-    d.cancel?.();
+    cancel?.();
   }
 
   async function act(i: number) {
@@ -48,7 +50,7 @@
     }}
   >
     <h2 id="cftitle">{d.title}</h2>
-    <p class="lead">{d.body}</p>
+    {#if d.body}<p class="lead">{d.body}</p>{/if}
     {#if d.input}
       <label class="fld">
         <span>{d.input.label}</span>

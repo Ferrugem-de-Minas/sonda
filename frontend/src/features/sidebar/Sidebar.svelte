@@ -373,6 +373,7 @@
         ...(c.readOnly ? [] : [{ label: tr('Importar arquivo para nova tabela…', 'Import file into a new table…'), icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
         { label: tr('Copiar tabelas…', 'Copy tables…'), icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [] }) },
         { label: tr('Comparar com outro esquema…', 'Compare with another schema…'), icon: 'compare', action: () => app.openCompare(c.id, schema) },
+        { label: tr('Montar consulta', 'Build a query'), icon: 'group', action: () => app.openBuilder(c.id, schema) },
         ...(tools(c.driver, schema, null).length && !c.readOnly ? [{ label: tr('Manutenção…', 'Maintenance…'), icon: 'wrench', action: () => (app.dialog = { kind: 'maintenance', connId: c.id, schema, tables: [] }) }] : []),
         { label: tr('Fazer backup…', 'Back up…'), icon: 'save', action: () => app.openAdmin(c.id, 'backup', schema) },
         { label: tr('Atualizar', 'Refresh'), icon: 'refresh', action: () => app.loadObjects(c.id, schema, true) },
