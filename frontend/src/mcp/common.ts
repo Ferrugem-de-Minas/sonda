@@ -2,7 +2,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app, quoteIdent } from '../state/app.svelte';
+import { qualified } from '../lib/dialects.svelte';
+import { app } from '../state/app.svelte';
 import type { Cell, ColumnInfo, DbError, ObjectInfo, ResultSet, SavedConnection } from '../api/types';
 import { find, hide, HIDDEN, hideText, type Args, type Call } from './bridge';
 
@@ -65,7 +66,7 @@ export function resultText(rs: ResultSet): string {
   return `${rowsText(rs.columns.map((c) => c.name), rs.rows)}\n(${rs.rows.length} row(s)${rs.truncated ? `; there are more, use offset ${rs.offset + rs.rows.length}` : ''}, ${Math.round(rs.durationMs)} ms)`;
 }
 
-export const fullName = (c: SavedConnection, schema: string, name: string) => `${quoteIdent(schema, c.driver)}.${quoteIdent(name, c.driver)}`;
+export const fullName = (c: SavedConnection, schema: string, name: string) => qualified(schema, name, c.driver);
 
 const READ = 'terminal:read';
 

@@ -1,11 +1,11 @@
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
+import { DEFAULT_PORT } from '../lib/dialects.svelte';
 import { app } from '../state/app.svelte';
 import type { ConnectionConfig, Dialect, SavedConnection } from '../api/types';
 import { absolute, restore, show, type Args, type Call, type Field, type Handler } from './bridge';
 import { connection, given, label, message, open, plain } from './common';
 
-const PORT: Record<Dialect, number | null> = { postgres: 5432, mysql: 3306, sqlite: null, clickhouse: 8123 };
 
 /** The saved connection as it is written back: an empty password keeps the saved one. */
 const config = ({ hasPassword: _, hasSshSecret: __, ...c }: SavedConnection): ConnectionConfig => plain(c);
@@ -57,7 +57,7 @@ export const connections: Record<string, Handler> = {
   list_connections: async () => app.connections.map(text).join('\n') || 'There are no connections yet; use create_connection.',
 
   create_connection: async (a, call) => {
-    const base: ConnectionConfig = { id: '', name: '', driver: a.driver, host: 'localhost', port: PORT[a.driver as Dialect], database: '', user: '', password: null, savePassword: true, sslMode: a.driver === 'clickhouse' ? 'disable' : 'prefer', file: null, color: null, readOnly: false, ssh: null };
+    const base: ConnectionConfig = { id: '', name: '', driver: a.driver, host: 'localhost', port: DEFAULT_PORT[a.driver as Dialect], database: '', user: '', password: null, savePassword: true, sslMode: a.driver === 'clickhouse' ? 'disable' : 'prefer', file: null, color: null, readOnly: false, ssh: null };
     let c = apply(base, a);
     if (c.driver !== 'sqlite') c = await secrets(c, a.ask_password !== false && !c.noPassword, true, tr(`Criar a conexão ${c.name}`, `Create the connection ${c.name}`), call);
     const saved = await app.saveConnection(c);

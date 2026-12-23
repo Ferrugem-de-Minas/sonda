@@ -35,6 +35,68 @@ pub struct ConnectionConfig {
     pub read_only: bool,
     /// Reach the database through an SSH server.
     pub ssh: Option<SshConfig>,
+    /// Set when the database is reached through a JDBC driver.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub jdbc: Option<JdbcConfig>,
+    /// Folder of the connection list; `/` separates the levels.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[ts(as = "Option<String>", optional)]
+    pub folder: String,
+    #[serde(skip_serializing_if = "Environment::is_none")]
+    #[ts(as = "Option<Environment>", optional)]
+    pub environment: Environment,
+    /// Statements that run at the start of every connection.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[ts(as = "Option<String>", optional)]
+    pub init_sql: String,
+}
+
+/// What the database is used for. In production, statements that change data
+/// or structure wait for a confirmation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "lowercase")]
+pub enum Environment {
+    #[default]
+    None,
+    Development,
+    Test,
+    Production,
+}
+
+impl Environment {
+    pub fn is_none(&self) -> bool {
+        *self == Environment::None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JdbcConfig {
+    /// Id of the driver: one of the catalogue, one the user added, or `trevo`.
+    pub driver: String,
+    /// The whole address, when the driver's own format is not enough.
+    #[ts(optional = nullable)]
+    pub url: Option<String>,
+    pub properties: std::collections::BTreeMap<String, String>,
+    /// The connections that Trevo puts together.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<JoinedConnection>>", optional)]
+    pub sources: Vec<JoinedConnection>,
+}
+
+/// A saved connection seen as one of the databases of a joined one.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JoinedConnection {
+    /// Name used in the SQL: `alias.table`.
+    pub alias: String,
+    pub connection_id: String,
+    /// INSERT, UPDATE and DELETE may run on it.
+    pub writable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, TS)]
@@ -51,6 +113,25 @@ pub struct SshConfig {
     pub key_file: Option<String>,
     pub passphrase: Option<String>,
     /// SHA256 fingerprint of the server key, saved the first time it worked.
+    pub host_key: Option<String>,
+    /// Log in with the keys of the SSH agent.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub agent: bool,
+    /// Another SSH server to go through first, with the same password or key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub jump: Option<SshJump>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SshJump {
+    pub host: String,
+    pub port: Option<u16>,
+    /// Empty means the same user as the other server.
+    pub user: String,
     pub host_key: Option<String>,
 }
 
@@ -125,9 +206,35 @@ pub struct ResultSet {
     pub error: Option<DbError>,
     /// The statement returned rows (even if zero).
     pub is_query: bool,
+    /// What the server printed meanwhile: PRINT, RAISE NOTICE, warnings.
+    pub messages: Vec<String>,
+    /// The other results of a statement that gives several, such as a call to
+    /// a procedure; the service puts them after this one.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub others: Vec<ResultSet>,
 }
 
 impl ResultSet {
+    /// Where a statement's answer goes.
+    pub fn empty(sql: &str) -> Self {
+        ResultSet {
+            statement: sql.to_string(),
+            start: 0,
+            end: sql.encode_utf16().count(),
+            columns: vec![],
+            rows: vec![],
+            rows_affected: None,
+            truncated: false,
+            offset: 0,
+            duration_ms: 0.0,
+            error: None,
+            is_query: false,
+            messages: vec![],
+            others: vec![],
+        }
+    }
+
     /// A statement that failed before it reached the server.
     pub fn failed(stmt: &crate::domain::sql::split::Statement, message: String) -> Self {
         ResultSet {
@@ -145,6 +252,8 @@ impl ResultSet {
                 ..Default::default()
             }),
             is_query: false,
+            messages: vec![],
+            others: vec![],
         }
     }
 }

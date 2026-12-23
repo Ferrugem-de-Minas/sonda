@@ -2,7 +2,7 @@
   import { locale, tr } from '../../lib/i18n';
   import { app, type SessionsTab } from '../../state/app.svelte';
   import { rpc } from '../../api';
-  import { SESSIONS, endSessionSql } from './serverSql';
+  import { SESSIONS, canCancelQuery, endSessionSql, hasSessions } from './serverSql';
   import type { ResultSet } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
 
@@ -33,7 +33,7 @@
 
   function rowsOf(rs: ResultSet | null): Session[] {
     if (!rs) return [];
-    const at = (n: string) => rs.columns.findIndex((c) => c.name === n);
+    const at = (n: string) => rs.columns.findIndex((c) => c.name.toLowerCase() === n);
     const ix = ['id', 'usuario', 'banco', 'aplicacao', 'cliente', 'estado', 'espera', 'segundos', 'transacao', 'consulta'].map(at);
     const s = (v: unknown) => (v == null ? '' : String(v));
     const n = (v: unknown) => (v == null || v === '' ? null : Number(v));
@@ -66,7 +66,7 @@
   });
 
   async function load() {
-    if (dialect === 'sqlite' || tab.loading) return;
+    if (!hasSessions(dialect) || tab.loading) return;
     tab.loading = true;
     error = null;
     try {
@@ -159,7 +159,7 @@
       {/if}
     </div>
     <span class="grow"></span>
-    {#if dialect !== 'sqlite'}
+    {#if hasSessions(dialect)}
       <input class="input search" placeholder={tr('Filtrar por usuário, banco, consulta…', 'Filter by user, database, query…')} bind:value={filter} aria-label={tr('Filtrar sessões', 'Filter sessions')} />
       {#if dialect !== 'clickhouse'}
         <label class="toggle"><input type="checkbox" bind:checked={tab.onlyActive} /><span>{tr('Só executando', 'Only running')}</span></label>
@@ -169,8 +169,8 @@
     {/if}
   </div>
 
-  {#if dialect === 'sqlite'}
-    <div class="empty"><p>{tr('O SQLite é um arquivo no seu computador e não tem sessões de servidor para listar.', 'SQLite is a file on your computer and has no server sessions to list.')}</p></div>
+  {#if !hasSessions(dialect)}
+    <div class="empty"><p>{dialect === 'sqlite' ? tr('O SQLite é um arquivo no seu computador e não tem sessões de servidor para listar.', 'SQLite is a file on your computer and has no server sessions to list.') : tr('O Sonda ainda não sabe listar as sessões deste banco.', "Sonda doesn't know how to list this database's sessions yet.")}</p></div>
   {:else if error}
     <div class="empty err"><Icon name="warn" size={16} /><p>{error}</p></div>
   {:else if !tab.data}
@@ -204,7 +204,7 @@
           </button>
           <span class="acts">
             {#if canKill}
-              {#if dialect !== 'clickhouse' || s.state !== 'idle'}
+              {#if canCancelQuery(dialect) && (dialect !== 'clickhouse' || s.state !== 'idle')}
                 <button class="btn icon ghost" title={tr('Cancelar a consulta', 'Cancel the query')} aria-label={tr(`Cancelar a consulta da sessão ${s.id}`, `Cancel the query in session ${s.id}`)} disabled={tone === 'idle' && dialect !== 'clickhouse'} onclick={() => kill(s, false)}><Icon name="stop" size={14} /></button>
               {/if}
               {#if dialect !== 'clickhouse'}

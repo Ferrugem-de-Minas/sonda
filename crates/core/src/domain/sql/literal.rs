@@ -14,8 +14,12 @@ pub fn literal(v: &Value, col: Option<&ColumnInfo>, dialect: Dialect) -> String 
     match v {
         Value::Null => "NULL".into(),
         Value::Bool(b) => match dialect {
-            Dialect::Postgres | Dialect::Clickhouse => if *b { "TRUE" } else { "FALSE" }.into(),
-            Dialect::Mysql | Dialect::Sqlite => if *b { "1" } else { "0" }.into(),
+            Dialect::Postgres | Dialect::Clickhouse | Dialect::Ansi | Dialect::Hive => {
+                if *b { "TRUE" } else { "FALSE" }.into()
+            }
+            Dialect::Mysql | Dialect::Sqlite | Dialect::Oracle | Dialect::Sqlserver => {
+                if *b { "1" } else { "0" }.into()
+            }
         },
         Value::Number(n) => n.to_string(),
         Value::String(s) => {
@@ -47,7 +51,25 @@ pub fn string_literal(s: &str, dialect: Dialect) -> String {
         Dialect::Postgres if s.contains('\\') => {
             format!("E'{}'", s.replace('\\', "\\\\").replace('\'', "''"))
         }
-        Dialect::Postgres | Dialect::Sqlite => format!("'{}'", s.replace('\'', "''")),
+        // Oracle takes at most 4000 bytes in one literal.
+        Dialect::Oracle if s.len() > 4000 => {
+            let chars: Vec<char> = s.chars().collect();
+            let parts: Vec<String> = chars
+                .chunks(1000)
+                .map(|c| {
+                    let part: String = c.iter().collect();
+                    format!("TO_CLOB('{}')", part.replace('\'', "''"))
+                })
+                .collect();
+            parts.join(" || ")
+        }
+        // Without the N, letters outside the server's code page become `?`.
+        Dialect::Sqlserver if !s.is_ascii() => format!("N'{}'", s.replace('\'', "''")),
+        Dialect::Postgres
+        | Dialect::Sqlite
+        | Dialect::Oracle
+        | Dialect::Sqlserver
+        | Dialect::Ansi => format!("'{}'", s.replace('\'', "''")),
         // Under NO_BACKSLASH_ESCAPES '\\' would keep both backslashes; hex
         // text reads the same in every sql_mode.
         Dialect::Mysql if s.contains('\\') || s.contains('\0') => {
@@ -55,7 +77,9 @@ pub fn string_literal(s: &str, dialect: Dialect) -> String {
             format!("CONVERT(X'{hex}' USING utf8mb4)")
         }
         Dialect::Mysql => format!("'{}'", s.replace('\'', "''")),
-        Dialect::Clickhouse => format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'")),
+        Dialect::Clickhouse | Dialect::Hive => {
+            format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
+        }
     }
 }
 

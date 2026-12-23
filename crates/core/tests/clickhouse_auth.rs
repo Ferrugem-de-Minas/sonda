@@ -18,7 +18,9 @@ async fn server() -> (u16, Arc<Mutex<Vec<Option<String>>>>) {
     let seen = keys.clone();
     tokio::spawn(async move {
         loop {
-            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
             let seen = seen.clone();
             tokio::spawn(async move {
                 let mut buf = Vec::new();

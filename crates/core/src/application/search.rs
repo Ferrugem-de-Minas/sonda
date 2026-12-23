@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use crate::application::ports::Database;
 use crate::domain::sql::literal::string_literal;
-use crate::domain::sql::quote::quote_ident;
+use crate::domain::sql::quote::{qualified, quote_ident};
 use crate::domain::sql::split::Dialect;
 use crate::domain::transfer::{family, Family};
 
@@ -281,7 +281,11 @@ fn like_pattern(text: &str, escape: char) -> String {
 /// One `OR` of tests over the columns, and the columns it uses.
 pub fn condition(d: Dialect, columns: &[(String, String)], text: &str) -> (String, Vec<String>) {
     // MySQL's default escape depends on sql_mode, so it gets its own.
-    let escape = if d == Dialect::Mysql { '!' } else { '\\' };
+    let escape = if d == Dialect::Mysql || d.over_jdbc() {
+        '!'
+    } else {
+        '\\'
+    };
     let pat = string_literal(&like_pattern(text, escape), d);
     let number = as_number(text);
     let mut tests = vec![];
@@ -308,6 +312,22 @@ pub fn condition(d: Dialect, columns: &[(String, String)], text: &str) -> (Strin
                     Dialect::Sqlite => format!("{q} LIKE {pat} ESCAPE '\\'"),
                     Dialect::Clickhouse if native => format!("{q} ILIKE {pat}"),
                     Dialect::Clickhouse => format!("toString({q}) ILIKE {pat}"),
+                    // SQL Server ignores case by its usual collation, and
+                    // LOWER would leave its indexes unused.
+                    Dialect::Sqlserver if native => format!("{q} LIKE {pat} ESCAPE '!'"),
+                    Dialect::Sqlserver => {
+                        format!("CAST({q} AS nvarchar(max)) LIKE {pat} ESCAPE '!'")
+                    }
+                    Dialect::Oracle => format!("LOWER({q}) LIKE LOWER({pat}) ESCAPE '!'"),
+                    Dialect::Ansi | Dialect::Hive if native => {
+                        format!("LOWER({q}) LIKE LOWER({pat}) ESCAPE '!'")
+                    }
+                    Dialect::Ansi => {
+                        format!("LOWER(CAST({q} AS VARCHAR(4000))) LIKE LOWER({pat}) ESCAPE '!'")
+                    }
+                    Dialect::Hive => {
+                        format!("LOWER(CAST({q} AS STRING)) LIKE LOWER({pat}) ESCAPE '!'")
+                    }
                 })
             }
             _ => None,
@@ -359,12 +379,18 @@ pub async fn in_table(
         return hit;
     }
     let limit = limit.clamp(1, 100_000);
-    let sql = format!(
-        "SELECT count(*) FROM (SELECT 1 AS x FROM {}.{} WHERE {cond} LIMIT {}) s",
-        quote_ident(schema, d),
-        quote_ident(table, d),
-        limit + 1
-    );
+    let table = qualified(schema, table, d);
+    // Each database spells LIMIT its own way; over JDBC the driver stops the
+    // rows, and they are counted here.
+    let jdbc = d.over_jdbc();
+    let sql = if jdbc {
+        format!("SELECT 1 AS x FROM {table} WHERE {cond}")
+    } else {
+        format!(
+            "SELECT count(*) FROM (SELECT 1 AS x FROM {table} WHERE {cond} LIMIT {}) s",
+            limit + 1
+        )
+    };
     let mut conn = match pool.acquire().await {
         Ok(c) => c,
         Err(e) => {
@@ -372,9 +398,13 @@ pub async fn in_table(
             return hit;
         }
     };
-    match conn.fetch(&sql, 1).await {
+    match conn.fetch(&sql, if jdbc { limit + 1 } else { 1 }).await {
         Ok(rows) => {
-            let n = number_of(rows.first().and_then(|r| r.first()));
+            let n = if jdbc {
+                rows.len() as u64
+            } else {
+                number_of(rows.first().and_then(|r| r.first()))
+            };
             hit.capped = n > limit as u64;
             hit.count = n.min(limit as u64);
             hit.filter = cond;

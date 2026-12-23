@@ -1,0 +1,202 @@
+//! The JDBC drivers on this computer: the catalogue's, downloaded when first
+//! used, and those the user adds, listed in `drivers.json`.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, Context, Result};
+
+use super::download::{fetch, Progress};
+use crate::domain::jdbc::{catalogue, check, JdbcDriver};
+
+pub struct JdbcDrivers {
+    /// The list of drivers the user added.
+    list: PathBuf,
+    /// The downloaded JARs.
+    folder: PathBuf,
+    progress: Progress,
+    /// One download at a time, so two tabs don't fetch the same file.
+    busy: tokio::sync::Mutex<()>,
+}
+
+impl JdbcDrivers {
+    pub fn new(config: &Path, data: &Path, progress: Progress) -> Self {
+        Self {
+            list: config.join("drivers.json"),
+            folder: data.join("drivers"),
+            progress,
+            busy: Default::default(),
+        }
+    }
+
+    fn added(&self) -> Result<Vec<JdbcDriver>> {
+        match std::fs::read_to_string(&self.list) {
+            Ok(text) => serde_json::from_str(&text).with_context(|| {
+                crate::trf!(
+                    "Não consegui ler {}",
+                    "Couldn't read {}",
+                    self.list.display()
+                )
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn write(&self, list: &[JdbcDriver]) -> Result<()> {
+        if let Some(d) = self.list.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let tmp = self.list.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(list)?)?;
+        std::fs::rename(tmp, &self.list)?;
+        Ok(())
+    }
+
+    pub fn all(&self) -> Result<Vec<JdbcDriver>> {
+        let mut list = catalogue();
+        list.extend(self.added()?);
+        Ok(list)
+    }
+
+    pub fn get(&self, id: &str) -> Result<JdbcDriver> {
+        self.all()?.into_iter().find(|d| d.id == id).ok_or_else(|| {
+            anyhow!(
+                "{}",
+                crate::trf!(
+                    "O driver JDBC desta conexão ({id}) não está mais no Sonda. Edite a conexão e escolha outro.",
+                    "This connection's JDBC driver ({id}) is no longer in Sonda. Edit the connection and choose another."
+                )
+            )
+        })
+    }
+
+    pub fn save(&self, mut d: JdbcDriver) -> Result<JdbcDriver> {
+        check(&d).map_err(|e| anyhow!(e))?;
+        d.custom = true;
+        d.name = d.name.trim().to_string();
+        for f in &d.files {
+            if let Some(p) = &f.path {
+                if !Path::new(p).is_file() {
+                    return Err(anyhow!(
+                        "{}",
+                        crate::trf!("Não achei o arquivo {p}.", "The file {p} was not found.")
+                    ));
+                }
+            }
+        }
+        if catalogue().iter().any(|c| c.id == d.id) {
+            return Err(anyhow!(
+                "{}",
+                crate::trf!(
+                    "Os drivers do catálogo não mudam; adicione um seu.",
+                    "The catalogue's drivers don't change; add one of your own."
+                )
+            ));
+        }
+        let mut list = self.added()?;
+        if d.id.is_empty() {
+            d.id = uuid::Uuid::new_v4().to_string();
+        }
+        match list.iter_mut().find(|x| x.id == d.id) {
+            Some(old) => *old = d.clone(),
+            None => list.push(d.clone()),
+        }
+        self.write(&list)?;
+        Ok(d)
+    }
+
+    pub fn delete(&self, id: &str) -> Result<()> {
+        let mut list = self.added()?;
+        list.retain(|d| d.id != id);
+        self.write(&list)
+    }
+
+    fn paths(&self, d: &JdbcDriver) -> Vec<PathBuf> {
+        d.files
+            .iter()
+            .map(|f| match &f.path {
+                Some(p) => PathBuf::from(p),
+                None => self.folder.join(f.name()),
+            })
+            .collect()
+    }
+
+    pub fn installed(&self, d: &JdbcDriver) -> bool {
+        self.paths(d).iter().all(|p| p.is_file())
+    }
+
+    /// The driver's JARs, downloading those that aren't here yet.
+    pub async fn jars(&self, d: &JdbcDriver) -> Result<Vec<PathBuf>> {
+        let paths = self.paths(d);
+        if self.installed(d) {
+            return Ok(paths);
+        }
+        let _one = self.busy.lock().await;
+        let missing: Vec<_> = d
+            .files
+            .iter()
+            .zip(&paths)
+            .filter(|(_, p)| !p.is_file())
+            .collect();
+        let running = self
+            .progress
+            .start(&d.id, missing.iter().map(|(f, _)| f.size).sum());
+        for (f, path) in missing {
+            let Some(address) = f.address() else {
+                return Err(anyhow!(
+                    "{}",
+                    crate::trf!(
+                        "Não achei o arquivo {} do driver {}.",
+                        "The file {} of the driver {} was not found.",
+                        path.display(),
+                        d.name
+                    )
+                ));
+            };
+            fetch(&address, path, &f.sha256, &running).await?;
+        }
+        Ok(paths)
+    }
+
+    /// Removes the downloaded JARs of a driver.
+    pub fn remove_files(&self, d: &JdbcDriver) -> Result<()> {
+        for (f, p) in d.files.iter().zip(self.paths(d)) {
+            if f.path.is_none() && p.is_file() {
+                std::fs::remove_file(p)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::jdbc::DriverFile;
+
+    #[test]
+    fn added_drivers_are_kept_and_the_catalogue_is_not_touched() {
+        let dir = std::env::temp_dir().join(format!("sonda-drivers-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = JdbcDrivers::new(&dir, &dir, Progress::default());
+        let mut d = JdbcDriver {
+            name: "Meu banco".into(),
+            url: "jdbc:meu://{host}".into(),
+            files: vec![DriverFile {
+                path: Some(dir.join("x.jar").display().to_string()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(store.save(d.clone()).is_err(), "the file doesn't exist");
+        std::fs::write(dir.join("x.jar"), "x").unwrap();
+        let saved = store.save(d.clone()).unwrap();
+        assert!(saved.custom && store.installed(&saved));
+        assert_eq!(store.get(&saved.id).unwrap().name, "Meu banco");
+        d.id = "oracle".into();
+        assert!(store.save(d).is_err());
+        store.delete(&saved.id).unwrap();
+        assert!(store.get(&saved.id).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

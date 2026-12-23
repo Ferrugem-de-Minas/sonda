@@ -5,6 +5,7 @@
   import type { CsvPreview } from '../../api/generated/CsvPreview';
   import type { TransferResult } from '../../api/generated/TransferResult';
   import type { TableDetails } from '../../api/generated/TableDetails';
+  import { COLUMN_TYPES } from '../../lib/dialects.svelte';
   import Icon from '../../components/Icon.svelte';
 
   let { connId, schema, table }: { connId: string; schema: string; table: string | null } = $props();
@@ -245,6 +246,7 @@
     mysql: ['varchar(255)', 'text', 'longtext', 'bigint', 'int', 'decimal(12,2)', 'double', 'boolean', 'date', 'datetime(6)', 'json'],
     sqlite: ['TEXT', 'INTEGER', 'REAL', 'NUMERIC', 'BLOB'],
     clickhouse: ['String', 'Int64', 'Int32', 'Float64', 'Decimal(18, 2)', 'Bool', 'Date32', 'DateTime64(6)', 'UUID', 'LowCardinality(String)'],
+    ...COLUMN_TYPES,
   };
   const GUESS_LABEL: Record<string, string> = {
     integer: tr('inteiro', 'integer'),

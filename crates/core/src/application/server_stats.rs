@@ -519,6 +519,12 @@ pub async fn server_stats(pool: &dyn Database) -> Result<ServerStats> {
                 st.settings.push((text(r.first()), text(r.get(1))));
             }
         }
+        // Each of these has its own way to tell; what all of them have is
+        // the version.
+        Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
+            let info = pool.server_info().await?;
+            st.version = info.version;
+        }
         Dialect::Sqlite => {
             let r = rows(
                 &mut conn,

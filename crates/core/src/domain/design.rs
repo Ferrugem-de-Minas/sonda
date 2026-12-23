@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use crate::domain::model::{DbError, TableDetails};
 use crate::domain::sql::literal::literal;
-use crate::domain::sql::quote::quote_ident;
+use crate::domain::sql::quote::{qualified, quote_ident};
 use crate::domain::sql::split::Dialect;
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS, Default)]
@@ -140,7 +140,7 @@ impl Ctx {
             .join(", ")
     }
     fn qualified(&self, schema: &str, name: &str) -> String {
-        format!("{}.{}", self.q(schema), self.q(name))
+        qualified(schema, name, self.d)
     }
 }
 
@@ -256,6 +256,16 @@ fn check(design: &TableDesign, d: Dialect) -> Result<(), String> {
         )
         .into());
     }
+    if d == Dialect::Sqlserver
+        && (clean(&design.comment).is_some()
+            || design.columns.iter().any(|c| clean(&c.comment).is_some()))
+    {
+        return Err(crate::i18n::tr(
+            "O SQL Server não tem comentários de tabela ou coluna; use sp_addextendedproperty no editor SQL.",
+            "SQL Server has no table or column comments; use sp_addextendedproperty in the SQL editor.",
+        )
+        .into());
+    }
     if d == Dialect::Sqlite
         && design
             .comment
@@ -298,12 +308,17 @@ fn column_def(cx: &Ctx, c: &ColumnDesign, mysql_extra: Option<&str>) -> String {
         s.push(' ');
         s.push_str(&ty);
     }
+    // Oracle, H2 and others want the default before NOT NULL.
+    let default_first = cx.d.over_jdbc();
+    let default = clean(&c.default).map(|def| format!(" DEFAULT {def}"));
+    if let Some(def) = default.as_deref().filter(|_| default_first) {
+        s.push_str(def);
+    }
     if cx.d != Dialect::Clickhouse && !c.nullable {
         s.push_str(" NOT NULL");
     }
-    if let Some(def) = clean(&c.default) {
-        s.push_str(" DEFAULT ");
-        s.push_str(&def);
+    if let Some(def) = default.as_deref().filter(|_| !default_first) {
+        s.push_str(def);
     }
     if let Some(extra) = mysql_extra {
         s.push(' ');
@@ -369,13 +384,27 @@ fn create_index(cx: &Ctx, schema: &str, i: &IndexDesign) -> String {
             cx.q(&cx.name),
             cx.list(&i.columns)
         ),
+        Dialect::Oracle => format!(
+            "CREATE {unique}INDEX {} ON {} ({})",
+            cx.qualified(schema, &name),
+            cx.table,
+            cx.list(&i.columns)
+        ),
+        Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => format!(
+            "CREATE {unique}INDEX {} ON {} ({})",
+            cx.q(&name),
+            cx.table,
+            cx.list(&i.columns)
+        ),
         Dialect::Clickhouse => String::new(),
     }
 }
 
 fn drop_index(cx: &Ctx, schema: &str, name: &str) -> String {
     match cx.d {
-        Dialect::Postgres | Dialect::Sqlite => format!("DROP INDEX {}", cx.qualified(schema, name)),
+        Dialect::Postgres | Dialect::Sqlite | Dialect::Oracle | Dialect::Ansi | Dialect::Hive => {
+            format!("DROP INDEX {}", cx.qualified(schema, name))
+        }
         _ => format!("DROP INDEX {} ON {}", cx.q(name), cx.table),
     }
 }
@@ -386,11 +415,7 @@ pub fn create(design: &TableDesign, d: Dialect) -> Result<Plan, String> {
     let name = design.name.trim().to_string();
     let cx = Ctx {
         d,
-        table: format!(
-            "{}.{}",
-            quote_ident(&design.schema, d),
-            quote_ident(&name, d)
-        ),
+        table: qualified(&design.schema, &name, d),
         name: name.clone(),
     };
     Ok(Plan {
@@ -434,7 +459,7 @@ fn create_statements(cx: &Ctx, design: &TableDesign, target: &str) -> Vec<String
             out.push(create_index(cx, &design.schema, i));
         }
     }
-    if d == Dialect::Postgres {
+    if comments_apart(d) {
         if let Some(cm) = clean(&design.comment) {
             out.push(format!("COMMENT ON TABLE {} IS {}", cx.table, text(&cm, d)));
         }
@@ -452,6 +477,26 @@ fn create_statements(cx: &Ctx, design: &TableDesign, target: &str) -> Vec<String
     out
 }
 
+/// Comments are written with `COMMENT ON`.
+fn comments_apart(d: Dialect) -> bool {
+    matches!(d, Dialect::Postgres | Dialect::Oracle | Dialect::Ansi)
+}
+
+/// Removes a column's default in SQL Server, where it is a constraint with a
+/// name the server may have made up.
+fn drop_default(cx: &Ctx, column: &str) -> String {
+    let lit = |s: &str| format!("N'{}'", s.replace('\'', "''"));
+    format!(
+        "DECLARE @name sysname = (SELECT d.name FROM sys.default_constraints d \
+         JOIN sys.columns c ON c.object_id = d.parent_object_id AND c.column_id = d.parent_column_id \
+         WHERE d.parent_object_id = OBJECT_ID({}) AND c.name = {}); \
+         IF @name IS NOT NULL EXEC({} + QUOTENAME(@name))",
+        lit(&cx.table),
+        lit(column),
+        lit(&format!("ALTER TABLE {} DROP CONSTRAINT ", cx.table)),
+    )
+}
+
 fn same(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
@@ -467,7 +512,7 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
     let name = current.name.clone();
     let cx = Ctx {
         d,
-        table: format!("{}.{}", quote_ident(schema, d), quote_ident(&name, d)),
+        table: qualified(schema, &name, d),
         name: name.clone(),
     };
     for c in &design.columns {
@@ -632,7 +677,7 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
     let comment_changed = !same_opt(&design.comment, &current.comment);
 
     for n in &dropped_idx {
-        if constraint_names.contains(n) && d == Dialect::Postgres {
+        if constraint_names.contains(n) && d != Dialect::Mysql && d != Dialect::Sqlite {
             return Err(crate::trf!(
                 "O índice {n} pertence a uma restrição; exclua a restrição no editor SQL.",
                 "The index {n} belongs to a constraint; drop the constraint in the SQL editor."
@@ -711,8 +756,13 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
         match &c.original {
             None => {
                 let def = column_def(&cx, c, None);
-                out.push(alter(format!("ADD COLUMN {def}")));
-                if d == Dialect::Postgres {
+                out.push(alter(match d {
+                    Dialect::Oracle => format!("ADD ({def})"),
+                    Dialect::Sqlserver => format!("ADD {def}"),
+                    Dialect::Hive => format!("ADD COLUMNS ({def})"),
+                    _ => format!("ADD COLUMN {def}"),
+                }));
+                if comments_apart(d) {
                     if let Some(cm) = clean(&c.comment) {
                         out.push(format!(
                             "COMMENT ON COLUMN {}.{} IS {}",
@@ -738,7 +788,13 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
                     }
                     continue;
                 }
-                if is_renamed {
+                if is_renamed && d == Dialect::Sqlserver {
+                    out.push(format!(
+                        "EXEC sp_rename {}, {}, 'COLUMN'",
+                        text(&format!("{}.{}", cx.table, cx.q(old)), d),
+                        text(new_name, d)
+                    ));
+                } else if is_renamed {
                     out.push(alter(format!(
                         "RENAME COLUMN {} TO {}",
                         cx.q(old),
@@ -792,6 +848,81 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
                             )));
                         }
                     }
+                    Dialect::Sqlserver => {
+                        let retyped = !same(&c.data_type, &o.data_type) || c.nullable != o.nullable;
+                        let defaults = !same_opt(&c.default, &o.default);
+                        // A column with a default can't change its type.
+                        if (defaults || retyped) && clean(&o.default).is_some() {
+                            out.push(drop_default(&cx, new_name));
+                        }
+                        if retyped {
+                            let null = if c.nullable { "NULL" } else { "NOT NULL" };
+                            out.push(alter(format!(
+                                "ALTER COLUMN {col} {} {null}",
+                                c.data_type.trim()
+                            )));
+                        }
+                        if let Some(def) = clean(&c.default).filter(|_| defaults || retyped) {
+                            out.push(alter(format!("ADD DEFAULT {def} FOR {col}")));
+                        }
+                    }
+                    Dialect::Oracle => {
+                        let mut what = String::new();
+                        if !same(&c.data_type, &o.data_type) {
+                            what.push_str(&format!(" {}", c.data_type.trim()));
+                        }
+                        if !same_opt(&c.default, &o.default) {
+                            let def = clean(&c.default).unwrap_or("NULL".into());
+                            what.push_str(&format!(" DEFAULT {def}"));
+                        }
+                        if c.nullable != o.nullable {
+                            what.push_str(if c.nullable { " NULL" } else { " NOT NULL" });
+                        }
+                        if !what.is_empty() {
+                            out.push(alter(format!("MODIFY ({col}{what})")));
+                        }
+                        if !same_opt(&c.comment, &o.comment) {
+                            // Oracle removes a comment with an empty one.
+                            out.push(format!(
+                                "COMMENT ON COLUMN {}.{col} IS {}",
+                                cx.table,
+                                text(&clean(&c.comment).unwrap_or_default(), d)
+                            ));
+                        }
+                    }
+                    Dialect::Ansi => {
+                        if !same(&c.data_type, &o.data_type) {
+                            out.push(alter(format!(
+                                "ALTER COLUMN {col} SET DATA TYPE {}",
+                                c.data_type.trim()
+                            )));
+                        }
+                        if c.nullable != o.nullable {
+                            let what = if c.nullable { "DROP" } else { "SET" };
+                            out.push(alter(format!("ALTER COLUMN {col} {what} NOT NULL")));
+                        }
+                        if !same_opt(&c.default, &o.default) {
+                            out.push(alter(match clean(&c.default) {
+                                Some(def) => format!("ALTER COLUMN {col} SET DEFAULT {def}"),
+                                None => format!("ALTER COLUMN {col} DROP DEFAULT"),
+                            }));
+                        }
+                        if !same_opt(&c.comment, &o.comment) {
+                            out.push(format!(
+                                "COMMENT ON COLUMN {}.{col} IS {}",
+                                cx.table,
+                                text(&clean(&c.comment).unwrap_or_default(), d)
+                            ));
+                        }
+                    }
+                    Dialect::Hive => {
+                        if !same(&c.data_type, &o.data_type) {
+                            out.push(alter(format!(
+                                "CHANGE COLUMN {col} {col} {}",
+                                c.data_type.trim()
+                            )));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -826,13 +957,28 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
                 "MODIFY COMMENT {}",
                 text(&cm.unwrap_or_default(), d)
             ))),
-            Dialect::Sqlite => {}
+            Dialect::Oracle | Dialect::Ansi => out.push(format!(
+                "COMMENT ON TABLE {} IS {}",
+                cx.table,
+                text(&cm.unwrap_or_default(), d)
+            )),
+            Dialect::Hive => out.push(alter(format!(
+                "SET TBLPROPERTIES ('comment' = {})",
+                text(&cm.unwrap_or_default(), d)
+            ))),
+            Dialect::Sqlite | Dialect::Sqlserver => {}
         }
     }
     if table_renamed {
         let to = design.name.trim();
         out.push(match d {
-            Dialect::Postgres | Dialect::Sqlite => alter(format!("RENAME TO {}", cx.q(to))),
+            Dialect::Postgres | Dialect::Sqlite | Dialect::Oracle | Dialect::Ansi => {
+                alter(format!("RENAME TO {}", cx.q(to)))
+            }
+            Dialect::Hive => alter(format!("RENAME TO {}", cx.qualified(schema, to))),
+            Dialect::Sqlserver => {
+                format!("EXEC sp_rename {}, {}", text(&cx.table, d), text(to, d))
+            }
             _ => format!("RENAME TABLE {} TO {}", cx.table, cx.qualified(schema, to)),
         });
     }

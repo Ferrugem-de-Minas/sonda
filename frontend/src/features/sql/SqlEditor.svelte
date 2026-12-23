@@ -4,7 +4,7 @@
   import { EditorState, Compartment, StateEffect, StateField, Prec, RangeSetBuilder } from '@codemirror/state';
   import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, drawSelection, Decoration, ViewPlugin, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view';
   import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from '@codemirror/commands';
-  import { sql, PostgreSQL, MySQL, SQLite, SQLDialect } from '@codemirror/lang-sql';
+  import { sql, PostgreSQL, MySQL, SQLite, MSSQL, PLSQL, StandardSQL, SQLDialect } from '@codemirror/lang-sql';
   import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, snippetCompletion, type CompletionContext } from '@codemirror/autocomplete';
   import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
   import { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput } from '@codemirror/language';
@@ -237,8 +237,11 @@
     unquotedBitLiterals: false,
   });
 
+  // Hive, Spark, BigQuery and others with names between backticks.
+  const Hive = SQLDialect.define({ ...StandardSQL.spec, identifierQuotes: '`', doubleQuotedStrings: true });
+
   function langExt() {
-    const d = dialect === 'mysql' ? MySQL : dialect === 'sqlite' ? SQLite : dialect === 'clickhouse' ? ClickHouse : PostgreSQL;
+    const d = { mysql: MySQL, sqlite: SQLite, clickhouse: ClickHouse, postgres: PostgreSQL, oracle: PLSQL, sqlserver: MSSQL, ansi: StandardSQL, hive: Hive }[dialect];
     return sql({ dialect: d, schema: completion, defaultSchema, upperCaseKeywords: true });
   }
 

@@ -45,6 +45,15 @@ impl Service {
                     passphrase: None,
                     ..s
                 }),
+                jdbc: c.jdbc.clone().map(|mut j| {
+                    // The names show which ones are set; the values don't leave.
+                    for (name, value) in j.properties.iter_mut() {
+                        if crate::domain::jdbc::secret_property(name) {
+                            value.clear();
+                        }
+                    }
+                    j
+                }),
                 ..c.clone()
             },
             has_password,
@@ -79,32 +88,116 @@ impl Service {
         }
     }
 
+    /// The same for the secrets among the settings of a JDBC driver.
+    pub(super) fn fill_jdbc_secrets(
+        &self,
+        cfg: &mut ConnectionConfig,
+        saved: Option<&ConnectionConfig>,
+    ) {
+        let Some(jdbc) = cfg.jdbc.as_mut() else {
+            return;
+        };
+        let typed = self
+            .typed_jdbc
+            .lock()
+            .unwrap()
+            .get(&cfg.id)
+            .cloned()
+            .unwrap_or_default();
+        let saved = saved.and_then(|c| c.jdbc.as_ref());
+        for (name, value) in jdbc.properties.iter_mut() {
+            if value.is_empty() && crate::domain::jdbc::secret_property(name) {
+                *value = saved
+                    .and_then(|s| s.properties.get(name))
+                    .filter(|v| !v.is_empty())
+                    .or_else(|| typed.get(name))
+                    .cloned()
+                    .unwrap_or_default();
+            }
+        }
+    }
+
     /// Connects, through the SSH tunnel when the connection has one. The
     /// server key seen the first time is saved with the connection, so a
     /// later change is refused.
     pub(super) async fn connect(
         &self,
         cfg: &ConnectionConfig,
-    ) -> Result<(Pool, Option<tunnel::Tunnel>)> {
+    ) -> Result<(Pool, Vec<tunnel::Tunnel>)> {
+        if cfg.jdbc.is_some() {
+            return self.connect_jdbc(cfg).await;
+        }
+        let tunnel = self.tunnel(cfg).await?;
+        let pool = match &tunnel {
+            Some(t) => db::connect(&tunnel::through(cfg, t.local_port)).await?,
+            None => db::connect(cfg).await?,
+        };
+        Ok((pool, tunnel.into_iter().collect()))
+    }
+
+    /// Opens the SSH tunnel of a connection that has one.
+    pub(super) async fn tunnel(&self, cfg: &ConnectionConfig) -> Result<Option<tunnel::Tunnel>> {
         let ssh = cfg
             .ssh
             .as_ref()
             .filter(|s| !s.host.trim().is_empty() && cfg.driver != Dialect::Sqlite);
         let Some(ssh) = ssh else {
-            return Ok((db::connect(cfg).await?, None));
+            return Ok(None);
         };
         let tunnel = tunnel::open(ssh, cfg).await?;
-        let pool = db::connect(&tunnel::through(cfg, tunnel.local_port)).await?;
-        if ssh.host_key.as_deref().unwrap_or("").is_empty() && !tunnel.host_key.is_empty() {
+        let unknown = |k: &Option<String>| k.as_deref().unwrap_or("").is_empty();
+        let new_jump = ssh.jump.as_ref().is_some_and(|j| unknown(&j.host_key));
+        if unknown(&ssh.host_key) && !tunnel.host_key.is_empty() || new_jump {
             let mut list = self.load();
             if let Some(saved) = list.iter_mut().find(|c| c.id == cfg.id) {
                 if let Some(s) = saved.ssh.as_mut().filter(|s| s.host == ssh.host) {
                     s.host_key = Some(tunnel.host_key.clone());
+                    if let Some(j) = s.jump.as_mut() {
+                        j.host_key = tunnel.jump_key.clone();
+                    }
                     self.save_all(&list)?;
                 }
             }
         }
-        Ok((pool, Some(tunnel)))
+        Ok(Some(tunnel))
+    }
+
+    // ------------------------------------------------------------ DBeaver
+
+    /// The connections DBeaver has on this computer.
+    pub(super) fn dbeaver_connections(&self, folder: Option<&str>) -> Result<Vec<FoundConnection>> {
+        let drivers = self.drivers.all()?;
+        let mut out: Vec<FoundConnection> = vec![];
+        for w in crate::infrastructure::dbeaver::workspaces(folder)? {
+            for f in crate::domain::dbeaver::read(&w.sources, w.credentials.as_ref(), &drivers)? {
+                if !out.iter().any(|o| o.id == f.id) {
+                    out.push(f);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub(super) fn import_dbeaver(&self, a: &ImportDbeaverArg) -> Result<Vec<SavedConnection>> {
+        let found = self.dbeaver_connections(a.folder.as_deref())?;
+        let mut out = vec![];
+        for f in found.into_iter().filter(|f| a.ids.contains(&f.id)) {
+            let Some(mut cfg) = f.config else { continue };
+            if !a.passwords {
+                cfg.password = None;
+                cfg.save_password = false;
+                if let Some(ssh) = cfg.ssh.as_mut() {
+                    ssh.password = None;
+                    ssh.passphrase = None;
+                }
+                if let Some(jdbc) = cfg.jdbc.as_mut() {
+                    jdbc.properties
+                        .retain(|name, _| !crate::domain::jdbc::secret_property(name));
+                }
+            }
+            out.push(self.save_connection(cfg)?);
+        }
+        Ok(out)
     }
 
     // ------------------------------------------------------------ pools
@@ -137,15 +230,16 @@ impl Service {
             cfg.password = self.typed_passwords.lock().unwrap().get(id).cloned();
         }
         self.fill_ssh_secrets(&mut cfg, None);
+        self.fill_jdbc_secrets(&mut cfg, None);
         self.close(id).await;
-        let (pool, tunnel) = self.connect(&cfg).await?;
+        let (pool, tunnels) = self.connect(&cfg).await?;
         let info = pool.server_info().await?;
         self.open.lock().await.insert(
             id.to_string(),
             Arc::new(Open {
                 pool,
                 config: cfg,
-                _tunnel: tunnel,
+                _tunnels: tunnels,
             }),
         );
         Ok(info)
@@ -222,11 +316,18 @@ impl Service {
                 });
         }
         self.fill_ssh_secrets(&mut cfg, previous.as_ref());
+        self.fill_jdbc_secrets(&mut cfg, previous.as_ref());
         // A key learned for one SSH server says nothing about another.
         let before = previous.as_ref().and_then(|p| p.ssh.as_ref());
         if let Some(ssh) = cfg.ssh.as_mut() {
             if before.is_none_or(|b| b.host != ssh.host || b.port != ssh.port) {
                 ssh.host_key = None;
+            }
+            let old = before.and_then(|b| b.jump.as_ref());
+            if let Some(j) = ssh.jump.as_mut() {
+                if old.is_none_or(|b| b.host != j.host || b.port != j.port) {
+                    j.host_key = None;
+                }
             }
         }
         if !cfg.save_password {
@@ -235,6 +336,15 @@ impl Service {
                     .lock()
                     .unwrap()
                     .insert(cfg.id.clone(), p);
+            }
+            let mut copy = cfg.clone();
+            let secrets = vault::Secrets::take(&mut copy).jdbc;
+            if !secrets.is_empty() {
+                cfg.jdbc = copy.jdbc;
+                self.typed_jdbc
+                    .lock()
+                    .unwrap()
+                    .insert(cfg.id.clone(), secrets);
             }
             if let Some(ssh) = cfg.ssh.as_mut() {
                 let secrets = SshSecrets {
@@ -268,7 +378,8 @@ impl Service {
         }
         let saved = self.find(&cfg.id).ok();
         self.fill_ssh_secrets(&mut cfg, saved.as_ref());
-        let (pool, _tunnel) = self.connect(&cfg).await?;
+        self.fill_jdbc_secrets(&mut cfg, saved.as_ref());
+        let (pool, _tunnels) = self.connect(&cfg).await?;
         let info = pool.server_info().await;
         pool.close().await;
         info

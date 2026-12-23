@@ -55,6 +55,17 @@ pub struct Privilege {
     pub grantable: bool,
 }
 
+/// Accounts are managed in SQL in the databases reached through JDBC.
+fn unsupported() -> anyhow::Error {
+    anyhow!(
+        "{}",
+        crate::trf!(
+            "O Sonda não administra os usuários deste banco; use os comandos dele no editor SQL.",
+            "Sonda doesn't manage this database's users; use its own statements in the SQL editor."
+        )
+    )
+}
+
 pub async fn users(pool: &dyn Database) -> Result<UserList> {
     let d = pool.dialect();
     let mut conn = pool.acquire().await?;
@@ -259,6 +270,9 @@ pub async fn users(pool: &dyn Database) -> Result<UserList> {
                 }
             }
         }
+        Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
+            return Err(unsupported())
+        }
         Dialect::Sqlite => {
             out.note = Some(
                 crate::i18n::tr(
@@ -412,6 +426,9 @@ pub async fn privileges(
             }
         }
         Dialect::Sqlite => {}
+        Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
+            return Err(unsupported())
+        }
     }
     Ok(out)
 }
@@ -620,6 +637,9 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
                         }
                     }
                 }
+                Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
+                    return Err(unsupported())
+                }
                 Dialect::Sqlite => {
                     return Err(anyhow!(
                         "{}",
@@ -657,6 +677,9 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
                     ),
                     format!("ALTER USER {w} IDENTIFIED WITH sha256_password BY {HIDDEN}"),
                 ),
+                Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
+                    return Err(unsupported())
+                }
                 Dialect::Sqlite => {
                     return Err(anyhow!(
                         "{}",
@@ -673,6 +696,9 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
             let s = match d {
                 Dialect::Postgres => format!("DROP ROLE {w}"),
                 Dialect::Mysql | Dialect::Clickhouse => format!("DROP USER {w}"),
+                Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
+                    return Err(unsupported())
+                }
                 Dialect::Sqlite => {
                     return Err(anyhow!(
                         "{}",

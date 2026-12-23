@@ -78,9 +78,30 @@ const WRITE_KEYWORDS: &[&str] = &[
     "OPTIMIZE", "SYSTEM", "KILL", "EXCHANGE", "UNDROP", "MOVE", "BACKUP", "RESTORE",
 ];
 
+fn words(stmt: &str, dialect: Dialect) -> Vec<String> {
+    split::strip_comments(stmt, dialect)
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 pub fn is_write(stmt: &str, dialect: Dialect) -> bool {
     let kw = split::leading_keyword(stmt, dialect);
     if WRITE_KEYWORDS.contains(&kw.as_str()) {
+        return true;
+    }
+    // Procedural code can do anything.
+    if dialect.over_jdbc()
+        && (matches!(
+            kw.as_str(),
+            "EXEC" | "EXECUTE" | "DECLARE" | "IF" | "WHILE" | "UPSERT" | "MSCK"
+        ) || (kw == "BEGIN" && transaction_control(stmt, dialect).is_none())
+            || (dialect == Dialect::Sqlserver
+                && matches!(kw.as_str(), "SELECT" | "WITH")
+                && words(stmt, dialect).iter().any(|w| w == "into")))
+    {
         return true;
     }
     if kw == "WITH" {
@@ -136,15 +157,17 @@ pub fn transaction_control(stmt: &str, dialect: Dialect) -> Option<bool> {
         .split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|w| !w.is_empty());
     match (words.next()?, words.next()) {
+        ("BEGIN", None) if dialect == Dialect::Oracle => None,
         (
             "BEGIN",
             None
             | Some(
-                "TRANSACTION" | "WORK" | "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE" | "ISOLATION"
-                | "READ",
+                "TRANSACTION" | "TRAN" | "WORK" | "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE"
+                | "ISOLATION" | "READ",
             ),
         ) => Some(true),
         ("START", Some("TRANSACTION")) => Some(true),
+        ("END", _) if dialect.over_jdbc() => None,
         ("COMMIT" | "END" | "ABORT", _) => Some(false),
         // ROLLBACK TO SAVEPOINT keeps the transaction open.
         ("ROLLBACK", Some("TO")) => None,

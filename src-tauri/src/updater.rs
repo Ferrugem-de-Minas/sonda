@@ -26,7 +26,11 @@ struct Pending(Mutex<Option<Ready>>);
 
 impl Pending {
     fn version(&self) -> Option<String> {
-        self.0.lock().unwrap().as_ref().map(|r| r.update.version.clone())
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|r| r.update.version.clone())
     }
 }
 
@@ -74,9 +78,15 @@ fn ask_restart(app: &AppHandle, version: &str) {
     let name = app.package_info().name.clone();
     let handle = app.clone();
     app.dialog()
-        .message(sonda_core::trf!("A versão {version} está pronta. Reiniciar o {name} agora para atualizar?", "Version {version} is ready. Restart {name} now to update?"))
+        .message(sonda_core::trf!(
+            "A versão {version} está pronta. Reiniciar o {name} agora para atualizar?",
+            "Version {version} is ready. Restart {name} now to update?"
+        ))
         .title(sonda_core::trf!("Atualização do {name}", "{name} update"))
-        .buttons(MessageDialogButtons::OkCancelCustom(sonda_core::i18n::tr("Reiniciar agora", "Restart now").into(), sonda_core::i18n::tr("Depois", "Later").into()))
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            sonda_core::i18n::tr("Reiniciar agora", "Restart now").into(),
+            sonda_core::i18n::tr("Depois", "Later").into(),
+        ))
         .show(move |restart| {
             if restart && install(&handle, true) {
                 handle.restart();
@@ -90,7 +100,11 @@ fn install(app: &AppHandle, reopen: bool) -> bool {
     let Some(ready) = app.state::<Pending>().0.lock().unwrap().take() else {
         return false;
     };
-    match ready.update.restart_after_install(reopen).install(&ready.bytes) {
+    match ready
+        .update
+        .restart_after_install(reopen)
+        .install(&ready.bytes)
+    {
         Ok(()) => true,
         Err(e) => {
             eprintln!("atualização: não foi possível instalar: {e}");

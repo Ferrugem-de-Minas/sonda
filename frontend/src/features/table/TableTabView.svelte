@@ -3,6 +3,7 @@
   import { app, editCount, formatBytes, formatCount, noEdits, quoteIdent, type TableTab } from '../../state/app.svelte';
   import { rpc, FORMATS } from '../../api';
   import { sqlLiteral, type SelectionStats } from '../../lib/format';
+  import { CODE_KINDS, qualified } from '../../lib/dialects.svelte';
   import type { Cell } from '../../api/types';
   import type { RowChange } from '../../api/generated/RowChange';
   import type { CellValue } from '../../api/generated/CellValue';
@@ -15,18 +16,23 @@
 
   const conn = $derived(app.conn(tab.connId));
   const d = $derived(tab.details);
-  const isRoutine = $derived(['function', 'procedure', 'trigger', 'sequence', 'event', 'extension'].includes(tab.objKind));
+  const isRoutine = $derived(CODE_KINDS.includes(tab.objKind));
   const KIND: Record<string, string> = {
     table: tr('Tabela', 'Table'),
     partitioned: tr('Tabela particionada', 'Partitioned table'),
     view: 'View',
-    matview: 'View materializada',
+    matview: tr('View materializada', 'Materialized view'),
     dictionary: tr('Dicionário', 'Dictionary'),
     foreign: tr('Tabela estrangeira', 'Foreign table'),
     function: tr('Função', 'Function'),
     procedure: tr('Procedimento', 'Procedure'),
     sequence: tr('Sequência', 'Sequence'),
     trigger: 'Trigger',
+    package: tr('Pacote', 'Package'),
+    synonym: tr('Sinônimo', 'Synonym'),
+    type: tr('Tipo', 'Type'),
+    event: tr('Evento agendado', 'Scheduled event'),
+    extension: tr('Extensão', 'Extension'),
     system: tr('Tabela do sistema', 'System table'),
   };
 
@@ -101,7 +107,7 @@
   // ------------------------------------------------------------ editing
 
   const dialect = $derived(conn?.driver ?? 'postgres');
-  const quoted = $derived(`${quoteIdent(tab.schema, dialect)}.${quoteIdent(tab.name, dialect)}`);
+  const quoted = $derived(qualified(tab.schema, tab.name, dialect));
   const base = $derived(tab.data && !tab.data.error ? tab.data.rows : []);
   const cols = $derived(tab.data?.columns ?? []);
   const pending = $derived(editCount(tab.edits));
@@ -251,7 +257,7 @@
         return;
       }
       if (r.saved) {
-        app.notify(`${pending} ${pending === 1 ? tr('alteração salva', 'change saved') : tr('alterações salvas', 'changes saved')} em ${tab.name}`, 'ok');
+        app.notify(`${pending} ${pending === 1 ? tr('alteração salva', 'change saved') : tr('alterações salvas', 'changes saved')} ${tr('em', 'in')} ${tab.name}`, 'ok');
         await app.reloadTableData(tab);
       } else if (r.error) {
         app.notify(r.error.message, 'error');
@@ -421,10 +427,10 @@
           {#if pending}
             <span class="pending"><b>{pending}</b> {pending === 1 ? tr('alteração pendente', 'pending change') : tr('alterações pendentes', 'pending changes')}</span>
             <button class="btn sm primary" onclick={() => save()} disabled={saving}><Icon name="save" size={13} />{tr('Salvar', 'Save')}</button>
-            <button class="btn sm" onclick={() => save(true)} disabled={saving}><Icon name="sql" size={13} />Ver SQL</button>
+            <button class="btn sm" onclick={() => save(true)} disabled={saving}><Icon name="sql" size={13} />{tr('Ver SQL', 'View SQL')}</button>
             <button class="btn sm ghost" onclick={discard} disabled={saving}><Icon name="undo" size={13} />{tr('Descartar', 'Discard')}</button>
           {:else}
-            <span><b>{tab.data.rows.length.toLocaleString(locale)}</b> {tab.data.rows.length === 1 ? tr('carregada', 'loaded') : tr('carregadas', 'loaded')}{d?.rowEstimate != null ? ` de ~${formatCount(d.rowEstimate)}` : ''}</span>
+            <span><b>{tab.data.rows.length.toLocaleString(locale)}</b> {tab.data.rows.length === 1 ? tr('carregada', 'loaded') : tr('carregadas', 'loaded')}{d?.rowEstimate != null ? ` ${tr('de', 'of')} ~${formatCount(d.rowEstimate)}` : ''}</span>
             <span class="muted">{tab.data.durationMs < 1 ? '<1 ms' : `${Math.round(tab.data.durationMs)} ms`}</span>
             {#if tab.data.truncated}<button class="btn sm ghost" onclick={more} disabled={tab.loading}>{tr('Carregar mais', 'Load more')}</button>{/if}
             {#if tab.where || tab.sort}<button class="btn sm ghost" onclick={clearFilter}><Icon name="close" size={12} />{tab.where ? (tab.sort ? tr('Limpar filtro e ordem', 'Clear filter and order') : tr('Limpar filtro', 'Clear filter')) : tr('Limpar ordem', 'Clear order')}</button>{/if}
@@ -434,7 +440,7 @@
           {#if editable}
             <button class="btn sm ghost" onclick={addRow} title={tr('Nova linha', 'New row')}><Icon name="plus" size={13} />{tr('Linha', 'Row')}</button>
           {:else if readOnlyReason}
-            <span class="muted ro" title={readOnlyReason}><Icon name="lock" size={12} />somente leitura</span>
+            <span class="muted ro" title={readOnlyReason}><Icon name="lock" size={12} />{tr('somente leitura', 'read-only')}</span>
           {/if}
           {#if editable && keyInfo.weak && pending}
             <span class="weak" title={tr('Sem chave primária, cada linha é achada por todas as colunas.', 'Without a primary key, each row is matched by all its columns.')}><Icon name="warn" size={12} />{tr('sem chave', 'no key')}</span>

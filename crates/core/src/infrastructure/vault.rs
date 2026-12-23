@@ -6,11 +6,12 @@
 //! connection id, holding its database password and SSH secrets as JSON.
 //! The connections file then keeps no secret at all.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::domain::jdbc::secret_property;
 use crate::domain::model::ConnectionConfig;
 
 const SERVICE: &str = "sonda";
@@ -25,12 +26,18 @@ pub struct Secrets {
     pub ssh_password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_passphrase: Option<String>,
+    /// Settings of a JDBC driver that hold a secret, such as a token.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub jdbc: BTreeMap<String, String>,
 }
 
 impl Secrets {
     pub fn is_empty(&self) -> bool {
         let none = |s: &Option<String>| s.as_deref().is_none_or(str::is_empty);
-        none(&self.password) && none(&self.ssh_password) && none(&self.ssh_passphrase)
+        none(&self.password)
+            && none(&self.ssh_password)
+            && none(&self.ssh_passphrase)
+            && self.jdbc.is_empty()
     }
 
     /// Moves the secrets out of a connection, leaving it with none.
@@ -43,6 +50,18 @@ impl Secrets {
         if let Some(ssh) = c.ssh.as_mut() {
             out.ssh_password = keep(ssh.password.take());
             out.ssh_passphrase = keep(ssh.passphrase.take());
+        }
+        if let Some(jdbc) = c.jdbc.as_mut() {
+            // The name stays, so the connection still shows the setting.
+            for (name, value) in jdbc
+                .properties
+                .iter_mut()
+                .filter(|(n, _)| secret_property(n))
+            {
+                if !value.is_empty() {
+                    out.jdbc.insert(name.clone(), std::mem::take(value));
+                }
+            }
         }
         out
     }
@@ -59,6 +78,14 @@ impl Secrets {
             }
             if empty(&ssh.passphrase) {
                 ssh.passphrase = self.ssh_passphrase;
+            }
+        }
+        if let Some(jdbc) = c.jdbc.as_mut() {
+            for (name, value) in self.jdbc {
+                match jdbc.properties.get_mut(&name) {
+                    Some(v) if v.is_empty() => *v = value,
+                    _ => {}
+                }
             }
         }
     }

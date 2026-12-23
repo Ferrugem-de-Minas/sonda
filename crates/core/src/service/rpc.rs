@@ -57,6 +57,36 @@ rpc_methods! {
     "listConnections" => |s, _a: NoArgs| -> Vec<SavedConnection> {
         s.load().iter().map(Service::public).collect()
     }
+    "jdbcStatus" => |s, _a: NoArgs| -> jdbc::JdbcStatus {
+        s.jdbc_status().await?
+    }
+    "installDriver" => |s, a: IdArg| -> () {
+        s.install_driver(&a.id).await?
+    }
+    "downloadProgress" => |s, a: IdArg| -> Option<jdbc::DownloadProgress> {
+        s.download_progress(&a.id)
+    }
+    "saveDriver" => |s, d: crate::domain::jdbc::JdbcDriver| -> crate::domain::jdbc::JdbcDriver {
+        s.drivers.save(d)?
+    }
+    "deleteDriver" => |s, a: IdArg| -> () {
+        s.drivers.delete(&a.id)?
+    }
+    "removeDriverFiles" => |s, a: IdArg| -> () {
+        s.drivers.remove_files(&s.drivers.get(&a.id)?)?
+    }
+    "dbeaverConnections" => |s, a: DbeaverArg| -> Vec<FoundConnection> {
+        s.dbeaver_connections(a.folder.as_deref())?
+    }
+    "importDbeaver" => |s, a: ImportDbeaverArg| -> Vec<SavedConnection> {
+        s.import_dbeaver(&a)?
+    }
+    "driverClasses" => |s, a: DriverClassesArg| -> Vec<String> {
+        s.driver_classes(&a.jars).await?
+    }
+    "driverProperties" => |s, a: IdArg| -> Vec<jdbc::DriverProperty> {
+        s.driver_properties(&a.id).await?
+    }
     "secretStorage" => |s, _a: NoArgs| -> SecretStorage {
         s.secret_storage()
     }

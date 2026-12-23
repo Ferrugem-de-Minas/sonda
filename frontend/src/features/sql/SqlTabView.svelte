@@ -4,6 +4,7 @@
   import { FORMATS } from '../../api';
   import type { SelectionStats } from '../../lib/format';
   import type { ResultSet } from '../../api/types';
+  import { canAnalyze, FORMATTER } from '../../lib/dialects.svelte';
   import SqlEditor from './SqlEditor.svelte';
   import Grid from '../../components/Grid.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -84,7 +85,7 @@
 
   function errorText(r: ResultSet) {
     const e = r.error!;
-    return [e.message, e.detail && `Detalhe: ${e.detail}`, e.hint && `Dica: ${e.hint}`].filter(Boolean).join('\n');
+    return [e.message, e.detail && `${tr('Detalhe', 'Detail')}: ${e.detail}`, e.hint && `${tr('Dica', 'Hint')}: ${e.hint}`].filter(Boolean).join('\n');
   }
 
   function errorRange(r: ResultSet | undefined) {
@@ -152,7 +153,7 @@
     if (!text.trim()) return;
     try {
       const { format: fmt } = await import('sql-formatter');
-      const language = dialect === 'postgres' ? 'postgresql' : dialect;
+      const language = FORMATTER[dialect];
       const out = fmt(text, {
         language,
         keywordCase: 'upper',
@@ -201,7 +202,7 @@
     if (tab.filePath) items.push({ label: tr('Salvar como…', 'Save as…'), action: () => app.saveFile(tab, true) });
     items.push('-', { label: tr('Formatar SQL', 'Format SQL'), icon: 'wand', hint: 'Ctrl+Shift+F', action: format });
     items.push({ label: tr('Plano de execução', 'Execution plan'), icon: 'plan', hint: 'Ctrl+E', action: () => explain() });
-    if (dialect !== 'sqlite') items.push({ label: dialect === 'clickhouse' ? tr('Plano do pipeline', 'Pipeline plan') : tr('Plano com execução real', 'Plan with actual execution'), icon: 'activity', action: () => explain(true) });
+    if (canAnalyze(dialect)) items.push({ label: dialect === 'clickhouse' ? tr('Plano do pipeline', 'Pipeline plan') : tr('Plano com execução real', 'Plan with actual execution'), icon: 'activity', action: () => explain(true) });
     menu = { ...below(e), items };
   }
 

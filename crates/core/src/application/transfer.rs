@@ -9,7 +9,7 @@ use crate::application::ports::{Database, RowSink};
 use crate::domain::csv::*;
 use crate::domain::design::{ColumnDesign, TableDesign};
 use crate::domain::model::{ColumnInfo, DbError};
-use crate::domain::sql::quote::quote_ident;
+use crate::domain::sql::quote::{qualified, quote_ident};
 use crate::domain::sql::split::Dialect;
 use crate::domain::transfer::*;
 
@@ -25,16 +25,16 @@ fn db_error(message: impl Into<String>) -> DbError {
 /// Whether a failure can undo the rows already written. MySQL undoes rows
 /// but not a `CREATE TABLE`.
 fn undoes_rows(d: Dialect) -> bool {
-    d != Dialect::Clickhouse
+    !matches!(d, Dialect::Clickhouse | Dialect::Hive)
 }
 
 fn undoes_ddl(d: Dialect) -> bool {
-    matches!(d, Dialect::Postgres | Dialect::Sqlite)
+    matches!(d, Dialect::Postgres | Dialect::Sqlite | Dialect::Sqlserver)
 }
 
 fn empty_table(table: &str, d: Dialect) -> String {
     match d {
-        Dialect::Clickhouse => format!("TRUNCATE TABLE {table}"),
+        Dialect::Clickhouse | Dialect::Hive => format!("TRUNCATE TABLE {table}"),
         _ => format!("DELETE FROM {table}"),
     }
 }
@@ -118,7 +118,7 @@ pub async fn import_csv(pool: &dyn Database, a: &ImportArg) -> Result<TransferRe
         )));
         return Ok(out);
     }
-    let table = format!("{}.{}", quote_ident(&a.schema, d), quote_ident(&a.table, d));
+    let table = qualified(&a.schema, &a.table, d);
     let targets: Vec<String> = a.columns.iter().map(|c| c.target.clone()).collect();
     let (ddl, families) = if a.create {
         let design = TableDesign {
@@ -187,6 +187,15 @@ pub async fn import_csv(pool: &dyn Database, a: &ImportArg) -> Result<TransferRe
     Ok(out)
 }
 
+/// Whether the server takes a single row in each INSERT.
+pub(super) async fn one_by_one(pool: &dyn Database) -> bool {
+    pool.dialect().over_jdbc()
+        && pool
+            .server_info()
+            .await
+            .is_ok_and(|i| single_row_insert(&i.version))
+}
+
 /// Runs the table's DDL, empties it if asked, and writes `rows` in batches,
 /// in one transaction where the database has them.
 #[allow(clippy::too_many_arguments)]
@@ -203,14 +212,20 @@ async fn run_writes(
     out: &mut TransferResult,
 ) -> Result<()> {
     let d = pool.dialect();
-    let mut batcher = Batcher::new(insert_head(table, columns, d), families, d);
+    let single = one_by_one(pool).await;
+    let mut batcher = Batcher::new(insert_head(table, columns, d), families, d, single);
     out.statements = ddl.clone();
     if replace && !created {
         out.statements.push(empty_table(table, d));
     }
     if dry_run {
         if let Some(first) = rows.first() {
-            let mut b = Batcher::new(insert_head(table, columns, d), batcher.families.clone(), d);
+            let mut b = Batcher::new(
+                insert_head(table, columns, d),
+                batcher.families.clone(),
+                d,
+                single,
+            );
             b.push(first);
             if let Some((sql, _)) = b.flush() {
                 out.statements.push(sql);
@@ -244,6 +259,9 @@ async fn run_writes(
                 .await
                 .map_err(|e| (e, None))?;
         }
+        if let Some(sql) = identity_insert(table, columns, d, true) {
+            conn.run_statement(&sql).await.map_err(|e| (e, None))?;
+        }
         for row in &rows {
             if let Some((sql, n)) = batcher.push(row) {
                 conn.run_statement(&sql)
@@ -261,6 +279,9 @@ async fn run_writes(
         Ok(())
     }
     .await;
+    if let Some(sql) = identity_insert(table, columns, d, false) {
+        let _ = conn.run_statement(&sql).await;
+    }
     match result {
         Ok(()) => {
             if undo_rows {
@@ -405,11 +426,7 @@ async fn copy_table_inner(
 ) -> Result<()> {
     let (from, to) = (src.dialect(), dst.dialect());
     let details = src.table_details(&a.source_schema, name).await?;
-    let target = format!(
-        "{}.{}",
-        quote_ident(&a.target_schema, to),
-        quote_ident(name, to)
-    );
+    let target = qualified(&a.target_schema, name, to);
     let (ddl, columns, families) = if a.mode == CopyMode::Create {
         let taken = dst
             .objects(&a.target_schema)
@@ -509,10 +526,9 @@ async fn copy_table_inner(
         })
         .collect();
     let select = format!(
-        "SELECT {} FROM {}.{}",
+        "SELECT {} FROM {}",
         select_cols.join(", "),
-        quote_ident(&a.source_schema, from),
-        quote_ident(name, from)
+        qualified(&a.source_schema, name, from)
     );
     let replace = a.mode == CopyMode::Replace;
     if a.dry_run {
@@ -560,6 +576,7 @@ async fn run_copy(
     out: &mut TransferResult,
 ) -> Result<()> {
     let d = dst.dialect();
+    let single = one_by_one(dst).await;
     out.statements = ddl.clone();
     if replace {
         out.statements.push(empty_table(table, d));
@@ -586,6 +603,9 @@ async fn run_copy(
         }
         if replace {
             conn.run_statement(&empty_table(table, d)).await?;
+        }
+        if let Some(sql) = identity_insert(table, columns, d, true) {
+            conn.run_statement(&sql).await?;
         }
         Ok(())
     }
@@ -619,7 +639,7 @@ async fn run_copy(
             (conn, done, Ok(()))
         });
         let mut sink = CopySink {
-            batcher: Batcher::new(insert_head(table, columns, d), families, d),
+            batcher: Batcher::new(insert_head(table, columns, d), families, d, single),
             tx,
         };
         let read: Result<()> = async {
@@ -649,6 +669,9 @@ async fn run_copy(
     } else {
         // The writer never started; get the connection back for cleanup.
         drop(tx);
+    }
+    if let Some(sql) = identity_insert(table, columns, d, false) {
+        let _ = conn.run_statement(&sql).await;
     }
     match result {
         Ok(()) => {

@@ -14,7 +14,7 @@ use crate::application::rows::{rows, text};
 use crate::domain::model::{ColumnInfo, TableDetails};
 use crate::domain::sql::ddl::pg_table_ddl;
 use crate::domain::sql::literal::string_literal;
-use crate::domain::sql::quote::quote_ident;
+use crate::domain::sql::quote::{place_parts, qualified, quote_ident};
 use crate::domain::sql::split::Dialect;
 use crate::domain::transfer::{self, Family};
 
@@ -60,6 +60,8 @@ const BATCH: usize = 200;
 struct Inserts<'a, W: Write> {
     w: &'a mut W,
     dialect: Dialect,
+    /// The server takes one row in each INSERT.
+    single: bool,
     head: String,
     fams: Vec<Family>,
     types: Vec<String>,
@@ -73,7 +75,13 @@ impl<W: Write> Inserts<'_, W> {
         if self.buf.is_empty() {
             return Ok(());
         }
-        writeln!(self.w, "{}\n{};", self.head, self.buf.join(",\n"))?;
+        if self.single {
+            for row in &self.buf {
+                writeln!(self.w, "{} {row};", self.head)?;
+            }
+        } else {
+            writeln!(self.w, "{}\n{};", self.head, self.buf.join(",\n"))?;
+        }
         self.buf.clear();
         Ok(())
     }
@@ -268,6 +276,12 @@ fn target(schema: &str, name: &str, d: Dialect) -> String {
     match d {
         Dialect::Postgres | Dialect::Clickhouse => format!("{}.{}", q(schema, d), q(name, d)),
         Dialect::Mysql | Dialect::Sqlite => q(name, d),
+        // The database goes in a USE: SQL Server refuses it in front of code.
+        Dialect::Sqlserver => {
+            let owner = place_parts(schema).pop().unwrap_or_default();
+            format!("{}.{}", q(&owner, d), q(name, d))
+        }
+        _ => qualified(schema, name, d),
     }
 }
 
@@ -275,7 +289,7 @@ fn source(schema: &str, name: &str, d: Dialect) -> String {
     if d == Dialect::Sqlite && (schema.is_empty() || schema == "main") {
         return q(name, d);
     }
-    format!("{}.{}", q(schema, d), q(name, d))
+    qualified(schema, name, d)
 }
 
 /// Orders tables so each one comes after the tables its keys point to.
@@ -347,7 +361,8 @@ pub async fn dump<W: Write + Send>(
                 matches!(
                     x.kind.as_str(),
                     "view" | "matview" | "function" | "procedure" | "trigger"
-                )
+                ) || d.over_jdbc()
+                    && matches!(x.kind.as_str(), "sequence" | "package" | "synonym" | "type")
             })
             // PostgreSQL's triggers are written with their tables below.
             .filter(|x| !(d == Dialect::Postgres && x.kind == "trigger"))
@@ -444,6 +459,9 @@ pub async fn dump<W: Write + Send>(
         Dialect::Mysql => "MySQL",
         Dialect::Sqlite => "SQLite",
         Dialect::Clickhouse => "ClickHouse",
+        Dialect::Oracle => "Oracle",
+        Dialect::Sqlserver => "SQL Server",
+        Dialect::Ansi | Dialect::Hive => "JDBC",
     };
     writeln!(
         w,
@@ -504,6 +522,16 @@ pub async fn dump<W: Write + Send>(
                 writeln!(w, "CREATE DATABASE IF NOT EXISTS {};", q(schema, d))?;
             }
         }
+        Dialect::Sqlserver if place_parts(schema).len() > 1 => {
+            writeln!(w, "USE {};\nGO", q(&place_parts(schema)[0], d))?;
+        }
+        // In Oracle a schema is a user, and the others create theirs in ways
+        // of their own.
+        _ if d.over_jdbc() && o.structure => sum.notes.push(crate::trf!(
+            "O esquema {schema} precisa existir no banco em que a cópia for carregada.",
+            "The schema {schema} must exist in the database where the copy is loaded."
+        )),
+        _ => {}
     }
     writeln!(w)?;
 
@@ -679,7 +707,7 @@ pub async fn dump<W: Write + Send>(
     }
     let routines: Vec<&(String, String, String)> = code_ddl
         .iter()
-        .filter(|(_, k, _)| k == "function" || k == "procedure")
+        .filter(|(_, k, _)| !matches!(k.as_str(), "view" | "matview" | "trigger"))
         .collect();
     if !routines.is_empty() {
         writeln!(
@@ -691,6 +719,16 @@ pub async fn dump<W: Write + Send>(
             )
         )?;
         for (name, kind, ddl) in &routines {
+            // Oracle replaces the code itself; the rest has to go first.
+            let gone = match d {
+                Dialect::Oracle => matches!(kind.as_str(), "sequence" | "synonym"),
+                Dialect::Sqlserver => true,
+                _ => false,
+            };
+            if o.drop && gone {
+                let kw = kind.to_uppercase();
+                writeln!(w, "{}", drop_if_exists(&kw, &target(schema, name, d), d))?;
+            }
             if o.drop && d == Dialect::Mysql {
                 let kw = if kind == "function" {
                     "FUNCTION"
@@ -699,7 +737,7 @@ pub async fn dump<W: Write + Send>(
                 };
                 writeln!(w, "DROP {kw} IF EXISTS {};", q(name, d))?;
             }
-            writeln!(w, "{}", clean_code(ddl, d))?;
+            writeln!(w, "{}", block(clean_code(ddl, d), kind, d))?;
             writeln!(w)?;
             sum.other += 1;
         }
@@ -719,26 +757,18 @@ pub async fn dump<W: Write + Send>(
             let kw = match kind.as_str() {
                 "view" => "VIEW",
                 "matview" if d == Dialect::Postgres => "MATERIALIZED VIEW",
+                "matview" if d == Dialect::Oracle => "MATERIALIZED VIEW",
                 "matview" => "VIEW",
                 _ => continue,
             };
-            writeln!(
-                w,
-                "DROP {kw} IF EXISTS {}{};",
-                target(schema, name, d),
-                cascade(d)
-            )?;
+            writeln!(w, "{}", drop_if_exists(kw, &target(schema, name, d), d))?;
         }
         for &i in order.iter().rev() {
             if partitions.contains_key(&tables[i].name) {
                 continue;
             }
-            writeln!(
-                w,
-                "DROP TABLE IF EXISTS {}{};",
-                target(schema, &tables[i].name, d),
-                cascade(d)
-            )?;
+            let name = target(schema, &tables[i].name, d);
+            writeln!(w, "{}", drop_if_exists("TABLE", &name, d))?;
         }
         writeln!(w)?;
     }
@@ -766,6 +796,7 @@ pub async fn dump<W: Write + Send>(
 
     // ---- data
     if o.data {
+        let single = d == Dialect::Oracle || super::transfer::one_by_one(pool).await;
         for &i in &order {
             let t = &tables[i];
             if partitions.contains_key(&t.name) {
@@ -835,9 +866,18 @@ pub async fn dump<W: Write + Send>(
                 "{}",
                 crate::trf!("-- Dados de {}", "-- Data of {}", t.name)
             )?;
+            let numbered = d == Dialect::Sqlserver
+                && t.columns
+                    .iter()
+                    .any(|c| c.extra.as_deref() == Some("IDENTITY"));
+            if numbered {
+                let name = target(schema, &t.name, d);
+                writeln!(w, "SET IDENTITY_INSERT {name} ON;")?;
+            }
             let mut sink = Inserts {
                 w: &mut w,
                 dialect: d,
+                single,
                 head,
                 fams: vec![],
                 types: vec![],
@@ -857,6 +897,10 @@ pub async fn dump<W: Write + Send>(
             })?;
             sink.flush()?;
             sum.rows += sink.rows;
+            if numbered {
+                let name = target(schema, &t.name, d);
+                writeln!(w, "SET IDENTITY_INSERT {name} OFF;")?;
+            }
             writeln!(w)?;
         }
     }
@@ -959,6 +1003,12 @@ pub async fn dump<W: Write + Send>(
                 }
             )?;
             let body = clean_code(ddl, d);
+            if d == Dialect::Sqlserver {
+                writeln!(w, "{}", block(body, kind, d))?;
+                writeln!(w)?;
+                sum.other += 1;
+                continue;
+            }
             writeln!(
                 w,
                 "{}{}",
@@ -976,7 +1026,7 @@ pub async fn dump<W: Write + Send>(
     let mut triggers: Vec<String> = code_ddl
         .iter()
         .filter(|(_, k, _)| k == "trigger")
-        .map(|(_, _, ddl)| clean_code(ddl, d))
+        .map(|(_, k, ddl)| block(clean_code(ddl, d), k, d))
         .collect();
     if d == Dialect::Postgres && o.structure && o.code {
         let names: Vec<String> = tables.iter().map(|t| string_literal(&t.name, d)).collect();
@@ -1060,6 +1110,37 @@ fn cascade(d: Dialect) -> &'static str {
         " CASCADE"
     } else {
         ""
+    }
+}
+
+/// `DROP … IF EXISTS`, which Oracle only learned in version 23.
+fn drop_if_exists(kw: &str, name: &str, d: Dialect) -> String {
+    if d != Dialect::Oracle {
+        return format!("DROP {kw} IF EXISTS {name}{};", cascade(d));
+    }
+    let more = if kw == "TABLE" {
+        " CASCADE CONSTRAINTS"
+    } else {
+        ""
+    };
+    format!(
+        "BEGIN EXECUTE IMMEDIATE {}; EXCEPTION WHEN OTHERS THEN IF SQLCODE NOT IN (-942, -1434, -2289, -12003) THEN RAISE; END IF; END;\n/",
+        string_literal(&format!("DROP {kw} {name}{more}"), d)
+    )
+}
+
+/// Code with the mark that ends it, where a `;` is only part of it: a lone
+/// `/` in Oracle, and a batch of its own in SQL Server.
+fn block(code: String, kind: &str, d: Dialect) -> String {
+    let code = code.trim_end();
+    match d {
+        Dialect::Oracle if matches!(kind, "sequence" | "synonym" | "view" | "matview") => {
+            format!("{};", code.trim_end_matches(';'))
+        }
+        Dialect::Oracle if code.ends_with("\n/") => code.to_string(),
+        Dialect::Oracle => format!("{code}\n/"),
+        Dialect::Sqlserver => format!("GO\n{code}\nGO"),
+        _ => code.to_string(),
     }
 }
 

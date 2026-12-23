@@ -8,7 +8,7 @@ use crate::application::ports::Database;
 use crate::domain::design;
 use crate::domain::edit::{self, RowChange, SaveResult};
 use crate::domain::model::{ColumnInfo, DbError};
-use crate::domain::sql::quote::quote_ident;
+use crate::domain::sql::quote::qualified;
 use crate::domain::sql::split::Dialect;
 
 #[derive(Deserialize, TS)]
@@ -61,11 +61,7 @@ pub async fn save_changes(
             "{}", crate::trf!("O ClickHouse não altera linhas uma a uma; use INSERT ou ALTER TABLE … UPDATE no editor SQL.", "ClickHouse doesn't change rows one by one; use INSERT or ALTER TABLE … UPDATE in the SQL editor."
         )));
     }
-    let table = format!(
-        "{}.{}",
-        quote_ident(&a.schema, dialect),
-        quote_ident(&a.table, dialect)
-    );
+    let table = qualified(&a.schema, &a.table, dialect);
     let statements = edit::statements(dialect, &table, &a.columns, &a.changes);
     let mut result = SaveResult {
         statements: statements.clone(),
@@ -134,7 +130,7 @@ pub async fn design_table(
         }
         None => design::create(&a.design, d),
     };
-    let transactional = matches!(d, Dialect::Postgres | Dialect::Sqlite);
+    let transactional = matches!(d, Dialect::Postgres | Dialect::Sqlite | Dialect::Sqlserver);
     let mut result = design::DesignResult {
         transactional,
         ..Default::default()

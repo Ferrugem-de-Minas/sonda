@@ -116,6 +116,26 @@ pub fn family(data_type: &str) -> Family {
                 Family::BigInt
             }
         }
+        // Oracle's only number: its size says what fits in it.
+        "number" => match a.as_slice() {
+            [p] | [p, 0] if *p <= 4 => Family::SmallInt,
+            [p] | [p, 0] if *p <= 9 => Family::Int,
+            [p] | [p, 0] if *p <= 18 => Family::BigInt,
+            [p] => Family::Decimal(Some((*p, 0))),
+            [p, s] => Family::Decimal(Some((*p, *s))),
+            _ => Family::Decimal(None),
+        },
+        "binary_float" => Family::Real,
+        "binary_double" => Family::Double,
+        "datetime2" | "smalldatetime" => Family::Timestamp,
+        "datetimeoffset" => Family::TimestampTz,
+        "uniqueidentifier" => Family::Uuid,
+        "raw"
+        | "long raw"
+        | "image"
+        | "long varbinary"
+        | "binary varying"
+        | "binary large object" => Family::Binary,
         "numeric" | "decimal" | "decimal32" | "decimal64" | "decimal128" | "decimal256"
         | "money" => {
             match a.as_slice() {
@@ -131,7 +151,7 @@ pub fn family(data_type: &str) -> Family {
         "boolean" | "bool" | "bit" if base != "bit" || a.first().is_none_or(|n| *n == 1) => {
             Family::Bool
         }
-        "character varying" | "varchar" | "nvarchar" | "varchar2" => {
+        "character varying" | "varchar" | "nvarchar" | "varchar2" | "nvarchar2" => {
             Family::Varchar(a.first().copied())
         }
         "character" | "char" | "nchar" | "bpchar" => Family::Char(a.first().copied().unwrap_or(1)),
@@ -217,6 +237,86 @@ pub fn render(f: &Family, d: Dialect, keyed: bool) -> String {
             Uuid => "char(36)".into(),
             Binary if keyed => "varbinary(255)".into(),
             Binary => "longblob".into(),
+        },
+        Dialect::Oracle => match f {
+            SmallInt => "NUMBER(5)".into(),
+            Int => "NUMBER(10)".into(),
+            BigInt => "NUMBER(19)".into(),
+            Decimal(Some((p, s))) if *p >= 1 && *p <= 38 => format!("NUMBER({p},{s})"),
+            Decimal(_) => "NUMBER".into(),
+            Real => "BINARY_FLOAT".into(),
+            Double => "BINARY_DOUBLE".into(),
+            Bool => "NUMBER(1)".into(),
+            Varchar(Some(n)) if *n <= 1000 => format!("VARCHAR2({n} CHAR)"),
+            Varchar(_) | Text | Json if keyed => "VARCHAR2(255 CHAR)".into(),
+            Varchar(_) | Text | Json => "CLOB".into(),
+            Char(n) if *n <= 500 => format!("CHAR({n} CHAR)"),
+            Char(_) => "CLOB".into(),
+            Date => "DATE".into(),
+            Time => "VARCHAR2(32)".into(),
+            Timestamp => "TIMESTAMP".into(),
+            TimestampTz => "TIMESTAMP WITH TIME ZONE".into(),
+            Uuid => "VARCHAR2(36)".into(),
+            Binary if keyed => "RAW(255)".into(),
+            Binary => "BLOB".into(),
+        },
+        Dialect::Sqlserver => match f {
+            SmallInt => "smallint".into(),
+            Int => "int".into(),
+            BigInt => "bigint".into(),
+            Decimal(Some((p, s))) if *p >= 1 && *p <= 38 => format!("decimal({p},{s})"),
+            Decimal(_) => "decimal(38,10)".into(),
+            Real => "real".into(),
+            Double => "float".into(),
+            Bool => "bit".into(),
+            Varchar(Some(n)) if *n <= 4000 => format!("nvarchar({n})"),
+            Varchar(_) | Text | Json if keyed => "nvarchar(255)".into(),
+            Varchar(_) | Text | Json => "nvarchar(max)".into(),
+            Char(n) if *n <= 4000 => format!("nchar({n})"),
+            Char(_) => "nvarchar(max)".into(),
+            Date => "date".into(),
+            Time => "time".into(),
+            Timestamp => "datetime2".into(),
+            TimestampTz => "datetimeoffset".into(),
+            Uuid => "uniqueidentifier".into(),
+            Binary if keyed => "varbinary(255)".into(),
+            Binary => "varbinary(max)".into(),
+        },
+        // The length is explicit because Db2, Derby and Firebird require it.
+        // A longer text is refused by the server, never cut.
+        Dialect::Ansi => match f {
+            SmallInt => "SMALLINT".into(),
+            Int => "INTEGER".into(),
+            BigInt => "BIGINT".into(),
+            Decimal(Some((p, s))) if *p >= 1 && *p <= 38 => format!("DECIMAL({p},{s})"),
+            Decimal(_) => "DECIMAL(31,10)".into(),
+            Real => "REAL".into(),
+            Double => "DOUBLE PRECISION".into(),
+            Bool => "BOOLEAN".into(),
+            Varchar(Some(n)) if *n >= 1 => format!("VARCHAR({n})"),
+            Char(n) if *n <= 254 => format!("CHAR({n})"),
+            Uuid => "CHAR(36)".into(),
+            Varchar(_) | Text | Json if keyed => "VARCHAR(255)".into(),
+            Varchar(_) | Text | Json | Char(_) => "VARCHAR(4000)".into(),
+            Date => "DATE".into(),
+            Time => "TIME".into(),
+            Timestamp => "TIMESTAMP".into(),
+            TimestampTz => "TIMESTAMP WITH TIME ZONE".into(),
+            Binary => "BLOB".into(),
+        },
+        Dialect::Hive => match f {
+            SmallInt => "SMALLINT".into(),
+            Int => "INT".into(),
+            BigInt => "BIGINT".into(),
+            Decimal(Some((p, s))) if *p >= 1 && *p <= 38 => format!("DECIMAL({p},{s})"),
+            Decimal(_) => "DECIMAL(38,10)".into(),
+            Real => "FLOAT".into(),
+            Double => "DOUBLE".into(),
+            Bool => "BOOLEAN".into(),
+            Date => "DATE".into(),
+            Timestamp | TimestampTz => "TIMESTAMP".into(),
+            Binary => "BINARY".into(),
+            _ => "STRING".into(),
         },
         Dialect::Sqlite => match f {
             SmallInt | Int | BigInt | Bool => "INTEGER".into(),
@@ -307,9 +407,10 @@ pub fn literal_for(v: &Value, f: &Family, d: Dialect) -> String {
         Value::Null => return "NULL".into(),
         Value::Bool(b) => {
             return match (d, f) {
-                (Dialect::Postgres | Dialect::Clickhouse, Family::Bool) => {
-                    if *b { "TRUE" } else { "FALSE" }.into()
-                }
+                (
+                    Dialect::Postgres | Dialect::Clickhouse | Dialect::Ansi | Dialect::Hive,
+                    Family::Bool,
+                ) => if *b { "TRUE" } else { "FALSE" }.into(),
                 (
                     Dialect::Postgres,
                     Family::Text | Family::Varchar(_) | Family::Char(_) | Family::Json,
@@ -349,7 +450,7 @@ pub fn literal_for(v: &Value, f: &Family, d: Dialect) -> String {
             );
             match (yes || no, d) {
                 (false, _) => string_literal(&s, d),
-                (true, Dialect::Postgres | Dialect::Clickhouse) => {
+                (true, Dialect::Postgres | Dialect::Clickhouse | Dialect::Ansi | Dialect::Hive) => {
                     if yes { "TRUE" } else { "FALSE" }.into()
                 }
                 (true, _) => if yes { "1" } else { "0" }.into(),
@@ -358,7 +459,15 @@ pub fn literal_for(v: &Value, f: &Family, d: Dialect) -> String {
         Family::Binary => match binary_hex(&s) {
             Some(h) => match d {
                 Dialect::Postgres => format!("'\\x{h}'::bytea"),
-                Dialect::Mysql | Dialect::Sqlite => format!("X'{h}'"),
+                Dialect::Mysql | Dialect::Sqlite | Dialect::Ansi | Dialect::Hive => {
+                    format!("X'{h}'")
+                }
+                Dialect::Oracle if h.len() > 4000 => {
+                    // One literal holds 2000 bytes; the rest would be cut.
+                    string_literal(&s, d)
+                }
+                Dialect::Oracle => format!("HEXTORAW('{h}')"),
+                Dialect::Sqlserver => format!("0x{h}"),
                 Dialect::Clickhouse => format!("unhex('{h}')"),
             },
             None => string_literal(&s, d),
@@ -443,22 +552,64 @@ pub fn insert_head(table: &str, columns: &[String], d: Dialect) -> String {
     }
 }
 
+/// SQL Server only takes values for a numbered column after being told so.
+/// Nothing happens in a table without one among `columns`.
+pub fn identity_insert(table: &str, columns: &[String], d: Dialect, on: bool) -> Option<String> {
+    if d != Dialect::Sqlserver {
+        return None;
+    }
+    let text = |s: &str| format!("N'{}'", s.replace('\'', "''"));
+    // `[database].[schema].[table]`: the list of columns is in the database.
+    let parts: Vec<&str> = table.split("].[").collect();
+    let database = match parts.as_slice() {
+        [db, _, _] => format!("{db}]."),
+        _ => String::new(),
+    };
+    let names: Vec<String> = columns.iter().map(|c| text(c)).collect();
+    Some(format!(
+        "IF EXISTS (SELECT 1 FROM {database}sys.identity_columns WHERE object_id = OBJECT_ID({}) AND name IN ({})) SET IDENTITY_INSERT {table} {}",
+        text(table),
+        names.join(", "),
+        if on { "ON" } else { "OFF" }
+    ))
+}
+
 /// Collects rows into `INSERT` statements of a bounded size.
 pub struct Batcher {
     head: String,
     pub families: Vec<Family>,
     dialect: Dialect,
+    /// The server takes one row in each INSERT.
+    single: bool,
     sql: String,
     rows: usize,
 }
 
+/// Databases of the generic dialect whose INSERT takes a single row, by what
+/// they answer as their version.
+pub fn single_row_insert(version: &str) -> bool {
+    let v = version.to_ascii_lowercase();
+    [
+        "firebird",
+        "hdb",
+        "hana",
+        "adaptive server",
+        "ase",
+        "informix",
+        "teradata",
+    ]
+    .iter()
+    .any(|name| v.starts_with(name) || v.contains(&format!(" {name}")))
+}
+
 impl Batcher {
-    pub fn new(head: String, families: Vec<Family>, dialect: Dialect) -> Self {
+    pub fn new(head: String, families: Vec<Family>, dialect: Dialect, single: bool) -> Self {
         Batcher {
             sql: String::new(),
             head,
             families,
             dialect,
+            single,
             rows: 0,
         }
     }
@@ -481,8 +632,18 @@ impl Batcher {
             return (self.rows >= BATCH_ROWS * 10 || self.sql.len() >= BATCH_BYTES * 8)
                 .then(|| self.take());
         }
-        self.sql
-            .push_str(if self.rows == 0 { &self.head } else { ",\n" });
+        // Older versions of Oracle take one row in VALUES, so a block has an
+        // INSERT for each: it goes in one trip, and each value is converted
+        // to its column's type.
+        let oracle = self.dialect == Dialect::Oracle;
+        if oracle && self.rows == 0 {
+            self.sql.push_str("BEGIN\n");
+        }
+        self.sql.push_str(if self.rows == 0 || oracle {
+            &self.head
+        } else {
+            ",\n"
+        });
         self.sql.push('(');
         for (i, f) in self.families.iter().enumerate() {
             if i > 0 {
@@ -491,9 +652,15 @@ impl Batcher {
             let v = row.get(i).unwrap_or(&Value::Null);
             self.sql.push_str(&literal_for(v, f, self.dialect));
         }
-        self.sql.push(')');
+        self.sql.push_str(if oracle { ");\n" } else { ")" });
         self.rows += 1;
-        (self.rows >= BATCH_ROWS || self.sql.len() >= BATCH_BYTES).then(|| self.take())
+        // Oracle takes long to read a block with many statements.
+        let most = match (oracle, self.single) {
+            (_, true) => 1,
+            (true, _) => 100,
+            _ => BATCH_ROWS,
+        };
+        (self.rows >= most || self.sql.len() >= BATCH_BYTES).then(|| self.take())
     }
 
     /// The rows not yet given out.
@@ -504,6 +671,9 @@ impl Batcher {
     fn take(&mut self) -> (String, usize) {
         let n = self.rows;
         self.rows = 0;
+        if self.dialect == Dialect::Oracle {
+            self.sql.push_str("END;");
+        }
         (std::mem::take(&mut self.sql), n)
     }
 }
@@ -548,7 +718,9 @@ pub fn copy_design(
         .columns
         .iter()
         .map(|c| {
-            let same = from == to;
+            // Two databases of the same kind, except where the kind is only
+            // "follows the standard".
+            let same = from == to && !matches!(to, Dialect::Ansi | Dialect::Hive);
             let data_type = if same {
                 c.data_type.clone()
             } else {
@@ -742,6 +914,7 @@ mod tests {
             "INSERT INTO t (a) VALUES ".into(),
             vec![Family::Int],
             Dialect::Postgres,
+            false,
         );
         let mut out = vec![];
         for i in 0..BATCH_ROWS + 3 {

@@ -136,6 +136,33 @@ pub struct SetFavoriteArg {
 #[derive(Deserialize, TS)]
 #[ts(export, optional_fields = nullable)]
 #[serde(rename_all = "camelCase")]
+pub struct DbeaverArg {
+    /// A folder of DBeaver, or its `data-sources.json`; none looks in the
+    /// usual places.
+    pub folder: Option<String>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDbeaverArg {
+    pub folder: Option<String>,
+    /// Ids in DBeaver.
+    pub ids: Vec<String>,
+    pub passwords: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DriverClassesArg {
+    /// Files of the driver, on this computer.
+    pub jars: Vec<String>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
 pub struct NoArgs {}
 
 #[derive(Deserialize, TS)]
