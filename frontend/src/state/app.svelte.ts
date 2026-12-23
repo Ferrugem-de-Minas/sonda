@@ -3,8 +3,10 @@ import { dashboards } from './dashboards.svelte';
 import { drivers } from './drivers.svelte';
 import type { ChartSpec } from '../features/sql/chartData';
 import { locale, tr } from '../lib/i18n';
-import { rpc, exportResult as exportFile } from '../api';
-import type { Cell, ConnectionConfig, ObjectInfo, SavedConnection, ResultSet, SchemaInfo, ServerInfo, TableDetails } from '../api/types';
+import { rpc, exportResult as exportFile, exportTo, readSqlFile } from '../api';
+import { keyNames, keysOf } from '../lib/shortcuts';
+import { commands, findVariables, plan, substituteVariables, type Step } from '../lib/script';
+import type { Cell, ConnectionConfig, Dialect, ObjectInfo, SavedConnection, ResultSet, SchemaInfo, ServerInfo, TableDetails } from '../api/types';
 import type { ExportFormat } from '../api/generated/ExportFormat';
 import type { TableDesign } from '../api/generated/TableDesign';
 import type { ErModel } from '../api/generated/ErModel';
@@ -16,7 +18,8 @@ import type { AiEvent } from '../api/generated/AiEvent';
 import type { AiStatus } from '../api/generated/AiStatus';
 import type { Knowledge } from '../api/generated/Knowledge';
 import { CODE_KINDS, explainSql, qualified, quoteIdent } from '../lib/dialects.svelte';
-import { DEFAULT_THEME } from '../lib/themes';
+import type { ComputedColumn } from '../lib/formula';
+import { DEFAULT_THEME } from '../lib/themes.svelte';
 
 /** One message in a conversation with the assistant. */
 export interface AiMessage {
@@ -49,6 +52,8 @@ export type ShownResult = ResultSet & {
   pinned?: string;
   view?: 'grid' | 'chart' | 'text';
   chart?: ChartSpec | null;
+  /** Columns worked out from the others, only on screen. */
+  computed?: ComputedColumn[];
 };
 
 export interface SqlTab {
@@ -112,7 +117,7 @@ export interface TableTab {
 }
 
 /** The sections of the administration tab. */
-export type AdminView = 'painel' | 'sessoes' | 'travas' | 'usuarios' | 'backup';
+export type AdminView = 'painel' | 'sessoes' | 'travas' | 'usuarios' | 'espaco' | 'backup';
 
 /** Administration of one connection: panel, sessions, locks, users and backup. */
 export interface SessionsTab {
@@ -215,6 +220,14 @@ export interface HistoryTab {
   onlyErrors: boolean;
 }
 
+/** The versions of the saved scripts, with Git. */
+export interface GitTab {
+  id: string;
+  kind: 'git';
+  title: string;
+  connId: string;
+}
+
 /** A query built by choosing tables and columns. */
 export interface BuilderTab {
   id: string;
@@ -244,7 +257,7 @@ export interface VirtualKey {
   toColumns: string[];
 }
 
-export type Tab = BuilderTab | DashboardTab | HistoryTab | SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab | DebugTab;
+export type Tab = BuilderTab | DashboardTab | HistoryTab | GitTab | SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab | DebugTab;
 
 export interface Settings {
   /** A theme id from themes.ts, or 'auto' to follow the system. */
@@ -255,6 +268,10 @@ export interface Settings {
   rowLimit: number;
   /** Start new editors in manual commit. */
   manualCommit: boolean;
+  /** Folder of pg_dump, mysqldump and the others; empty looks in the usual places. */
+  toolsFolder: string;
+  /** Shortcuts the person changed, by id; '' is off. */
+  shortcuts: Record<string, string>;
 }
 
 export const ROW_HEIGHT = { compact: 22, normal: 26, comfortable: 32 } as const;
@@ -342,10 +359,12 @@ class AppState {
   dialog = $state<
     | { kind: 'connection'; config: Partial<SavedConnection> | null }
     | { kind: 'password'; connId: string }
-    | { kind: 'settings' }
+    | { kind: 'settings'; pane?: string }
     | { kind: 'drivers'; add?: boolean; name?: string }
     | { kind: 'importConnections' }
     | { kind: 'mock'; connId: string; schema: string; table: string }
+    | { kind: 'newObject'; connId: string; schema: string; what?: string; values?: Record<string, string | boolean | string[]>; done?: () => void }
+    | { kind: 'rowSecurity'; connId: string; schema: string; table: string }
     | { kind: 'maintenance'; connId: string; schema: string; tables: string[] }
     | { kind: 'import'; connId: string; schema: string; table: string | null }
     | { kind: 'copy'; connId: string; schema: string; tables: string[] }
@@ -355,6 +374,15 @@ class AppState {
   >(null);
   /** The window that goes to anything by its name is open. */
   palette = $state(false);
+  /** Calculated columns of each table, by `connection|schema.table`. */
+  computed = $state<Record<string, ComputedColumn[]>>(store('sonda.computed', {}));
+  computedKey = (t: { connId: string; schema: string; name: string }) => `${t.connId}|${t.schema}.${t.name}`;
+  setComputed(key: string, list: ComputedColumn[]) {
+    if (list.length) this.computed[key] = list;
+    else delete this.computed[key];
+    persist('sonda.computed', $state.snapshot(this.computed));
+  }
+
   /** Last values typed for ${name} and :name variables. */
   variables = $state<Record<string, string>>(store('sonda.variables', {}));
 
@@ -367,6 +395,72 @@ class AppState {
 
   get activeTab(): Tab | null {
     return this.tabs.find((t) => t.id === this.activeTabId) ?? null;
+  }
+
+  // ------------------------------------------------------------ projects
+
+  /** The project on screen; '' shows everything. */
+  project = $state<string>(store('sonda.project', ''));
+  /** Projects created, also the ones with nothing inside yet. */
+  private created = $state<string[]>(store('sonda.projects', []));
+  readonly projects = $derived([...new Set([...this.created, ...this.connections.map((c) => c.project ?? '').filter(Boolean)])].sort((a, b) => a.localeCompare(b, locale)));
+  /** The connections of the project on screen. */
+  readonly mine = $derived(this.project ? this.connections.filter((c) => c.project === this.project) : this.connections);
+  readonly shownTabs = $derived(this.tabs.filter((t) => this.inProject(t.connId)));
+  get shownTasks() {
+    return this.project ? this.tasks.filter((t) => [t.job.export?.id, t.job.backup?.id, t.job.copy?.sourceId, t.job.copy?.targetId].some((id) => id && this.inProject(id))) : this.tasks;
+  }
+  readonly shownScripts = $derived(this.project ? this.scripts.filter((s) => (s.connId ? this.inProject(s.connId) : s.path.startsWith(`${projectFolder(this.project)}/`))) : this.scripts);
+  private lastTab: Record<string, string | null> = {};
+
+  /** What has no connection, like the list of tasks, belongs to every project. */
+  inProject(connId: string | null | undefined, project = this.project) {
+    return !project || !connId || this.conn(connId)?.project === project;
+  }
+  /** A dashboard shows up in the projects of the connections it reads. */
+  showsDashboard(d: { widgets: { connId: string }[] }) {
+    return !d.widgets.length || d.widgets.some((w) => this.inProject(w.connId));
+  }
+  /** The connections to choose from in a list, always with the one already chosen. */
+  choices(id?: string | null) {
+    return this.connections.filter((c) => c.id === id || this.inProject(c.id));
+  }
+
+  openProject(name: string) {
+    if (name === this.project) return;
+    this.lastTab[this.project] = this.activeTabId;
+    this.project = name;
+    persist('sonda.project', name);
+    const back = this.shownTabs.find((t) => t.id === this.lastTab[name]) ?? this.shownTabs.find((t) => t.id === this.activeTabId) ?? this.shownTabs.at(-1);
+    this.activeTabId = back?.id ?? null;
+    if (!this.inProject(this.activeConnId)) this.activeConnId = back?.connId || (this.mine.find((c) => this.servers[c.id])?.id ?? null);
+  }
+
+  createProject(name: string) {
+    const clean = this.projectName(name);
+    this.created = [...this.created, clean];
+    persist('sonda.projects', $state.snapshot(this.created));
+    return clean;
+  }
+  private projectName(name: string, old?: string) {
+    const clean = name.trim();
+    if (!clean) throw new Error(tr('Dê um nome ao projeto.', 'Give the project a name.'));
+    // Their folders of scripts would be the same.
+    if (this.projects.some((p) => p !== old && projectFolder(p).toLowerCase() === projectFolder(clean).toLowerCase())) throw new Error(tr(`Já existe o projeto ${clean}.`, `The project ${clean} already exists.`));
+    return clean;
+  }
+
+  /** The connections go along; an empty name leaves them without a project. */
+  async renameProject(from: string, to: string) {
+    const name = to && this.projectName(to, from);
+    if (name === from) return;
+    for (const c of this.connections.filter((c) => c.project === from)) await this.patchConnection(c, { project: name });
+    this.created = [...this.created.filter((p) => p !== from), ...(name ? [name] : [])];
+    persist('sonda.projects', $state.snapshot(this.created));
+    if (this.project === from) {
+      this.project = name;
+      persist('sonda.project', name);
+    }
   }
 
   conn(id: string | null | undefined) {
@@ -385,6 +479,11 @@ class AppState {
     Object.assign(this.settings, patch);
     persist('sonda.settings', $state.snapshot(this.settings));
   }
+
+  /** The keys of a shortcut, for a menu: `Ctrl+T`. */
+  keys = (id: string) => keyNames(keysOf(id, this.settings.shortcuts)).join('+');
+  /** The same after the name of a button: ` (Ctrl+T)`; nothing when it is off. */
+  hint = (id: string) => (this.keys(id) ? ` (${this.keys(id)})` : '');
 
   rememberVariables(v: Record<string, string>) {
     Object.assign(this.variables, v);
@@ -497,7 +596,7 @@ class AppState {
     }
     try {
       const text = await rpc('readScript', { path: info.path });
-      const connId = info.connId && this.conn(info.connId) ? info.connId : (this.activeConnId ?? this.connections[0]?.id ?? null);
+      const connId = info.connId && this.conn(info.connId) ? info.connId : (this.activeConnId ?? this.mine[0]?.id ?? null);
       const before = this.activeTabId;
       const tab = this.newSqlTab(connId, text);
       if (!tab) return;
@@ -559,16 +658,20 @@ class AppState {
   async setFolder(c: SavedConnection, folder: string) {
     const clean = folder.split('/').map((x) => x.trim()).filter(Boolean).join('/');
     try {
-      // The secrets stay where they are: an empty one means "keep it".
-      const { hasPassword: _, hasSshSecret: __, ...cfg } = $state.snapshot(this.conn(c.id) ?? c) as SavedConnection;
-      // Not through saveConnection: an open connection stays open.
-      const saved = await rpc('saveConnection', { ...cfg, folder: clean });
-      const i = this.connections.findIndex((x) => x.id === saved.id);
-      if (i >= 0) this.connections[i] = saved;
+      await this.patchConnection(c, { folder: clean });
       if (clean) this.expanded[`d:${clean}`] = true;
     } catch (e) {
       this.notify(String((e as Error).message ?? e), 'error');
     }
+  }
+
+  /** Changes where a connection is kept. Not through saveConnection: an open one stays open. */
+  async patchConnection(c: SavedConnection, patch: { folder?: string; project?: string }) {
+    // The secrets stay where they are: an empty one means "keep it".
+    const { hasPassword: _, hasSshSecret: __, hasProxySecret: ___, ...cfg } = $state.snapshot(this.conn(c.id) ?? c) as SavedConnection;
+    const saved = await rpc('saveConnection', { ...cfg, ...patch });
+    const i = this.connections.findIndex((x) => x.id === saved.id);
+    if (i >= 0) this.connections[i] = saved;
   }
 
   async saveConnection(cfg: ConnectionConfig) {
@@ -585,7 +688,7 @@ class AppState {
     this.connections = this.connections.filter((c) => c.id !== id);
     delete this.servers[id];
     this.tabs = this.tabs.filter((t) => t.connId !== id);
-    if (this.activeTab === null) this.activeTabId = this.tabs.at(-1)?.id ?? null;
+    if (this.activeTab === null) this.activeTabId = this.shownTabs.at(-1)?.id ?? null;
   }
 
   needsPassword(id: string) {
@@ -696,7 +799,7 @@ class AppState {
   // ------------------------------------------------------------ tabs
 
   newSqlTab(connId: string | null = this.activeConnId, sql = '', schema: string | null = null) {
-    const id = connId ?? this.connections[0]?.id;
+    const id = connId ?? this.mine[0]?.id;
     if (!id) {
       this.dialog = { kind: 'connection', config: null };
       return;
@@ -1081,8 +1184,10 @@ class AppState {
     }
     if (t.kind === 'sessions') void rpc('closeSession', { id: t.connId, session: t.id }).catch(() => {});
     if (t.kind === 'debug' && this.debugRuns[t.id]) void rpc('debugStop', { debugId: this.debugRuns[t.id] }).catch(() => {});
+    const at = this.shownTabs.findIndex((x) => x.id === id);
     this.tabs.splice(i, 1);
-    if (this.activeTabId === id) this.activeTabId = this.tabs[Math.min(i, this.tabs.length - 1)]?.id ?? null;
+    const left = this.shownTabs;
+    if (this.activeTabId === id) this.activeTabId = left[Math.min(Math.max(at, 0), left.length - 1)]?.id ?? null;
     this.rememberOpenScripts();
   }
 
@@ -1126,6 +1231,14 @@ class AppState {
   clearHistory() {
     this.history = [];
     persist('sonda.history', []);
+  }
+
+  openGit() {
+    const open = this.tabs.find((t) => t.kind === 'git');
+    if (open) return void (this.activeTabId = open.id);
+    const tab: GitTab = { id: uid('g'), kind: 'git', title: tr('Versões', 'Versions'), connId: '' };
+    this.tabs.push(tab);
+    this.activeTabId = tab.id;
   }
 
   openHistory(connId = '') {
@@ -1199,6 +1312,7 @@ class AppState {
       mode === 'selection' && selection
         ? { sql: selection.text, mode: 'all', base: selection.from, cursor: 0 }
         : { sql: tab.sql, mode, cursor, base: 0 };
+    if (commands(tab.sql, dialect).length) return this.runScript(tab, mode, cursor, dialect, selection);
     // Variables: only the statement that runs is asked about.
     if (mode === 'current') {
       const stmts = await rpc('split', { sql: tab.sql, dialect });
@@ -1231,24 +1345,105 @@ class AppState {
         manualCommit: tab.manualCommit,
         ...params,
       });
-      tab.inTransaction = r.inTransaction;
-      tab.plan = null;
-      // The same query run again keeps the way it was shown.
-      const before = new Map(tab.results.map((x) => [x.statement, x]));
-      const pinned = tab.results.filter((x) => x.pinned);
-      for (const x of pinned) x.start = -1;
-      const fresh = r.results.map((x): ShownResult => ({ ...x, view: before.get(x.statement)?.view, chart: before.get(x.statement)?.chart }));
-      tab.results = [...pinned, ...fresh];
-      const firstError = fresh.findIndex((x) => x.error);
-      const rows = fresh.map((x) => x.isQuery).lastIndexOf(true);
-      tab.activeResult = pinned.length + (firstError >= 0 ? firstError : rows >= 0 ? rows : Math.max(0, fresh.length - 1));
-      for (const x of r.results) this.remember({ sql: x.statement, connId: tab.connId, at: Date.now(), ms: x.durationMs, ok: !x.error, ...(x.error ? { error: x.error.message } : {}) });
-      if (r.results.some((x) => !x.error && !x.isQuery)) this.refreshTreeAfterChange(tab.connId, r.results);
+      this.showResults(tab, r.results, r.inTransaction);
     } catch (e) {
       this.notify(String((e as Error).message ?? e), 'error');
     } finally {
       tab.running = false;
     }
+  }
+
+  private showResults(tab: SqlTab, results: ResultSet[], inTransaction: boolean) {
+    tab.inTransaction = inTransaction;
+    tab.plan = null;
+    // The same query run again keeps the way it was shown.
+    const before = new Map(tab.results.map((x) => [x.statement, x]));
+    const pinned = tab.results.filter((x) => x.pinned);
+    for (const x of pinned) x.start = -1;
+    const fresh = results.map((x): ShownResult => ({ ...x, view: before.get(x.statement)?.view, chart: before.get(x.statement)?.chart, computed: before.get(x.statement)?.computed }));
+    tab.results = [...pinned, ...fresh];
+    const firstError = fresh.findIndex((x) => x.error);
+    const rows = fresh.map((x) => x.isQuery).lastIndexOf(true);
+    tab.activeResult = pinned.length + (firstError >= 0 ? firstError : rows >= 0 ? rows : Math.max(0, fresh.length - 1));
+    for (const x of results) if (!/^@/.test(x.statement)) this.remember({ sql: x.statement, connId: tab.connId, at: Date.now(), ms: x.durationMs, ok: !x.error, ...(x.error ? { error: x.error.message } : {}) });
+    if (results.some((x) => !x.error && !x.isQuery)) this.refreshTreeAfterChange(tab.connId, results);
+  }
+
+  /** Text for `@include`: a saved script, or a file of this computer. */
+  async includedScript(path: string, from: string | null): Promise<{ name: string; text: string }> {
+    const folder = from?.replace(/[^/\\]*$/, '') ?? '';
+    const wanted = /\.\w+$/.test(path) ? path : `${path}.sql`;
+    const absolute = /^(\/|~|[A-Za-z]:[\\/])/.test(wanted);
+    // `../x.sql` beside a saved script
+    const clean = (p: string) => p.split('/').reduce<string[]>((l, x) => (x === '..' ? l.slice(0, -1) : x === '.' || !x ? l : [...l, x]), []).join('/');
+    const known = (p: string) => this.scripts.find((s) => s.path === clean(p))?.path;
+    const saved = absolute ? undefined : (known(folder + wanted) ?? known(wanted));
+    if (saved) return { name: saved, text: await rpc('readScript', { path: saved }) };
+    const file = absolute ? wanted : folder + wanted;
+    if (!/^(\/|~|[A-Za-z]:[\\/])/.test(file)) throw new Error(tr(`Não achei o script ${path}. Use o nome de um script salvo ou o caminho completo de um arquivo.`, `Couldn't find the script ${path}. Use the name of a saved script or the full path of a file.`));
+    return { name: file, text: await readSqlFile(file) };
+  }
+
+  /** A script with @set, @include, @export or @echo: one step at a time, in the same session. */
+  private async runScript(tab: SqlTab, mode: 'current' | 'all' | 'selection', cursor: number, dialect: Dialect, selection?: { from: number; to: number; text: string }) {
+    const split = (sql: string) => rpc('split', { sql, dialect });
+    const before = tab.results;
+    try {
+      let steps = await plan(mode === 'selection' && selection ? selection.text : tab.sql, mode === 'selection' && selection ? selection.from : 0, {
+        dialect,
+        split,
+        read: (path, from) => this.includedScript(path, from),
+        ask: async (names) => {
+          const values = await this.askVariables(names);
+          if (values) this.rememberVariables(values);
+          return values;
+        },
+      }, tab.scriptPath ?? tab.filePath, mode === 'current' ? cursor : undefined);
+      if (!steps) return;
+      if (!steps.length) return this.notify(tr('Não há o que rodar aqui: @set vale para os comandos abaixo dele.', 'Nothing to run here: @set applies to the statements below it.'), 'info');
+      const sql = steps.flatMap((s) => (s.kind === 'echo' ? [] : [s.sql.trim().replace(/;$/, '')])).join(';\n');
+      if (sql && !(await this.mayChange(tab.connId, sql))) return;
+      tab.running = true;
+      tab.startedAt = performance.now();
+      tab.lastMode = mode;
+      const results: ResultSet[] = [];
+      let open = tab.inTransaction;
+      for (const s of steps) {
+        if (s.kind === 'sql') {
+          const r = await rpc('query', { id: tab.connId, session: tab.id, schema: this.sqlSchema(tab), limit: this.rowLimit, manualCommit: tab.manualCommit, sql: s.sql, mode: 'all', base: s.at, cursor: 0 });
+          open = r.inTransaction;
+          // Inside another file, what can be marked in this one is its @include line.
+          results.push(...(s.inside ? r.results.map((x) => ({ ...x, start: s.at, end: s.end, error: x.error && { ...x.error, position: null } })) : r.results));
+          if (r.results.some((x) => x.error)) break;
+        } else {
+          const r = await this.commandResult(tab, s);
+          results.push(r);
+          if (r.error) break;
+        }
+        // Each step shows up as soon as it is ready.
+        if (tab.results === before || steps.length > 1) tab.results = [...tab.results.filter((x) => x.pinned), ...results];
+        tab.activeResult = tab.results.length - 1;
+      }
+      this.showResults(tab, results, open);
+    } catch (e) {
+      this.notify(String((e as Error).message ?? e), 'error');
+    } finally {
+      tab.running = false;
+    }
+  }
+
+  /** What `@echo` and `@export` leave in the output. */
+  private async commandResult(tab: SqlTab, s: Exclude<Step, { kind: 'sql' }>): Promise<ResultSet> {
+    const t = performance.now();
+    const out: ResultSet = { statement: s.kind === 'echo' ? `@echo ${s.text}` : `@export ${s.path}`, start: s.at, end: s.end, columns: [], rows: [], rowsAffected: null, truncated: false, offset: 0, durationMs: 0, error: null, isQuery: false, messages: s.kind === 'echo' ? [s.text] : [] };
+    if (s.kind === 'export')
+      try {
+        out.messages = [await exportTo({ id: tab.connId, sql: s.sql, schema: this.sqlSchema(tab) ?? null }, s.path)];
+      } catch (e) {
+        out.error = { message: String((e as Error).message ?? e), code: null, detail: null, hint: null, position: null };
+      }
+    out.durationMs = performance.now() - t;
+    return out;
   }
 
   private refreshTreeAfterChange(connId: string, results: ResultSet[]) {
@@ -1623,6 +1818,9 @@ class AppState {
 
 }
 
+/** The folder of a project's scripts: the same rule as `safe_name` in the backend. */
+export const projectFolder = (name: string) => [...name.replace(/[\\/:*?"<>|\p{Cc}]/gu, '-').trim().replace(/^\.+/, '').trim()].slice(0, 80).join('') || 'Scripts';
+
 function loadSettings(): Settings {
   const s = store<Partial<Settings>>('sonda.settings', {});
   const old = store<string | null>('sonda.theme', null);
@@ -1633,91 +1831,9 @@ function loadSettings(): Settings {
     density: s.density ?? 'normal',
     rowLimit: s.rowLimit ?? store('sonda.rowLimit', 1000),
     manualCommit: s.manualCommit ?? false,
+    toolsFolder: s.toolsFolder ?? '',
+    shortcuts: s.shortcuts ?? {},
   };
-}
-
-/**
- * Names of ${name} and :name variables, outside strings and comments.
- * `::type` casts and `:=` assignments are not variables.
- */
-export function findVariables(sql: string, dialect: string): string[] {
-  const names: string[] = [];
-  scanVariables(sql, dialect, (name) => {
-    if (!names.includes(name)) names.push(name);
-    return null;
-  });
-  return names;
-}
-
-export function substituteVariables(sql: string, values: Record<string, string>, dialect: string) {
-  return scanVariables(sql, dialect, (name) => values[name] ?? null);
-}
-
-function scanVariables(sql: string, dialect: string, f: (name: string) => string | null): string {
-  let out = '';
-  let i = 0;
-  const n = sql.length;
-  while (i < n) {
-    const c = sql[i];
-    const two = sql.slice(i, i + 2);
-    if (two === '--' || (c === '#' && dialect === 'mysql')) {
-      const e = sql.indexOf('\n', i);
-      const end = e < 0 ? n : e;
-      out += sql.slice(i, end);
-      i = end;
-      continue;
-    }
-    if (two === '/*') {
-      const e = sql.indexOf('*/', i + 2);
-      const end = e < 0 ? n : e + 2;
-      out += sql.slice(i, end);
-      i = end;
-      continue;
-    }
-    if (c === "'" || c === '"' || c === '`') {
-      let j = i + 1;
-      while (j < n) {
-        if (sql[j] === '\\' && dialect !== 'postgres' && dialect !== 'sqlite') j += 2;
-        else if (sql[j] === c && sql[j + 1] === c) j += 2;
-        else if (sql[j] === c) break;
-        else j++;
-      }
-      out += sql.slice(i, j + 1);
-      i = j + 1;
-      continue;
-    }
-    if (c === '$' && dialect === 'postgres') {
-      const m = /^\$([A-Za-z_]\w*)?\$/.exec(sql.slice(i));
-      if (m) {
-        const e = sql.indexOf(m[0], i + m[0].length);
-        const end = e < 0 ? n : e + m[0].length;
-        out += sql.slice(i, end);
-        i = end;
-        continue;
-      }
-    }
-    if (c === '$' && sql[i + 1] === '{') {
-      const m = /^\$\{\s*([A-Za-z_][\w.]*)\s*\}/.exec(sql.slice(i));
-      if (m) {
-        const v = f(m[1]);
-        out += v ?? m[0];
-        i += m[0].length;
-        continue;
-      }
-    }
-    if (c === ':' && sql[i + 1] !== ':' && sql[i - 1] !== ':' && /[\s(,=<>]/.test(sql[i - 1] ?? ' ')) {
-      const m = /^:([A-Za-z_]\w*)/.exec(sql.slice(i));
-      if (m && sql[i + m[0].length] !== '=') {
-        const v = f(m[1]);
-        out += v ?? m[0];
-        i += m[0].length;
-        continue;
-      }
-    }
-    out += c;
-    i++;
-  }
-  return out;
 }
 
 export const app = new AppState();

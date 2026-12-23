@@ -9,13 +9,13 @@ import { connection, given, label, message, open, plain } from './common';
 
 
 /** The saved connection as it is written back: an empty password keeps the saved one. */
-const config = ({ hasPassword: _, hasSshSecret: __, ...c }: SavedConnection): ConnectionConfig => plain(c);
+const config = ({ hasPassword: _, hasSshSecret: __, hasProxySecret: ___, ...c }: SavedConnection): ConnectionConfig => plain(c);
 const current = async (id: string) => config((await rpc('listConnections')).find((c) => c.id === id)!);
 
 async function apply(base: ConnectionConfig, a: Args): Promise<ConnectionConfig> {
   const c: ConnectionConfig = {
     ...base,
-    ...given({ folder: a.folder, environment: a.environment, initSql: a.init_sql, keepAlive: a.keep_alive, manualCommit: a.manual_commit }),
+    ...given({ project: a.project?.trim(), folder: a.folder, environment: a.environment, initSql: a.init_sql, keepAlive: a.keep_alive, manualCommit: a.manual_commit }),
     ...given({ name: a.name, host: a.host, port: a.port, database: a.database, user: a.user, sslMode: a.ssl_mode, file: a.file && absolute(a.file), color: a.color, readOnly: a.read_only, savePassword: a.save_password, noPassword: a.no_password }),
   };
   if (a.ssh) {
@@ -24,12 +24,19 @@ async function apply(base: ConnectionConfig, a: Args): Promise<ConnectionConfig>
       ? { host: a.ssh.host, port: a.ssh.port ?? 22, user: a.ssh.user ?? (same ? base.ssh!.user : ''), keyFile: a.ssh.key_file ? absolute(a.ssh.key_file) : null, password: null, passphrase: null, hostKey: same ? base.ssh!.hostKey : null, agent: !!a.ssh.agent, jump: a.ssh.jump ? { host: a.ssh.jump.host, port: a.ssh.jump.port ?? 22, user: a.ssh.jump.user ?? '', hostKey: base.ssh?.jump?.host === a.ssh.jump.host ? (base.ssh!.jump!.hostKey ?? null) : null } : null }
       : null;
   }
+  if (a.ssl) {
+    const file = (k: 'ca' | 'cert' | 'key') => (a.ssl[k] === undefined ? (base.ssl?.[k] ?? '') : a.ssl[k] && absolute(a.ssl[k]));
+    c.ssl = { ca: file('ca'), cert: file('cert'), key: file('key') };
+    if (!c.ssl.cert !== !c.ssl.key) throw new Error('"cert" and "key" go together');
+    if (!c.ssl.ca && !c.ssl.cert) c.ssl = null;
+  }
+  if (a.proxy) c.proxy = a.proxy.host ? { kind: a.proxy.kind ?? 'socks5', host: a.proxy.host, port: a.proxy.port ?? (a.proxy.kind === 'http' ? 8080 : 1080), user: a.proxy.user ?? '', password: null } : null;
   if (a.join || a.jdbc_driver || a.url !== undefined || a.properties) {
     const d = await driver(a.join ? 'trevo' : (a.jdbc_driver ?? base.jdbc?.driver ?? ''));
     c.driver = d.dialect;
     const same = base.jdbc?.driver === d.id ? base.jdbc : null;
     if (!same && a.port === undefined) c.port = d.port ?? null;
-    c.jdbc = { driver: d.id, url: a.url === undefined ? (same?.url ?? null) : a.url || null, properties: { ...same?.properties, ...a.properties }, sources: same?.sources ?? [] };
+    c.jdbc = { driver: d.id, url: a.url === undefined ? (same?.url ?? null) : a.url || null, properties: { ...same?.properties, ...a.properties }, kerberos: same?.kerberos ?? null, sources: same?.sources ?? [] };
     for (const [k, v] of Object.entries(c.jdbc.properties)) if (v === '') delete c.jdbc.properties[k];
     if (a.join) {
       c.jdbc.sources = a.join.map((j: Args) => ({ alias: j.alias, connectionId: connection(j.connection).id, writable: !!j.writable }));
@@ -39,6 +46,12 @@ async function apply(base: ConnectionConfig, a: Args): Promise<ConnectionConfig>
       c.noPassword = true;
     }
   }
+  if (a.kerberos) {
+    if (!c.jdbc) throw new Error('Kerberos needs a JDBC driver; for PostgreSQL use jdbc_driver "postgresql"');
+    const k = a.kerberos;
+    c.jdbc.kerberos = k.enabled === false ? null : { principal: k.principal ?? '', keytab: k.keytab ? absolute(k.keytab) : '', conf: k.conf ? absolute(k.conf) : '' };
+    if (c.jdbc.kerberos) c.noPassword = true;
+  }
   if (c.driver === 'sqlite' && !c.file) throw new Error('missing "file"');
   if (!c.name.trim()) throw new Error('the name is empty');
   return c;
@@ -47,6 +60,9 @@ async function apply(base: ConnectionConfig, a: Args): Promise<ConnectionConfig>
 const describe = (c: ConnectionConfig) => [
   c.jdbc?.sources?.length ? c.jdbc.sources.map((s) => `${s.alias} = ${app.conn(s.connectionId)?.name}${s.writable ? tr(' (grava)', ' (writes)') : ''}`).join(', ') : c.jdbc ? `${c.jdbc.driver}: ${c.jdbc.url ?? c.file ?? `${c.host}:${c.port ?? ''}/${c.database}`}` : c.driver === 'sqlite' ? String(c.file) : `${c.driver}: ${c.user ? `${c.user}@` : ''}${c.host}:${c.port ?? ''}${c.database ? `/${c.database}` : ''}`,
   ...(c.ssh ? [`SSH: ${c.ssh.user ? `${c.ssh.user}@` : ''}${c.ssh.host}:${c.ssh.port ?? 22}${c.ssh.jump ? tr(` passando por ${c.ssh.jump.host}`, ` through ${c.ssh.jump.host}`) : ''}`] : []),
+  ...(c.proxy ? [`Proxy ${c.proxy.kind}: ${c.proxy.user ? `${c.proxy.user}@` : ''}${c.proxy.host}:${c.proxy.port ?? ''}`] : []),
+  ...(c.ssl ? [`SSL ${c.sslMode}: ${[c.ssl.ca, c.ssl.cert, c.ssl.key].filter(Boolean).join(', ')}`] : []),
+  ...(c.jdbc?.kerberos ? [`Kerberos: ${c.jdbc.kerberos.principal || tr('tíquete do sistema', "the system's ticket")}${c.jdbc.kerberos.keytab ? `, ${c.jdbc.kerberos.keytab}` : ''}`] : []),
   // A driver's settings can make it run things, so they are always shown.
   ...(c.jdbc && Object.keys(c.jdbc.properties).length ? [Object.entries(c.jdbc.properties).map(([k, v]) => `${k}=${v}`).join(', ')] : []),
   ...(c.initSql ? [tr(`Ao conectar, roda: ${c.initSql}`, `When it connects, it runs: ${c.initSql}`)] : []),
@@ -57,11 +73,13 @@ async function secrets(c: ConnectionConfig, database: boolean, ssh: boolean, tit
   const fields: Field[] = [];
   if (database) fields.push({ key: 'password', label: tr('Senha do banco', 'Database password'), secret: true, optional: true });
   if (ssh && c.ssh && !c.ssh.agent) fields.push({ key: 'ssh', label: c.ssh.keyFile ? tr('Senha da chave SSH', 'SSH key passphrase') : tr('Senha do SSH', 'SSH password'), secret: true, optional: true });
+  if (ssh && c.proxy?.user) fields.push({ key: 'proxy', label: tr('Senha do proxy', 'Proxy password'), secret: true, optional: true });
   if (!fields.length) return c;
   const v = await call.ask(title, describe(c), tr('Salvar', 'Save'), fields);
   return {
     ...c,
     password: v.password || null,
+    proxy: c.proxy && { ...c.proxy, password: v.proxy || null },
     ssh: c.ssh && { ...c.ssh, ...(c.ssh.keyFile ? { passphrase: v.ssh || null } : { password: v.ssh || null }) },
   };
 }
@@ -69,26 +87,46 @@ async function secrets(c: ConnectionConfig, database: boolean, ssh: boolean, tit
 const text = (c: SavedConnection) =>
   show({
     id: c.id, name: c.name, driver: c.driver, host: c.driver === 'sqlite' ? null : c.host, port: c.port, database: c.database, user: c.user, file: c.file, ssl_mode: c.driver === 'sqlite' ? null : c.sslMode,
-    color: c.color, read_only: c.readOnly, folder: c.folder || null, environment: c.environment === 'none' ? null : c.environment, init_sql: c.initSql || null, keep_alive: c.keepAlive || null, manual_commit: c.manualCommit ?? null,
+    color: c.color, read_only: c.readOnly, project: c.project || null, folder: c.folder || null, environment: c.environment === 'none' ? null : c.environment, init_sql: c.initSql || null, keep_alive: c.keepAlive || null, manual_commit: c.manualCommit ?? null,
     jdbc_driver: c.jdbc?.driver, url: c.jdbc?.url && hideText(c.jdbc.url), properties: c.jdbc && Object.keys(c.jdbc.properties).length ? hide(plain(c.jdbc.properties)) : null, joins: c.jdbc?.sources?.map((s) => `${s.alias} = ${app.conn(s.connectionId)?.name ?? 'deleted connection'}${s.writable ? ' (writable)' : ''}`).join(', ') || null,
     saved_in_this_computer: c.hasPassword, no_password: c.noPassword || null, ssh: c.ssh && { host: c.ssh.host, port: c.ssh.port, user: c.ssh.user, key_file: c.ssh.keyFile, agent: c.ssh.agent || null, jump: c.ssh.jump?.host },
+    ssl: c.ssl, proxy: c.proxy && { kind: c.proxy.kind, host: c.proxy.host, port: c.proxy.port, user: c.proxy.user || null }, kerberos: c.jdbc?.kerberos,
     open: !!app.servers[c.id], version: app.servers[c.id]?.version,
   });
 
 export const connections: Record<string, Handler> = {
   list_connections: async () => app.connections.map(text).join('\n') || 'There are no connections yet; use create_connection.',
 
+  list_projects: async () =>
+    app.projects.map((p) => show({ name: p, connections: app.connections.filter((c) => c.project === p).map((c) => c.name), on_screen: p === app.project })).join('\n') || 'There are no projects; use edit_project.',
+
+  edit_project: async (a, call) => {
+    const all = a.action === 'open' && !a.project;
+    const old = all ? '' : a.action === 'create' ? '' : app.projects.find((p) => p.toLowerCase() === String(a.project).trim().toLowerCase());
+    if (old === undefined) throw new Error(`there is no project "${a.project}"; there are: ${app.projects.join(', ') || 'none'}`);
+    if (a.action === 'open') return app.openProject(old), all ? 'showing every project' : `showing ${old}`;
+    if (a.action === 'create') {
+      const name = app.createProject(a.project ?? '');
+      call.done(tr(`Projeto "${name}" criado`, `Project "${name}" created`));
+      return 'created; put connections in it with "project" in edit_connection';
+    }
+    if (a.action === 'rename' && !a.new_name?.trim()) throw new Error('missing "new_name"');
+    await app.renameProject(old, a.action === 'rename' ? a.new_name : '');
+    call.done(a.action === 'rename' ? tr(`Projeto "${old}" agora é "${a.new_name}"`, `Project "${old}" is now "${a.new_name}"`) : tr(`Projeto "${old}" desfeito`, `Project "${old}" removed`));
+    return a.action === 'rename' ? 'renamed' : 'removed; its connections stay, without a project';
+  },
+
   create_connection: async (a, call) => {
     const base: ConnectionConfig = { id: '', name: '', driver: a.driver ?? 'ansi', host: 'localhost', port: DEFAULT_PORT[a.driver as Dialect], database: '', user: '', password: null, savePassword: true, sslMode: a.driver === 'clickhouse' ? 'disable' : 'prefer', file: null, color: null, readOnly: false, ssh: null };
     if (!a.driver && !a.jdbc_driver && !a.join) throw new Error('missing "driver", "jdbc_driver" or "join"');
     let c = await apply(base, a);
-    if (c.jdbc && (c.noPassword || a.ask_password === false) && !c.ssh) await call.confirm(tr(`Criar a conexão ${c.name}?`, `Create the connection ${c.name}?`), describe(c), tr('Criar', 'Create'));
+    if (c.jdbc && (c.noPassword || a.ask_password === false) && !c.ssh && !c.proxy?.user) await call.confirm(tr(`Criar a conexão ${c.name}?`, `Create the connection ${c.name}?`), describe(c), tr('Criar', 'Create'));
     if (c.driver !== 'sqlite') c = await secrets(c, a.ask_password !== false && !c.noPassword, true, tr(`Criar a conexão ${c.name}`, `Create the connection ${c.name}`), call);
     const saved = await app.saveConnection(c);
     const after = await current(saved.id);
     call.done(tr(`Conexão "${saved.name}" criada`, `Connection "${saved.name}" created`), restore(() => current(saved.id).catch(() => null), after, () => app.deleteConnection(saved.id)));
     try {
-      const info = await rpc('testConnection', c.password || c.ssh ? { ...c, id: saved.id } : await current(saved.id));
+      const info = await rpc('testConnection', c.password || c.ssh || c.proxy ? { ...c, id: saved.id } : await current(saved.id));
       return `created ${saved.id}. It works: ${info.version}`;
     } catch (e) {
       return `created ${saved.id}, but the test failed: ${message(e)}`;
@@ -102,7 +140,7 @@ export const connections: Record<string, Handler> = {
     const moved = describe(next).join() !== describe(before).join();
     const unlocked = before.readOnly && !next.readOnly;
     const typePassword = !!a.change_password && !next.noPassword;
-    if (typePassword || a.ssh?.host) next = await secrets(next, typePassword, !!a.ssh?.host, tr(`Mudar a conexão ${c.name}`, `Change the connection ${c.name}`), call);
+    if (typePassword || a.ssh?.host || a.proxy?.host) next = await secrets(next, typePassword, !!(a.ssh?.host || a.proxy?.host), tr(`Mudar a conexão ${c.name}`, `Change the connection ${c.name}`), call);
     // The saved password goes to whatever server is here, and read-only is what protects production.
     if (moved || unlocked) {
       await call.confirm(

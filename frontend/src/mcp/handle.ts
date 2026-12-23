@@ -5,9 +5,11 @@ import { admin } from './admin';
 import { connections } from './connections';
 import { debug } from './debug';
 import { explore } from './explore';
+import { extensionTools } from './extensions';
 import { library } from './library';
+import { objects } from './objects';
 import { screen } from './screen';
 import { sql } from './sql';
 import { transfer } from './transfer';
 
-export const handlers: Record<string, Handler> = { ...connections, ...drivers, ...explore, ...sql, ...transfer, ...admin, ...library, ...debug, ...screen, undo: undoLast };
+export const handlers: Record<string, Handler> = { ...connections, ...drivers, ...explore, ...sql, ...objects, ...transfer, ...admin, ...library, ...extensionTools, ...debug, ...screen, undo: undoLast };

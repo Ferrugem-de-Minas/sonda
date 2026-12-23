@@ -234,8 +234,12 @@ impl Scripts {
 
     /// A new empty script in the connection's folder: `Script.sql`, then
     /// `Script-2.sql` and so on.
-    pub fn create(&self, conn_id: &str, folder: &str) -> Result<ScriptInfo> {
-        let folder = safe_name(folder);
+    /// `project` is the folder that holds the one of the connection, when there is one.
+    pub fn create(&self, conn_id: &str, project: &str, folder: &str) -> Result<ScriptInfo> {
+        let folder = match project.trim() {
+            "" => safe_name(folder),
+            p => format!("{}/{}", safe_name(p), safe_name(folder)),
+        };
         // Numbered across every folder, so two open tabs never share a name.
         let taken: std::collections::HashSet<String> = self
             .list()?
@@ -413,12 +417,12 @@ mod tests {
     fn scripts_are_created_saved_renamed_and_deleted() {
         let dir = tmp();
         let s = Scripts::new(&dir);
-        let a = s.create("c1", "Loja: PG/16").unwrap();
+        let a = s.create("c1", "", "Loja: PG/16").unwrap();
         assert_eq!(a.path, "Loja- PG-16/Script.sql");
         assert_eq!(a.conn_id.as_deref(), Some("c1"));
-        let b = s.create("c1", "Loja: PG/16").unwrap();
+        let b = s.create("c1", "", "Loja: PG/16").unwrap();
         assert_eq!(b.name, "Script-2");
-        let other = s.create("c2", "Outra").unwrap();
+        let other = s.create("c2", "", "Outra").unwrap();
         assert_eq!(
             other.path, "Outra/Script-3.sql",
             "names are unique across folders"

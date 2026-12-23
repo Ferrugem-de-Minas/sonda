@@ -1,10 +1,12 @@
 import { rpc } from '../api';
+import { around, lineDiff } from '../lib/lineDiff';
+import { git } from '../state/git.svelte';
 import { tr } from '../lib/i18n';
 import { app } from '../state/app.svelte';
 import type { ScriptInfo } from '../api/generated/ScriptInfo';
 import type { Task } from '../api/generated/Task';
 import type { TaskJob } from '../api/generated/TaskJob';
-import { absolute, find, hideText, restore, type Args, type Call, type Handler } from './bridge';
+import { absolute, find, hideText, restore, show, type Args, type Call, type Handler } from './bridge';
 import { connection, label, noHidden, object, open, plain, sqlItem } from './common';
 
 const connName = (id: string | null | undefined) => app.conn(id)?.name ?? null;
@@ -60,7 +62,75 @@ async function jobOf(a: Args, call: Call): Promise<TaskJob | null> {
 
 const when = (ms: number) => new Date(ms).toLocaleString('sv').slice(0, 16);
 
+/** Without "project", the one on screen; an empty name is the whole folder. */
+function place(wanted?: string): string {
+  if (wanted === undefined) return app.project;
+  return wanted && find(app.projects, wanted, (p) => [p], 'project');
+}
+
 export const library: Record<string, Handler> = {
+  view_versions: async (a) => {
+    const project = place(a.project);
+    const s = await git.refresh(project);
+    if (!s.version) throw new Error('Git is not installed on this computer');
+    if (s.folder === null) return 'These scripts have no versions yet; use edit_versions with "start".';
+    if (a.path) {
+      const files = s.files.find((f) => f.path === a.path);
+      const t = await rpc('gitDiff', { project, path: a.path, oldPath: files?.oldPath ?? null, commit: a.version ?? null });
+      return hideText(around(lineDiff(t.before, t.after)).map((l) => (l.kind === 'gap' ? `... ${l.text} equal lines` : `${l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}${l.text}`)).join('\n')) || 'the text is the same';
+    }
+    const [log, branches] = await Promise.all([rpc('gitLog', { project, limit: a.limit ?? 20, path: null }), rpc('gitBranches', { project })]);
+    return [
+      show({ branch: s.branch, branches, server: s.remote, to_send: s.ahead, to_receive: s.behind, author: s.author, scripts_folder: s.folder || 'all' }),
+      s.files.length ? `Changed since the last version:\n${s.files.map((f) => `${f.change} ${f.oldPath ? `${f.oldPath} -> ` : ''}${f.path}`).join('\n')}` : 'Nothing changed since the last version.',
+      ...(log.length ? [`History:\n${log.map((c) => `${c.id.slice(0, 12)} ${new Date(c.at).toLocaleString('sv')} ${c.author}: ${c.message}\n  ${c.files.join(', ')}`).join('\n')}`] : []),
+    ].join('\n\n');
+  },
+
+  edit_versions: async (a, call) => {
+    const project = place(a.project);
+    const s = await git.refresh(project);
+    const where = project || tr('todos os scripts', 'every script');
+    const paths: string[] = a.paths ?? s.files.map((f) => f.path);
+    const wrong = paths.find((p) => !s.files.some((f) => f.path === p));
+    if (wrong && ['save', 'undo'].includes(a.action)) throw new Error(`${wrong} did not change; use the paths view_versions shows`);
+    switch (a.action) {
+      case 'start':
+        if (a.server) await call.confirm(tr('Trazer este repositório?', 'Bring this repository?'), [where, a.server], tr('Trazer', 'Bring'));
+        await git.start(project, a.server ?? null);
+        break;
+      case 'save':
+        if (!paths.length) throw new Error('nothing changed since the last version');
+        if (!a.message?.trim()) throw new Error('missing "message"');
+        if (!s.author) throw new Error('Git does not know who signs the versions: the user has to write their name and email in the Versions tab');
+        noHidden(a.message);
+        await git.commit(project, a.message, paths);
+        break;
+      case 'undo':
+        if (!paths.length) throw new Error('nothing changed since the last version');
+        await call.confirm(tr('Voltar à última versão?', 'Go back to the last version?'), [tr('O que mudou nestes arquivos se perde, e os novos são apagados.', 'What changed in these files is lost, and the new ones are deleted.'), paths.join('\n')], tr('Desfazer', 'Undo'));
+        await git.discard(project, paths);
+        break;
+      case 'server':
+        await call.confirm(tr('Mudar o servidor das versões?', 'Change the server of the versions?'), [where, a.server || tr('nenhum', 'none')], tr('Mudar', 'Change'));
+        await git.setup(project, { remote: a.server ?? '' });
+        break;
+      case 'branch':
+        if (!a.branch) throw new Error('missing "branch"');
+        await git.switch(project, a.branch, !(await rpc('gitBranches', { project })).includes(a.branch));
+        break;
+      default: {
+        if (!s.remote) throw new Error('there is no server; use "server" first');
+        const push = a.action === 'send';
+        if (push) await call.confirm(tr('Enviar as versões?', 'Send the versions?'), [where, `${s.branch} → ${s.remote}`, tr(`${s.ahead || 'Todas as'} versões`, `${s.ahead || 'All the'} versions`)], tr('Enviar', 'Send'));
+        const clash = await git.sync(project, push ? 'push' : 'pull', a.prefer ?? null);
+        if (clash) throw new Error(`both sides changed the same lines of ${clash.join(', ')}; nothing was changed. Ask the user what stays and use "prefer"`);
+      }
+    }
+    call.done(tr(`Versões de ${where}: ${{ start: 'começo', save: 'nova versão', undo: 'desfeito', server: 'servidor', branch: `ramo ${a.branch}`, send: 'enviadas', receive: 'recebidas' }[a.action as string]}`, `Versions of ${where}: ${a.action}`));
+    return 'done';
+  },
+
   list_scripts: async (a) => {
     const list = (await rpc('listScripts')).filter((s) => !a.search || s.path.toLowerCase().includes(a.search.toLowerCase()));
     return list.map((s) => `${s.path}${s.favorite ? ' [favorite]' : ''}${s.connId ? ` (${connName(s.connId) ?? 'deleted connection'})` : ''}, ${s.size} bytes, ${when(s.modified)}`).join('\n') || 'No scripts found.';

@@ -36,6 +36,9 @@ final class Session {
     /** The limit of rows is a SET ROWCOUNT, which reaches changes too. */
     private final boolean counts;
 
+    /** PostgreSQL's own text for each value, as Sonda gets without the driver. */
+    private final boolean postgres;
+
     Session(Connection connection) throws SQLException {
         this.connection = connection;
         this.names = new Names(connection);
@@ -46,6 +49,7 @@ final class Session {
             return true;
         });
         this.counts = connection.getClass().getName().matches("(?i).*(sqlserver|jtds|sybase).*");
+        this.postgres = connection.getClass().getName().startsWith("org.postgresql.");
         this.queue = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "session");
             t.setDaemon(true);
@@ -139,7 +143,7 @@ final class Session {
         rows = st.getResultSet();
         shape = rows.getMetaData();
         left = limit < 0 ? Long.MAX_VALUE : limit;
-        out.put("columns", Cells.columns(shape));
+        out.put("columns", postgres ? Cells.postgresColumns(shape) : Cells.columns(shape));
         boolean some = true;
         for (long i = 0; i < skip && some; i++) some = rows.next();
         if (!some) left = 0;
@@ -170,7 +174,7 @@ final class Session {
                 some = false;
             } else {
                 List<Object> row = new ArrayList<>(width);
-                for (int i = 1; i <= width; i++) row.add(Cells.cell(rows, shape, i));
+                for (int i = 1; i <= width; i++) row.add(postgres ? Cells.postgres(rows, shape, i) : Cells.cell(rows, shape, i));
                 page.add(row);
                 left--;
             }

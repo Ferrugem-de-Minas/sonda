@@ -2,6 +2,7 @@
   import { tr } from '../../lib/i18n';
   import { app, type SessionsTab } from '../../state/app.svelte';
   import { rpc } from '../../api';
+  import { overJdbc } from '../../lib/dialects.svelte';
   import type { UserList } from '../../api/generated/UserList';
   import type { DbUser } from '../../api/generated/DbUser';
   import type { Privilege } from '../../api/generated/Privilege';
@@ -146,6 +147,8 @@
     form = f;
   }
 
+  // Kept equal to `schema_grants` in application/accounts.rs.
+  const NO_SCHEMA_GRANTS = ['oracle', 'hsqldb', 'firebird'];
   const SCOPES = $derived(
     dialect === 'postgres'
       ? [
@@ -155,7 +158,13 @@
           ['schema', tr('O esquema (entrar e criar nele)', 'The schema (enter it and create in it)')],
           ['database', tr('O banco (conectar, criar esquemas)', 'The database (connect, create schemas)')],
         ]
-      : [
+      : overJdbc(dialect)
+        ? [
+            ['table', tr('Uma tabela ou view', 'A table or view')],
+            ...(NO_SCHEMA_GRANTS.includes(conn?.jdbc?.driver ?? '') ? [] : [['schema', tr('Um esquema', 'A schema')]]),
+            ...(dialect === 'oracle' ? [['server', tr('O banco inteiro (criar tabelas, sessões…)', 'The entire database (create tables, sessions…)')]] : dialect === 'sqlserver' ? [['database', tr('O banco aberto', 'The open database')]] : []),
+          ]
+        : [
           ['table', tr('Uma tabela', 'A table')],
           ['database', tr('Um banco inteiro', 'An entire database')],
           ['server', tr('O servidor inteiro', 'The entire server')],
@@ -172,6 +181,10 @@
       const base = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER', 'INDEX', 'REFERENCES', 'TRIGGER', 'SHOW VIEW', 'CREATE VIEW'];
       return scope === 'table' ? base : [...base, 'EXECUTE', 'CREATE ROUTINE', 'ALTER ROUTINE', 'LOCK TABLES', 'CREATE TEMPORARY TABLES', 'EVENT'];
     }
+    if (scope === 'server' && dialect === 'oracle') return ['CREATE SESSION', 'CREATE TABLE', 'CREATE VIEW', 'CREATE SEQUENCE', 'CREATE PROCEDURE', 'CREATE TRIGGER', 'CREATE SYNONYM', 'UNLIMITED TABLESPACE', 'SELECT ANY TABLE', 'SELECT ANY DICTIONARY'];
+    if (dialect === 'sqlserver') return scope === 'database' ? ['CONNECT', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'EXECUTE', 'CREATE TABLE', 'CREATE VIEW', 'CREATE PROCEDURE', 'VIEW DEFINITION', 'SHOWPLAN'] : ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'EXECUTE', 'ALTER', 'CONTROL', 'VIEW DEFINITION'];
+    if (dialect === 'oracle') return ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'ALTER', 'INDEX', 'REFERENCES', 'EXECUTE'];
+    if (overJdbc(dialect)) return ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
     return ['SELECT', 'INSERT', 'ALTER', 'CREATE', 'DROP', 'TRUNCATE', 'OPTIMIZE', 'SHOW'];
   }
   const READ = ['SELECT', 'USAGE', 'CONNECT', 'SHOW VIEW', 'SHOW'];
@@ -189,7 +202,7 @@
   });
   function defaultObject(scope: string) {
     if (scope === 'server') return '';
-    if (scope === 'database' && dialect === 'postgres') return app.servers[tab.connId]?.database ?? '';
+    if (scope === 'database' && (dialect === 'postgres' || dialect === 'sqlserver')) return app.servers[tab.connId]?.database ?? '';
     if (scope === 'table') return '';
     return tab.schema ?? schemaNames.find((s) => s === app.servers[tab.connId]?.database) ?? schemaNames[0] ?? '';
   }
@@ -253,7 +266,7 @@
   function revoke(p: Privilege) {
     const u = current;
     if (!u) return;
-    const scope = p.scope === 'schema' && dialect !== 'postgres' ? 'database' : p.scope;
+    const scope = p.scope === 'schema' && ['mysql', 'clickhouse'].includes(dialect) ? 'database' : p.scope;
     void apply(
       { action: 'grant', name: u.name, host: u.host, privileges: p.privileges, scope, object: p.object, grantable: false, revoke: true },
       tr(`Tirar estas permissões de ${keyOf(u)}?`, `Remove these permissions from ${keyOf(u)}?`),
@@ -275,7 +288,7 @@
     const u = current;
     if (!u) return;
     void apply(
-      { action: 'drop', name: u.name, host: u.host },
+      { action: 'drop', name: u.name, host: u.host, role: !u.canLogin },
       tr(`Apagar ${u.canLogin ? 'a conta' : 'o papel'} ${keyOf(u)}?`, `Delete ${u.canLogin ? 'the account' : 'the role'} ${keyOf(u)}?`),
       u.current
         ? tr('É a conta que esta conexão usa. Depois de apagada, você não consegue mais entrar com ela.', 'This is the account this connection uses. Once it is deleted, you can no longer log in with it.')

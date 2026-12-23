@@ -3,6 +3,7 @@
   import { app, type SessionsTab } from '../../state/app.svelte';
   import { rpc, dumpToFile, openSqlFile, type DumpResult } from '../../api';
   import type { Dialect } from '../../api/generated/Dialect';
+  import NativeBackup from './NativeBackup.svelte';
   import Icon from '../../components/Icon.svelte';
 
   let { tab }: { tab: SessionsTab } = $props();
@@ -384,6 +385,7 @@
       {/if}
     {/if}
   </section>
+  {#if (dialect === 'postgres' || dialect === 'mysql') && !conn?.jdbc}<NativeBackup {tab} schemas={schemas.map((s) => s.name)} />{/if}
 </div>
 
 <style>

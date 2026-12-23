@@ -4,7 +4,7 @@
   // ones (ClickHouse's UInt64, DateTime64(3, 'America/Sao_Paulo')) keep theirs.
   const showType = (t: string) => (t === t.toUpperCase() ? t.toLowerCase() : t);
 
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { Cell, ColumnInfo } from '../api/types';
   import { app } from '../state/app.svelte';
   import { formatRows, parseTyped, type CopyFormat, type SelectionStats } from '../lib/format';
@@ -13,6 +13,8 @@
   import ValueViewer from './ValueViewer.svelte';
   import ValuesFilter from './ValuesFilter.svelte';
   import { parseBlock } from '../lib/format';
+  import { withComputed, type ComputedColumn } from '../lib/formula';
+  import FormulaDialog from './FormulaDialog.svelte';
   import { parseGeometry } from '../lib/geo';
 
   export type FilterOp = '=' | '<>' | 'null' | 'notnull';
@@ -20,8 +22,10 @@
   export type ValueCount = { value: Cell; count: number };
 
   let {
-    columns,
-    rows,
+    columns: given,
+    rows: brought,
+    computed = [],
+    onComputed,
     truncated = false,
     loading = false,
     onLoadMore,
@@ -50,6 +54,10 @@
   }: {
     columns: ColumnInfo[];
     rows: Cell[][];
+    /** Calculated columns, shown after the others. */
+    computed?: ComputedColumn[];
+    /** Lets the person create, change and remove them. */
+    onComputed?: (list: ComputedColumn[]) => void;
     truncated?: boolean;
     loading?: boolean;
     onLoadMore?: () => void;
@@ -85,6 +93,18 @@
     recordView?: boolean;
   } = $props();
 
+  // From here on, `columns` and `rows` include the calculated ones, which are the last.
+  const all = $derived(withComputed(given, brought, computed));
+  const columns = $derived(all.columns);
+  const rows = $derived(all.rows);
+  /** The formula window: the position in `computed`, or its length for a new one. */
+  let formulaAt = $state<number | null>(null);
+  function saveComputed(c: ComputedColumn | null) {
+    const at = formulaAt!;
+    formulaAt = null;
+    onComputed?.(c ? [...computed.slice(0, at), c, ...computed.slice(at + 1)] : computed.filter((_, i) => i !== at));
+  }
+
   const ROW_H = $derived(app.rowH);
   const HEAD_H = 34;
   const OVERSCAN = 8;
@@ -117,15 +137,34 @@
   let colsOpen = $state(false);
   let colsFilter = $state('');
 
-  const sort = $derived(onSort ? sortState : localSort);
+  const sort = $derived(onSort ? [...sortState, ...localSort] : localSort);
 
   // Reset view state when a new result arrives.
   // Hidden, pinned and grouped columns stay while the same columns come back (a refresh, the next page, a rerun).
   let lastCols: ColumnInfo[] | null = null;
   let lastSig = '';
+  let lastComputed = '';
   $effect(() => {
-    if (columns !== lastCols) {
-      lastCols = columns;
+    const extra = JSON.stringify(computed);
+    if (given === lastCols && extra !== lastComputed) {
+      // Only the calculated columns changed: the rest of the view stays.
+      const had = untrack(() => widths.length);
+      lastComputed = extra;
+      untrack(() => {
+        widths = columns.map((c, i) => (i < given.length ? widths[i] : measure(c, i)));
+        vis = [...vis.filter((i) => i < Math.min(had, columns.length)), ...columns.map((_, i) => i).slice(had)];
+        const there = (i: number) => i < columns.length;
+        groupBy = groupBy.filter(there);
+        groupPick = null;
+        if (groupSum !== null && !there(groupSum)) groupSum = null;
+        localSort = localSort.filter((s) => there(s.col));
+        kept = Object.fromEntries(Object.entries(kept).filter(([i]) => Number(i) < given.length));
+        if (tint !== null && !there(tint)) tint = null;
+        anchor = focus = viewer = editing = null;
+      });
+    } else if (given !== lastCols) {
+      lastCols = given;
+      lastComputed = extra;
       widths = columns.map((c, i) => measure(c, i));
       const sig = columns.map((c) => `${c.name}\u0001${c.typeName}`).join('\u0002');
       if (sig !== lastSig) {
@@ -201,7 +240,7 @@
       const set = new Set(values);
       idx = idx.filter((i) => set.has(rows[i][Number(ci)]));
     }
-    if (!localSort.length || onSort) return idx;
+    if (!localSort.length) return idx;
     return idx.sort((x, y) => {
       for (const { col, dir } of localSort) {
         const n = compare(rows[x][col], rows[y][col], columns[col]?.kind ?? 'text');
@@ -241,8 +280,14 @@
     applySort(!more ? next : cur ? sort.flatMap((s) => (s.col === i ? next : [s])) : [...sort, ...next]);
   }
   function applySort(next: Sort[]) {
-    if (onSort) onSort(next);
-    else localSort = next;
+    if (!onSort) {
+      localSort = next;
+      return;
+    }
+    // The database doesn't know the calculated columns: the grid sorts by those.
+    const theirs = next.filter((s) => s.col < given.length);
+    localSort = next.filter((s) => s.col >= given.length);
+    if (JSON.stringify(theirs) !== JSON.stringify(sortState)) onSort(theirs);
   }
 
   /** The values of a column with how many rows have each, most common first. */
@@ -253,7 +298,7 @@
   }
   function pickValues(ci: number, values: Cell[] | null) {
     valuesOf = null;
-    if (onFilterIn) {
+    if (onFilterIn && ci < given.length) {
       if (values) onFilterIn(ci, values);
       return;
     }
@@ -311,7 +356,7 @@
         const col = columns[ci];
         const t = one ? block[0][0] : block[r][c];
         if (t === undefined) continue;
-        if (col.kind === 'binary') {
+        if (col.kind === 'binary' || ci >= given.length) {
           left++;
           continue;
         }
@@ -454,7 +499,7 @@
 
   /** Data column `ci` of display row `r`. */
   function canEditData(r: number, ci: number) {
-    return editable && !!onEdit && columns[ci]?.kind !== 'binary' && rowMarks[order[r]] !== 'del';
+    return editable && !!onEdit && ci < given.length && columns[ci]?.kind !== 'binary' && rowMarks[order[r]] !== 'del';
   }
   /** Display column `c` of display row `r`. */
   function canEdit(r: number, c: number) {
@@ -600,7 +645,7 @@
       { label: recordView ? tr('Ver como grade', 'View as grid') : tr('Ver como registro', 'View as record'), icon: 'record', action: () => (recordView = !recordView) },
     ];
     items.push({ label: groupBy.includes(ci) ? tr(`Tirar ${col.name} do agrupamento`, `Remove ${col.name} from grouping`) : tr(`Agrupar por ${col.name}`, `Group by ${col.name}`), icon: 'group', action: () => toggleGroup(ci) });
-    if (onFilter && col.kind !== 'binary') {
+    if (onFilter && col.kind !== 'binary' && ci < given.length) {
       items.push('-');
       if (v === null) {
         items.push({ label: tr(`Filtrar ${col.name} IS NULL`, `Filter ${col.name} IS NULL`), icon: 'filter', action: () => onFilter(ci, 'null', v) });
@@ -728,7 +773,9 @@
     e.preventDefault();
     const col = columns[ci];
     const d = vis.indexOf(ci);
+    const mine = ci - given.length;
     const items: (MenuItem | '-')[] = [
+      ...(mine >= 0 && onComputed ? [{ label: tr('Mudar a fórmula…', 'Change the formula…'), icon: 'function', action: () => (formulaAt = mine) }, { label: tr('Tirar a coluna', 'Remove the column'), icon: 'trash', action: () => ((formulaAt = mine), saveComputed(null)) }, '-' as const] : []),
       { label: tr('Ordenar crescente', 'Sort ascending'), action: () => applySort([{ col: ci, dir: 1 }]) },
       { label: tr('Ordenar decrescente', 'Sort descending'), action: () => applySort([{ col: ci, dir: -1 }]) },
       ...(sort.length && !sort.some((s) => s.col === ci) ? [{ label: tr('Desempatar por esta coluna', 'Then sort by this column'), hint: 'Shift+' + tr('clique', 'click'), action: () => toggleSort(ci, true) }] : []),
@@ -741,6 +788,7 @@
       { label: tr('Ajustar largura', 'Fit width'), icon: 'fit', action: () => autoFit(ci) },
       '-',
       ...(vis.length > 1 ? [{ label: tr(`Ocultar ${col.name}`, `Hide ${col.name}`), icon: 'eye-off', action: () => hideColumn(ci) }] : []),
+      ...(onComputed ? [{ label: tr('Nova coluna calculada…', 'New calculated column…'), icon: 'function', action: () => (formulaAt = computed.length) }] : []),
       { label: tr('Escolher colunas…', 'Choose columns…'), icon: 'columns', action: () => (colsOpen = true) },
     ];
     if (vis.length < columns.length) items.push({ label: tr(`Mostrar todas (${columns.length - vis.length} ocultas)`, `Show all (${columns.length - vis.length} hidden)`), icon: 'eye', action: showAll });
@@ -886,10 +934,11 @@
               class:frz={d < frozen}
               class:frzlast={d === frozen - 1}
               class:grouped={groupBy.includes(ci)}
+              class:calc={ci >= given.length}
               style:left={d < frozen ? `${lefts[d]}px` : null}
               role="columnheader"
               tabindex="-1"
-              title={tr(`${c.name} · ${c.typeName}${onSort ? ' · clique para ordenar no banco' : ''} · Shift+clique ordena por várias · botão direito para mais`, `${c.name} · ${c.typeName}${onSort ? ' · click to sort in the database' : ''} · Shift+click to sort by several · right-click for more`)}
+              title={ci >= given.length ? `${c.name} = ${computed[ci - given.length].formula}` : tr(`${c.name} · ${c.typeName}${onSort ? ' · clique para ordenar no banco' : ''} · Shift+clique ordena por várias · botão direito para mais`, `${c.name} · ${c.typeName}${onSort ? ' · click to sort in the database' : ''} · Shift+click to sort by several · right-click for more`)}
               oncontextmenu={(e) => openHeadMenu(e, ci)}
             >
               <button class="hbtn" onclick={(e) => toggleSort(ci, e.shiftKey)} ondblclick={() => clickHeader(ci)}>
@@ -959,7 +1008,7 @@
       <div class="empty over">{Object.keys(kept).length ? tr('Nenhuma linha carregada passa no filtro', 'No loaded row passes the filter') : groupPick !== null ? tr('Nenhuma linha neste grupo', 'No rows in this group') : emptyText}</div>
     {/if}
     {#if valuesOf}
-      {#key valuesOf}<ValuesFilter x={valuesOf.x} y={valuesOf.y} name={columns[valuesOf.ci].name} picked={kept[valuesOf.ci] ?? null} load={() => { const ci = valuesOf!.ci; return onValues ? onValues(ci) : Promise.resolve(countValues(ci)); }} onPick={(v) => pickValues(valuesOf!.ci, v)} onClose={() => (valuesOf = null)} />{/key}
+      {#key valuesOf}<ValuesFilter x={valuesOf.x} y={valuesOf.y} name={columns[valuesOf.ci].name} picked={kept[valuesOf.ci] ?? null} load={() => { const ci = valuesOf!.ci; return onValues && ci < given.length ? onValues(ci) : Promise.resolve(countValues(ci)); }} onPick={(v) => pickValues(valuesOf!.ci, v)} onClose={() => (valuesOf = null)} />{/key}
     {/if}
     {#if colsOpen}
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
@@ -993,6 +1042,7 @@
         <footer>
           <button class="link" onclick={showAll} disabled={vis.length === columns.length && !frozen}>{tr('Mostrar todas', 'Show all')}</button>
           {#if frozen}<button class="link" onclick={() => (frozen = 0)}>{tr('Soltar fixas (', 'Unpin (')}{frozen})</button>{/if}
+          {#if onComputed}<button class="link" onclick={() => ((colsOpen = false), (formulaAt = computed.length))}>{tr('Nova calculada…', 'New calculated…')}</button>{/if}
         </footer>
       </div>
     {/if}
@@ -1039,11 +1089,19 @@
   {#if copied}<div class="copied">{copied}</div>{/if}
 </div>
 
+{#if formulaAt !== null}
+  <!-- A formula can use the calculated columns before it. -->
+  <FormulaDialog columns={columns.slice(0, given.length + formulaAt)} {rows} value={computed[formulaAt] ?? null} taken={columns.filter((_, i) => i !== given.length + formulaAt!).map((c) => c.name)} onSave={saveComputed} onRemove={computed[formulaAt] && (() => saveComputed(null))} onClose={() => (formulaAt = null)} />
+{/if}
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />
 {/if}
 
 <style>
+  .hcell.calc .htype {
+    color: var(--accent);
+    font-style: italic;
+  }
   .wrap {
     position: relative;
     height: 100%;

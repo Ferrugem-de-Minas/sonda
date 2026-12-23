@@ -4,6 +4,7 @@
   import { parse, type Inline } from './markdown';
   import { isTauri, pickFolder } from '../../api';
   import type { AiEvent } from '../../api/generated/AiEvent';
+  import Keys from '../../components/Keys.svelte';
   import Icon from '../../components/Icon.svelte';
 
   let view = $state<'chat' | 'knowledge' | 'settings'>('chat');
@@ -225,7 +226,7 @@
       </button>
       <button class="btn icon sm ghost" aria-label={tr('Nova conversa', 'New conversation')} title={tr('Nova conversa', 'New conversation')} onclick={() => connId && (app.newAiChat(connId), (view = 'chat'))} disabled={!connId || !chat?.messages.length}><Icon name="plus" size={15} /></button>
       <button class="btn icon sm ghost" class:on={view === 'settings'} aria-label={tr('Configurações do assistente', 'Assistant settings')} title={tr('Claude Code e modelo', 'Claude Code and model')} onclick={() => (view = view === 'settings' ? 'chat' : 'settings')}><Icon name="gear" size={15} /></button>
-      <button class="btn icon sm ghost" aria-label={tr('Fechar o assistente', 'Close the assistant')} title={tr('Fechar (Ctrl+J)', 'Close (Ctrl+J)')} onclick={() => app.toggleAi(false)}><Icon name="close" size={14} /></button>
+      <button class="btn icon sm ghost" aria-label={tr('Fechar o assistente', 'Close the assistant')} title={tr('Fechar', 'Close') + app.hint('assistant')} onclick={() => app.toggleAi(false)}><Icon name="close" size={14} /></button>
     </div>
   </header>
 
@@ -315,7 +316,7 @@
           <div class="sugg">
             {#each SUGGESTIONS as s (s)}<button onclick={() => send(s)} disabled={status?.found === false}>{s}</button>{/each}
           </div>
-          <p class="tip">{tr('No editor SQL, escreva', 'In the SQL editor, write')} <code>@ai</code> {tr('e o que quer numa linha e aperte', 'and what you want on one line, and press')} <kbd>Ctrl</kbd> <kbd>Enter</kbd>.</p>
+          <p class="tip">{tr('No editor SQL, escreva', 'In the SQL editor, write')} <code>@ai</code> {tr('e o que quer numa linha e aperte', 'and what you want on one line, and press')} <Keys id="run" />.</p>
         </div>
       {:else}
         {#each chat.messages as m, mi (mi)}
@@ -889,12 +890,6 @@
   }
   .stop {
     color: var(--red);
-  }
-  kbd {
-    font: 10.5px var(--mono);
-    padding: 0 4px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
   }
   @media (prefers-reduced-motion: reduce) {
     .thinking span {

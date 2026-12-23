@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { extensions } from './state/extensions.svelte';
+  import { match, pressed } from './lib/shortcuts';
   import { tr } from './lib/i18n';
   import logo from './assets/logo.svg';
   import { onMount } from 'svelte';
@@ -9,6 +11,8 @@
   import TableTabView from './features/table/TableTabView.svelte';
   import ConnectionDialog from './features/connections/ConnectionDialog.svelte';
   import MockDialog from './features/table/MockDialog.svelte';
+  import NewObjectDialog from './features/objects/NewObjectDialog.svelte';
+  import RowSecurityDialog from './features/objects/RowSecurityDialog.svelte';
   import MaintenanceDialog from './features/admin/MaintenanceDialog.svelte';
   import CommandPalette from './features/home/CommandPalette.svelte';
   import BuilderTabView from './features/builder/BuilderTabView.svelte';
@@ -21,6 +25,7 @@
   import PasswordDialog from './features/connections/PasswordDialog.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import VariablesDialog from './features/sql/VariablesDialog.svelte';
+  import GitTabView from './features/git/GitTabView.svelte';
   import SettingsDialog from './features/settings/SettingsDialog.svelte';
   import AdminTabView from './features/admin/AdminTabView.svelte';
   import TableDesignView from './features/table/TableDesignView.svelte';
@@ -32,7 +37,7 @@
   import CompareTabView from './features/compare/CompareTabView.svelte';
   import DebugTabView from './features/debug/DebugTabView.svelte';
   import AiPanel from './features/assistant/AiPanel.svelte';
-  import { applyTheme } from './lib/themes';
+  import { added, applyTheme } from './lib/themes.svelte';
   import Icon from './components/Icon.svelte';
   import McpButton from './mcp/McpButton.svelte';
   import McpHost from './mcp/McpHost.svelte';
@@ -71,6 +76,7 @@
     return () => mq?.removeEventListener('change', on);
   });
   $effect(() => {
+    void added.list;
     if (app.dialog?.kind !== 'settings') applyTheme(app.settings.theme, systemDark);
   });
   $effect(() => {
@@ -85,6 +91,7 @@
 
   onMount(async () => {
     try {
+      void extensions.load().catch(() => {});
       await app.loadConnections();
       if (app.aiOpen) void app.loadAiStatus();
       if (isDemo) {
@@ -119,45 +126,45 @@
     window.addEventListener('pointerup', up);
   }
 
-  function shortcuts(e: KeyboardEvent) {
-    const mod = e.ctrlKey || e.metaKey;
-    if (!mod || app.dialog) return;
-    const k = e.key.toLowerCase();
-    if ((k === 'k' && !e.shiftKey) || (k === 'p' && !e.shiftKey)) {
-      e.preventDefault();
-      app.palette = !app.palette;
-    } else if (app.palette) {
-      return;
-    } else if (k === 'h' && !e.shiftKey) {
-      if (e.defaultPrevented) return;
-      e.preventDefault();
-      app.openHistory();
-    } else if (k === 'f' && e.shiftKey) {
-      // Inside the SQL editor the same keys format the script.
-      if (e.defaultPrevented) return;
-      const id = app.activeConnId ?? app.connections.find((c) => app.servers[c.id])?.id ?? app.connections[0]?.id;
-      if (!id) return;
-      e.preventDefault();
-      app.openSearch(id);
-    } else if (k === 't' && !e.shiftKey) {
-      e.preventDefault();
-      app.newSqlTab();
-    } else if (k === 'w' && app.activeTabId) {
-      e.preventDefault();
-      app.requestClose(app.activeTabId);
-    } else if (k === 'j' && !e.shiftKey) {
-      e.preventDefault();
-      app.toggleAi();
-    } else if (k === ',') {
-      e.preventDefault();
-      app.dialog = { kind: 'settings' };
-    } else if (e.key === 'Tab' && app.tabs.length > 1) {
-      e.preventDefault();
-      const i = app.tabs.findIndex((t) => t.id === app.activeTabId);
-      const n = (i + (e.shiftKey ? -1 : 1) + app.tabs.length) % app.tabs.length;
-      app.activeTabId = app.tabs[n].id;
-    }
+  const actions: Record<string, () => unknown> = {
+    history: () => app.openHistory(),
+    search: () => {
+      const id = app.activeConnId ?? app.mine.find((c) => app.servers[c.id])?.id ?? app.mine[0]?.id;
+      if (id) app.openSearch(id);
+    },
+    new_editor: () => app.newSqlTab(),
+    close_tab: () => app.activeTabId && app.requestClose(app.activeTabId),
+    assistant: () => app.toggleAi(),
+    settings: () => (app.dialog = { kind: 'settings' }),
+    next_tab: () => turn(1),
+    previous_tab: () => turn(-1),
+  };
+  function turn(by: 1 | -1) {
+    const tabs = app.shownTabs;
+    if (tabs.length < 2) return;
+    const i = tabs.findIndex((t) => t.id === app.activeTabId);
+    app.activeTabId = tabs[(i + by + tabs.length) % tabs.length].id;
   }
+  /** Before anyone else hears the keys, so the editor doesn't keep the ones chosen for the app. */
+  function shortcuts(e: KeyboardEvent) {
+    if (app.dialog || e.isComposing) return;
+    const keys = pressed(e);
+    const custom = app.settings.shortcuts;
+    const id = match('app', keys, custom);
+    // The same keys can mean something else in the editor, like formatting the script.
+    if (!id || ((e.target as HTMLElement | null)?.closest?.('.cm-editor') && match('editor', keys, custom))) return;
+    if (app.palette && id !== 'palette') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (id === 'palette') app.palette = !app.palette;
+    else actions[id]?.();
+  }
+
+  // What opens in another project takes the screen there.
+  $effect(() => {
+    const t = app.activeTab;
+    if (t && !app.inProject(t.connId)) app.openProject(app.conn(t.connId)?.project ?? '');
+  });
 
   function tabIcon(t: (typeof app.tabs)[number]) {
     if (t.kind === 'sql') return t.filePath ? 'snippet' : 'sql';
@@ -169,6 +176,7 @@
     if (t.kind === 'compare') return 'compare';
     if (t.kind === 'debug') return 'bug';
     if (t.kind === 'history') return 'history';
+    if (t.kind === 'git') return 'undo';
     if (t.kind === 'builder') return 'group';
     if (t.kind === 'dashboard') return 'chart';
     return t.objKind === 'system' ? 'table' : t.objKind;
@@ -185,7 +193,7 @@
   }
 </script>
 
-<svelte:window onkeydown={shortcuts} />
+<svelte:window onkeydowncapture={shortcuts} />
 
 <div class="shell" class:withai={app.aiOpen} class:prod={activeConn?.environment === 'production'} style:--side="{sideW}px" style:--ai="{aiW}px">
   <header class="top">
@@ -207,17 +215,17 @@
       {/if}
     </div>
 
-    <button class="goto" onclick={() => (app.palette = true)} title={tr('Ir para tabela, script ou ação (Ctrl+K)', 'Go to a table, script or action (Ctrl+K)')}>
-      <Icon name="search" size={14} /><span>{tr('Ir para…', 'Go to…')}</span><kbd>Ctrl K</kbd>
+    <button class="goto" onclick={() => (app.palette = true)} title={tr('Ir para tabela, script ou ação', 'Go to a table, script or action') + app.hint('palette')}>
+      <Icon name="search" size={14} /><span>{tr('Ir para…', 'Go to…')}</span>{#if app.keys('palette')}<kbd>{app.keys('palette')}</kbd>{/if}
     </button>
 
     <div class="tools">
-      <button class="btn icon ghost" onclick={() => app.openHistory()} title={tr('Histórico de comandos (Ctrl+H)', 'Command history (Ctrl+H)')} aria-label={tr('Histórico de comandos', 'Command history')}><Icon name="history" size={15} /></button>
+      <button class="btn icon ghost" onclick={() => app.openHistory()} title={tr('Histórico de comandos', 'Command history') + app.hint('history')} aria-label={tr('Histórico de comandos', 'Command history')}><Icon name="history" size={15} /></button>
       <button class="btn sm ghost" onclick={() => app.openTasks()} title={tr('Exportações, backups e cópias guardados', 'Saved exports, backups and copies')}><Icon name="event" size={14} /><span class="tl">{tr('Tarefas', 'Tasks')}</span>{#if app.tasks.some((t) => t.runs[0] && !t.runs[0].ok)}<span class="taskbad" title={tr('A última execução de uma tarefa falhou', 'The last run of a task failed')}></span>{/if}</button>
-      <button class="btn sm ghost" onclick={() => app.newSqlTab()} title={tr('Novo editor SQL (Ctrl+T)', 'New SQL editor (Ctrl+T)')}><Icon name="plus" size={14} />{tr('Editor SQL', 'SQL editor')}</button>
-      <button class="btn sm ghost aibtn" class:on={app.aiOpen} onclick={() => app.toggleAi()} title={tr('Assistente com o Claude (Ctrl+J)', 'Assistant with Claude (Ctrl+J)')} aria-pressed={app.aiOpen}><Icon name="sparkle" size={14} /><span class="tl">{tr('Assistente', 'Assistant')}</span></button>
+      <button class="btn sm ghost" onclick={() => app.newSqlTab()} title={tr('Novo editor SQL', 'New SQL editor') + app.hint('new_editor')}><Icon name="plus" size={14} />{tr('Editor SQL', 'SQL editor')}</button>
+      <button class="btn sm ghost aibtn" class:on={app.aiOpen} onclick={() => app.toggleAi()} title={tr('Assistente com o Claude', 'Assistant with Claude') + app.hint('assistant')} aria-pressed={app.aiOpen}><Icon name="sparkle" size={14} /><span class="tl">{tr('Assistente', 'Assistant')}</span></button>
       {#if isTauri && !isDemo}<McpButton />{/if}
-      <button class="btn icon ghost" aria-label={tr('Tema e preferências', 'Theme and preferences')} title={tr('Tema e preferências (Ctrl+,)', 'Theme and preferences (Ctrl+,)')} onclick={() => (app.dialog = { kind: 'settings' })}>
+      <button class="btn icon ghost" aria-label={tr('Tema e preferências', 'Theme and preferences')} title={tr('Tema e preferências', 'Theme and preferences') + app.hint('settings')} onclick={() => (app.dialog = { kind: 'settings' })}>
         <Icon name="gear" />
       </button>
     </div>
@@ -229,9 +237,9 @@
   <div class="sidedrag" role="separator" aria-orientation="vertical" onpointerdown={dragSide}></div>
 
   <main class="main">
-    {#if app.tabs.length > 0}
+    {#if app.shownTabs.length > 0}
       <div class="tabs scroll-thin" role="tablist">
-        {#each app.tabs as t (t.id)}
+        {#each app.shownTabs as t (t.id)}
           {@const c = app.conn(t.connId)}
           <div
             class="tab"
@@ -256,12 +264,12 @@
             <button class="x" aria-label={tr('Fechar aba', 'Close tab')} onclick={(e) => (e.stopPropagation(), app.requestClose(t.id))}><Icon name="close" size={12} /></button>
           </div>
         {/each}
-        <button class="newtab" aria-label={tr('Novo editor', 'New editor')} title={tr('Novo editor SQL (Ctrl+T)', 'New SQL editor (Ctrl+T)')} onclick={() => app.newSqlTab()}><Icon name="plus" size={15} /></button>
+        <button class="newtab" aria-label={tr('Novo editor', 'New editor')} title={tr('Novo editor SQL', 'New SQL editor') + app.hint('new_editor')} onclick={() => app.newSqlTab()}><Icon name="plus" size={15} /></button>
       </div>
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else if t.kind === 'compare'}<CompareTabView tab={t} />{:else if t.kind === 'builder'}<BuilderTabView tab={t} />{:else if t.kind === 'dashboard'}<DashboardTabView tab={t} visible={t.id === app.activeTabId} />{:else if t.kind === 'history'}<HistoryTabView tab={t} />{:else if t.kind === 'debug'}<DebugTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else if t.kind === 'compare'}<CompareTabView tab={t} />{:else if t.kind === 'builder'}<BuilderTabView tab={t} />{:else if t.kind === 'dashboard'}<DashboardTabView tab={t} visible={t.id === app.activeTabId} />{:else if t.kind === 'history'}<HistoryTabView tab={t} />{:else if t.kind === 'git'}<GitTabView tab={t} visible={t.id === app.activeTabId} />{:else if t.kind === 'debug'}<DebugTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
           </div>
         {/each}
       </div>
@@ -287,6 +295,10 @@
   {#key app.dialog}<DriversDialog add={app.dialog.add} name={app.dialog.name} />{/key}
 {:else if app.dialog?.kind === 'mock'}
   <MockDialog connId={app.dialog.connId} schema={app.dialog.schema} table={app.dialog.table} />
+{:else if app.dialog?.kind === 'newObject'}
+  {#key app.dialog}<NewObjectDialog connId={app.dialog.connId} schema={app.dialog.schema} kind={app.dialog.what} values={app.dialog.values} done={app.dialog.done} />{/key}
+{:else if app.dialog?.kind === 'rowSecurity'}
+  {#key app.dialog}<RowSecurityDialog connId={app.dialog.connId} schema={app.dialog.schema} table={app.dialog.table} />{/key}
 {:else if app.dialog?.kind === 'maintenance'}
   {#key app.dialog}<MaintenanceDialog connId={app.dialog.connId} schema={app.dialog.schema} tables={app.dialog.tables} />{/key}
 {:else if app.dialog?.kind === 'importConnections'}
@@ -298,7 +310,7 @@
 {:else if app.dialog?.kind === 'variables'}
   <VariablesDialog names={app.dialog.names} values={app.dialog.values} resolve={app.dialog.resolve} />
 {:else if app.dialog?.kind === 'settings'}
-  <SettingsDialog />
+  <SettingsDialog start={app.dialog.pane} />
 {:else if app.dialog?.kind === 'import'}
   {#key app.dialog}<ImportDialog connId={app.dialog.connId} schema={app.dialog.schema} table={app.dialog.table} />{/key}
 {:else if app.dialog?.kind === 'copy'}

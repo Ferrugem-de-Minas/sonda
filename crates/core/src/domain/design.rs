@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::domain::flavor::{standard_columns, words, Target, Words};
 use crate::domain::model::{DbError, TableDetails};
 use crate::domain::sql::literal::literal;
 use crate::domain::sql::quote::{qualified, quote_ident};
@@ -125,6 +126,8 @@ fn text(s: &str, d: Dialect) -> String {
 
 struct Ctx {
     d: Dialect,
+    /// How this database writes its changes, when the dialect alone doesn't say.
+    w: Option<Words>,
     table: String,
     name: String,
 }
@@ -138,6 +141,13 @@ impl Ctx {
             .map(|c| self.q(c))
             .collect::<Vec<_>>()
             .join(", ")
+    }
+    /// A format of `flavor.rs` for one column, `new` being another name for it.
+    fn fill(&self, format: &str, column: &str, new: &str) -> String {
+        format
+            .replace("{t}", &self.table)
+            .replace("{c}", &self.q(column))
+            .replace("{n}", &self.q(new))
     }
     fn qualified(&self, schema: &str, name: &str) -> String {
         qualified(schema, name, self.d)
@@ -155,7 +165,32 @@ fn ch_type(c: &ColumnDesign) -> String {
     }
 }
 
-fn check(design: &TableDesign, d: Dialect) -> Result<(), String> {
+/// The databases whose words come from the list in `flavor.rs`.
+fn own_words(to: Target) -> Option<Words> {
+    let listed = to.d == Dialect::Ansi || (to.d == Dialect::Hive && standard_columns(to.product));
+    listed.then(|| words(to.product))
+}
+
+fn check(design: &TableDesign, to: Target) -> Result<(), String> {
+    let d = to.d;
+    let own = own_words(to);
+    if own.is_some_and(|w| !w.indexes) && design.indexes.iter().any(|i| i.original.is_none()) {
+        return Err(crate::i18n::tr(
+            "Este banco não tem índices.",
+            "This database has no indexes.",
+        )
+        .into());
+    }
+    if own.is_some_and(|w| !w.comments)
+        && (clean(&design.comment).is_some()
+            || design.columns.iter().any(|c| clean(&c.comment).is_some()))
+    {
+        return Err(crate::i18n::tr(
+            "O Sonda não sabe gravar comentários neste banco.",
+            "Sonda can't write comments in this database.",
+        )
+        .into());
+    }
     if design.name.trim().is_empty() {
         return Err(crate::i18n::tr("Dê um nome à tabela.", "Give the table a name.").into());
     }
@@ -401,6 +436,9 @@ fn create_index(cx: &Ctx, schema: &str, i: &IndexDesign) -> String {
 }
 
 fn drop_index(cx: &Ctx, schema: &str, name: &str) -> String {
+    if let Some(f) = cx.w.and_then(|w| w.drop_index) {
+        return f.replace("{t}", &cx.table).replace("{n}", &cx.q(name));
+    }
     match cx.d {
         Dialect::Postgres | Dialect::Sqlite | Dialect::Oracle | Dialect::Ansi | Dialect::Hive => {
             format!("DROP INDEX {}", cx.qualified(schema, name))
@@ -410,11 +448,14 @@ fn drop_index(cx: &Ctx, schema: &str, name: &str) -> String {
 }
 
 /// `CREATE TABLE` with its key, foreign keys, indexes and comments.
-pub fn create(design: &TableDesign, d: Dialect) -> Result<Plan, String> {
-    check(design, d)?;
+pub fn create<'a>(design: &TableDesign, to: impl Into<Target<'a>>) -> Result<Plan, String> {
+    let to = to.into();
+    let d = to.d;
+    check(design, to)?;
     let name = design.name.trim().to_string();
     let cx = Ctx {
         d,
+        w: own_words(to),
         table: qualified(&design.schema, &name, d),
         name: name.clone(),
     };
@@ -497,6 +538,60 @@ fn drop_default(cx: &Ctx, column: &str) -> String {
     )
 }
 
+/// What changes in a column that keeps its name, in the database's words.
+fn change_column(
+    cx: &Ctx,
+    w: Words,
+    c: &ColumnDesign,
+    o: &crate::domain::model::ColumnMeta,
+) -> Result<Vec<String>, String> {
+    let (ty, def) = (c.data_type.trim(), clean(&c.default));
+    let retyped = !same(ty, &o.data_type);
+    let (null, default) = (c.nullable != o.nullable, !same_opt(&c.default, &o.default));
+    let fill = |f: &str| cx.fill(f, c.name.trim(), "").replace("{ty}", ty);
+    let mut out = vec![];
+    let changes_type = |f: Option<&'static str>| {
+        f.ok_or_else(|| {
+            crate::i18n::tr(
+                "Este banco não muda o tipo de uma coluna.",
+                "This database can't change the type of a column.",
+            )
+            .to_string()
+        })
+    };
+    if w.whole {
+        if retyped || null || default {
+            let mut whole = column_def(cx, c, None);
+            if c.nullable && null {
+                whole.push_str(" NULL");
+            }
+            out.push(fill(changes_type(w.retype)?).replace("{def}", &whole));
+        }
+    } else {
+        if retyped {
+            out.push(fill(changes_type(w.retype)?));
+        }
+        if null {
+            out.push(fill(if c.nullable { w.nullable } else { w.not_null }));
+        }
+        if default {
+            out.push(fill(&match def {
+                Some(def) => format!("ALTER TABLE {{t}} ALTER COLUMN {{c}} SET DEFAULT {def}"),
+                None => "ALTER TABLE {t} ALTER COLUMN {c} DROP DEFAULT".into(),
+            }));
+        }
+    }
+    if !same_opt(&c.comment, &o.comment) {
+        out.push(format!(
+            "COMMENT ON COLUMN {}.{} IS {}",
+            cx.table,
+            cx.q(c.name.trim()),
+            text(&clean(&c.comment).unwrap_or_default(), cx.d)
+        ));
+    }
+    Ok(out)
+}
+
 fn same(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
@@ -506,12 +601,19 @@ fn same_opt(a: &Option<String>, b: &Option<String>) -> bool {
 }
 
 /// The statements that turn `current` into `design`.
-pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result<Plan, String> {
-    check(design, d)?;
+pub fn alter<'a>(
+    current: &TableDetails,
+    design: &TableDesign,
+    to: impl Into<Target<'a>>,
+) -> Result<Plan, String> {
+    let to = to.into();
+    let d = to.d;
+    check(design, to)?;
     let schema = &design.schema;
     let name = current.name.clone();
     let cx = Ctx {
         d,
+        w: own_words(to),
         table: qualified(schema, &name, d),
         name: name.clone(),
     };
@@ -735,6 +837,7 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
     if pk_changed && !cur_pk.is_empty() {
         out.push(alter(match d {
             Dialect::Mysql => "DROP PRIMARY KEY".into(),
+            _ if cx.w.is_some_and(|w| w.drop_key.is_some()) => "DROP PRIMARY KEY".into(),
             _ => {
                 let pk = current
                     .constraints
@@ -748,7 +851,10 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
         }));
     }
     for n in &dropped_cols {
-        out.push(alter(format!("DROP COLUMN {}", cx.q(n))));
+        out.push(match cx.w {
+            Some(w) => cx.fill(w.drop, n, ""),
+            None => alter(format!("DROP COLUMN {}", cx.q(n))),
+        });
     }
     // 2. Columns.
     for c in &design.columns {
@@ -756,12 +862,17 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
         match &c.original {
             None => {
                 let def = column_def(&cx, c, None);
-                out.push(alter(match d {
-                    Dialect::Oracle => format!("ADD ({def})"),
-                    Dialect::Sqlserver => format!("ADD {def}"),
-                    Dialect::Hive => format!("ADD COLUMNS ({def})"),
-                    _ => format!("ADD COLUMN {def}"),
-                }));
+                out.push(
+                    cx.w.map(|w| w.add.replace("{t}", &cx.table).replace("{def}", &def))
+                        .unwrap_or_else(|| {
+                            alter(match d {
+                                Dialect::Oracle => format!("ADD ({def})"),
+                                Dialect::Sqlserver => format!("ADD {def}"),
+                                Dialect::Hive => format!("ADD COLUMNS ({def})"),
+                                _ => format!("ADD COLUMN {def}"),
+                            })
+                        }),
+                );
                 if comments_apart(d) {
                     if let Some(cm) = clean(&c.comment) {
                         out.push(format!(
@@ -794,6 +905,8 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
                         text(&format!("{}.{}", cx.table, cx.q(old)), d),
                         text(new_name, d)
                     ));
+                } else if let Some(w) = cx.w.filter(|_| is_renamed) {
+                    out.push(cx.fill(w.rename_column, old, new_name));
                 } else if is_renamed {
                     out.push(alter(format!(
                         "RENAME COLUMN {} TO {}",
@@ -803,6 +916,10 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
                 }
                 let Some(o) = changed else { continue };
                 let col = cx.q(new_name);
+                if let Some(w) = cx.w {
+                    out.extend(change_column(&cx, w, c, o)?);
+                    continue;
+                }
                 match d {
                     Dialect::Postgres => {
                         if !same(&c.data_type, &o.data_type) {
@@ -890,31 +1007,6 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
                             ));
                         }
                     }
-                    Dialect::Ansi => {
-                        if !same(&c.data_type, &o.data_type) {
-                            out.push(alter(format!(
-                                "ALTER COLUMN {col} SET DATA TYPE {}",
-                                c.data_type.trim()
-                            )));
-                        }
-                        if c.nullable != o.nullable {
-                            let what = if c.nullable { "DROP" } else { "SET" };
-                            out.push(alter(format!("ALTER COLUMN {col} {what} NOT NULL")));
-                        }
-                        if !same_opt(&c.default, &o.default) {
-                            out.push(alter(match clean(&c.default) {
-                                Some(def) => format!("ALTER COLUMN {col} SET DEFAULT {def}"),
-                                None => format!("ALTER COLUMN {col} DROP DEFAULT"),
-                            }));
-                        }
-                        if !same_opt(&c.comment, &o.comment) {
-                            out.push(format!(
-                                "COMMENT ON COLUMN {}.{col} IS {}",
-                                cx.table,
-                                text(&clean(&c.comment).unwrap_or_default(), d)
-                            ));
-                        }
-                    }
                     Dialect::Hive if !same(&c.data_type, &o.data_type) => {
                         out.push(alter(format!(
                             "CHANGE COLUMN {col} {col} {}",
@@ -967,7 +1059,32 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
             Dialect::Sqlite | Dialect::Sqlserver => {}
         }
     }
-    if table_renamed {
+    if let Some(w) = cx.w {
+        let touched = !dropped_cols.is_empty()
+            || design
+                .columns
+                .iter()
+                .any(|c| c.original.is_some() && col_changed(c).is_some());
+        if let Some(f) = w.after.filter(|_| touched) {
+            // The statement goes inside a text.
+            out.push(f.replace("{t}", &cx.table.replace('\'', "''")));
+        }
+        if table_renamed {
+            let to = design.name.trim();
+            let Some(f) = w.rename_table else {
+                return Err(crate::i18n::tr(
+                    "Este banco não muda o nome de uma tabela.",
+                    "This database can't rename a table.",
+                )
+                .into());
+            };
+            out.push(
+                f.replace("{t}", &cx.table)
+                    .replace("{q}", &cx.qualified(schema, to))
+                    .replace("{n}", &cx.q(to)),
+            );
+        }
+    } else if table_renamed {
         let to = design.name.trim();
         out.push(match d {
             Dialect::Postgres | Dialect::Sqlite | Dialect::Oracle | Dialect::Ansi => {
@@ -1041,6 +1158,7 @@ fn sqlite_rebuild(
     ));
     let target = Ctx {
         d: cx.d,
+        w: None,
         table: cx.qualified(schema, &final_name),
         name: final_name.clone(),
     };

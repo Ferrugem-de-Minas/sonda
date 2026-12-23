@@ -56,7 +56,7 @@ const { app } = await import('../state/app.svelte');
 const { handlers } = await import('./handle');
 const { DECLINED, HIDDEN, history, run, testCall } = await import('./bridge');
 const text = async (files: Record<string, () => Promise<unknown>>) => (await Promise.all(Object.values(files).map((f) => f()))).join('\n');
-const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob(['../state/app.svelte.ts', '../state/drivers.svelte.ts'], { query: '?raw', import: 'default' })));
+const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob(['../state/app.svelte.ts', '../state/drivers.svelte.ts', '../state/nativeBackups.svelte.ts', '../state/git.svelte.ts', '../state/extensions.svelte.ts'], { query: '?raw', import: 'default' })));
 const rpcTypes = await text(import.meta.glob('../api/generated/rpc.ts', { query: '?raw', import: 'default' }));
 
 const go = (name: string, args: any = {}, call = testCall()) => run(handlers, name, args, call);

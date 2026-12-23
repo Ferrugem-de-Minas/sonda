@@ -9,7 +9,7 @@ use sqlx::pool::PoolConnection;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow};
 use sqlx::{Column, Either, Executor, Row, TypeInfo, ValueRef};
 
-use super::sqlx_util::{db_error, friendly};
+use super::sqlx_util::{db_error, friendly, ready};
 use super::{group_columns, Driver, DriverSession};
 use crate::application::ports::RowSink;
 use crate::domain::model::*;
@@ -117,10 +117,10 @@ impl Driver for Pool {
 
     async fn completion(&self, schema: &str) -> Result<Vec<(String, Vec<String>)>> {
         let qs = quote_ident(schema, Dialect::Sqlite);
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(ready(format!(
             "SELECT m.name, c.name FROM {qs}.sqlite_master m JOIN pragma_table_info(m.name, ?) c
              WHERE m.type IN ('table','view') ORDER BY m.name, c.cid"
-        ))
+        )))
         .bind(schema)
         .fetch_all(&self.0)
         .await?;
@@ -145,20 +145,24 @@ impl DriverSession for Session {
     async fn complete_columns(&mut self, sql: &str, rs: &mut ResultSet) {
         if rs.is_query && rs.columns.is_empty() {
             // No rows came back, so ask for the column list.
-            if let Ok(d) = self.0.describe(sql).await {
+            if let Ok(d) = self
+                .0
+                .describe(sqlx::SqlSafeStr::into_sql_str(ready(sql)))
+                .await
+            {
                 rs.columns = d.columns().iter().map(column_info).collect();
             }
         }
     }
 
     async fn run_simple(&mut self, sql: &str) -> Result<()> {
-        self.0.execute(sql).await?;
+        self.0.execute(sqlx::raw_sql(ready(sql))).await?;
         Ok(())
     }
 
     async fn export(&mut self, sql: &str, sink: &mut dyn RowSink) -> Result<u64> {
         let mut n = 0;
-        let mut s = sqlx::raw_sql(sql).fetch(&mut *self.0);
+        let mut s = sqlx::raw_sql(ready(sql)).fetch(&mut *self.0);
         while let Some(row) = s.try_next().await? {
             if n == 0 {
                 let cols: Vec<ColumnInfo> = row.columns().iter().map(column_info).collect();
@@ -194,7 +198,7 @@ async fn run(
     limit: usize,
     rs: &mut ResultSet,
 ) -> Result<(), sqlx::Error> {
-    let mut stream = sqlx::raw_sql(sql).fetch_many(&mut **c);
+    let mut stream = sqlx::raw_sql(ready(sql)).fetch_many(&mut **c);
     while let Some(item) = stream.try_next().await? {
         match item {
             Either::Left(done) => {
@@ -269,7 +273,7 @@ async fn lite_objects(p: &sqlx::SqlitePool, schema: &str) -> Result<Vec<ObjectIn
         "SELECT name, type, tbl_name FROM {} WHERE type IN ('table','view','trigger') ORDER BY type, name",
         lite_master(schema)
     );
-    let rows = sqlx::query(&sql).fetch_all(p).await?;
+    let rows = sqlx::query(ready(sql)).fetch_all(p).await?;
     Ok(rows
         .into_iter()
         .map(|r| {
@@ -297,16 +301,18 @@ async fn lite_objects(p: &sqlx::SqlitePool, schema: &str) -> Result<Vec<ObjectIn
 
 async fn lite_details(p: &sqlx::SqlitePool, schema: &str, name: &str) -> Result<TableDetails> {
     let master = lite_master(schema);
-    let row = sqlx::query(&format!("SELECT type, sql FROM {master} WHERE name=?"))
-        .bind(name)
-        .fetch_optional(p)
-        .await?
-        .ok_or_else(|| {
-            anyhow!(
-                "{}",
-                crate::trf!("Objeto {name} não encontrado", "Object {name} not found")
-            )
-        })?;
+    let row = sqlx::query(ready(format!(
+        "SELECT type, sql FROM {master} WHERE name=?"
+    )))
+    .bind(name)
+    .fetch_optional(p)
+    .await?
+    .ok_or_else(|| {
+        anyhow!(
+            "{}",
+            crate::trf!("Objeto {name} não encontrado", "Object {name} not found")
+        )
+    })?;
     let ty: String = row.get(0);
     let mut t = TableDetails {
         schema: schema.into(),
@@ -320,7 +326,7 @@ async fn lite_details(p: &sqlx::SqlitePool, schema: &str, name: &str) -> Result<
     }
     let qs = quote_ident(schema, Dialect::Sqlite);
     // table_xinfo also lists generated columns (hidden = 2 or 3).
-    let rows = sqlx::query(&format!("SELECT cid, name, type, \"notnull\", dflt_value, pk, hidden FROM {qs}.pragma_table_xinfo(?)"))
+    let rows = sqlx::query(ready(format!("SELECT cid, name, type, \"notnull\", dflt_value, pk, hidden FROM {qs}.pragma_table_xinfo(?)")))
         .bind(name)
         .fetch_all(p)
         .await?;
@@ -359,24 +365,24 @@ async fn lite_details(p: &sqlx::SqlitePool, schema: &str, name: &str) -> Result<
             ..Default::default()
         });
     }
-    let idx = sqlx::query(&format!(
+    let idx = sqlx::query(ready(format!(
         "SELECT name, \"unique\", origin FROM {qs}.pragma_index_list(?)"
-    ))
+    )))
     .bind(name)
     .fetch_all(p)
     .await?;
     for r in idx {
         let iname: String = r.get(0);
         let origin: String = r.get(2);
-        let cols: Vec<String> = sqlx::query_scalar(&format!(
+        let cols: Vec<String> = sqlx::query_scalar(ready(format!(
             "SELECT coalesce(name, '<expressão>') FROM {qs}.pragma_index_info(?) ORDER BY seqno"
-        ))
+        )))
         .bind(&iname)
         .fetch_all(p)
         .await?;
-        let def: Option<String> = sqlx::query_scalar(&format!(
+        let def: Option<String> = sqlx::query_scalar(ready(format!(
             "SELECT sql FROM {master} WHERE type='index' AND name=?"
-        ))
+        )))
         .bind(&iname)
         .fetch_optional(p)
         .await?
@@ -395,9 +401,9 @@ async fn lite_details(p: &sqlx::SqlitePool, schema: &str, name: &str) -> Result<
             definition: def,
         });
     }
-    let fks = sqlx::query(&format!(
+    let fks = sqlx::query(ready(format!(
         "SELECT id, seq, \"table\", \"from\", \"to\", on_update, on_delete FROM {qs}.pragma_foreign_key_list(?) ORDER BY id, seq"
-    ))
+    )))
     .bind(name)
     .fetch_all(p)
     .await?;
@@ -426,7 +432,7 @@ async fn lite_details(p: &sqlx::SqlitePool, schema: &str, name: &str) -> Result<
     if ty == "table" {
         let q = format!("{qs}.{}", quote_ident(name, Dialect::Sqlite));
         // Exact counts are cheap enough for a local file up to a few million rows.
-        t.row_estimate = sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM {q}"))
+        t.row_estimate = sqlx::query_scalar::<_, i64>(ready(format!("SELECT count(*) FROM {q}")))
             .fetch_one(p)
             .await
             .ok();

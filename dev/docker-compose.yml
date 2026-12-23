@@ -1,10 +1,10 @@
-# Bancos de teste: docker compose -f dev/docker-compose.yml up -d --wait
+# Bancos de teste: sh dev/tls/make.sh && docker compose -f dev/docker-compose.yml up -d --wait
 services:
   postgres:
     image: postgres:16-alpine
     environment: { POSTGRES_PASSWORD: sonda, POSTGRES_USER: sonda, POSTGRES_DB: loja }
     ports: ["55432:5432"]
-    volumes: ["./fixtures/postgres.sql:/docker-entrypoint-initdb.d/01.sql:ro"]
+    volumes: ["./fixtures/postgres.sql:/docker-entrypoint-initdb.d/01.sql:ro", "./tls/postgres.sh:/docker-entrypoint-initdb.d/00-tls.sh:ro", "./tls/out:/tls:ro"]
     healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "sonda", "-d", "loja"], interval: 2s, retries: 60 }
   postgres12:
     image: postgres:12-alpine
@@ -15,15 +15,24 @@ services:
   mysql:
     image: mysql:8.4
     environment: { MYSQL_ROOT_PASSWORD: sonda, MYSQL_USER: sonda, MYSQL_PASSWORD: sonda, MYSQL_DATABASE: loja }
+    command: ["--ssl-ca=/tls/ca.pem", "--ssl-cert=/tls/server.pem", "--ssl-key=/tls/server.key"]
     ports: ["53306:3306"]
-    volumes: ["./fixtures/mysql.sql:/docker-entrypoint-initdb.d/01.sql:ro"]
+    volumes: ["./fixtures/mysql.sql:/docker-entrypoint-initdb.d/01.sql:ro", "./tls/out:/tls:ro"]
     healthcheck: { test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-usonda", "-psonda"], interval: 2s, retries: 90 }
   clickhouse:
     image: clickhouse/clickhouse-server:24.8
     environment: { CLICKHOUSE_USER: sonda, CLICKHOUSE_PASSWORD: sonda, CLICKHOUSE_DB: loja, CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1" }
-    ports: ["58123:8123"]
-    volumes: ["./fixtures/clickhouse.sql:/docker-entrypoint-initdb.d/01.sql:ro"]
+    ports: ["58123:8123", "58443:8443"]
+    volumes: ["./tls/clickhouse.xml:/etc/clickhouse-server/config.d/tls.xml:ro", "./tls/out:/tls:ro", "./fixtures/clickhouse.sql:/docker-entrypoint-initdb.d/01.sql:ro"]
     healthcheck: { test: ["CMD", "clickhouse-client", "--user", "sonda", "--password", "sonda", "-q", "SELECT count() FROM loja.pedidos"], interval: 2s, retries: 90 }
+  # Kerberos and proxies; the databases behind them are reached as "company".
+  company:
+    build: ./company
+    hostname: company
+    environment: { POSTGRES_PASSWORD: sonda, POSTGRES_USER: sonda, POSTGRES_DB: loja }
+    ports: ["127.0.0.1:55434:5432", "127.0.0.1:58888:88", "127.0.0.1:51080:1080", "127.0.0.1:58080:8080"]
+    volumes: ["./company/out:/out"]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "sonda", "-d", "loja"], interval: 2s, retries: 60 }
   # Reached through JDBC drivers. Large images, so only with --profile jdbc.
   oracle:
     profiles: [jdbc]

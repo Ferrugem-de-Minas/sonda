@@ -289,8 +289,8 @@ export const sql: Record<string, Handler> = {
     const c = await open(a.connection, call);
     writable(c);
     const o = await object(c, a.schema, a.name);
-    if (!canRename(c.driver, o.kind)) throw new Error(`"${o.name}" is a ${o.kind}; rename it with run_sql`);
-    await confirmAndRun(c, a.schema, tr(`Renomear ${o.name} para ${a.new_name}?`, `Rename ${o.name} to ${a.new_name}?`), tr('Renomear', 'Rename'), [renameSql(c.driver, a.schema, o, a.new_name)], [tr('Consultas, views e programas que usam o nome antigo deixam de funcionar.', 'Queries, views and programs that use the old name stop working.')], call);
+    if (!canRename(c.driver, o.kind, c.jdbc?.driver)) throw new Error(`"${o.name}" is a ${o.kind}; rename it with run_sql`);
+    await confirmAndRun(c, a.schema, tr(`Renomear ${o.name} para ${a.new_name}?`, `Rename ${o.name} to ${a.new_name}?`), tr('Renomear', 'Rename'), [renameSql(c.driver, a.schema, o, a.new_name, c.jdbc?.driver)], [tr('Consultas, views e programas que usam o nome antigo deixam de funcionar.', 'Queries, views and programs that use the old name stop working.')], call);
     call.done(tr(`${o.name} agora se chama ${a.new_name}`, `${o.name} is now called ${a.new_name}`));
     refresh(c, a.schema, [o.name], true);
     return `renamed to ${a.new_name}`;

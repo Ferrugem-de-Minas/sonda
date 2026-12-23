@@ -2,14 +2,14 @@
   import { locale, tr } from '../../lib/i18n';
   import { app, type SessionsTab } from '../../state/app.svelte';
   import { rpc } from '../../api';
-  import { HELD, WAITS, canCancelQuery, endSessionSql, hasSessions } from './serverSql';
+  import { HELD, WAITS, canCancelQuery, canEndSession, endSessionSql, engineOf, hasLocks } from './serverSql';
   import type { ResultSet } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
 
   let { tab }: { tab: SessionsTab } = $props();
 
   const conn = $derived(app.conn(tab.connId));
-  const dialect = $derived(conn?.driver ?? 'postgres');
+  const dialect = $derived(engineOf(conn));
   const canKill = $derived(!conn?.readOnly);
 
   interface Wait {
@@ -80,7 +80,7 @@
   }
 
   async function load() {
-    if (loading || !hasSessions(dialect)) return;
+    if (loading || !hasLocks(dialect)) return;
     loading = true;
     try {
       await app.ensureConnected(tab.connId);
@@ -99,8 +99,8 @@
         error = null;
       } else {
         try {
-          const rs = await run(WAITS[dialect]);
-          waits = pick(rs, ['w_id', 'w_user', 'w_query', 'w_secs', 'b_id', 'b_user', 'b_state', 'b_query', 'b_xact', 'object', 'mode']).map((r) => ({
+          const rs = WAITS[dialect] ? await run(WAITS[dialect]) : null;
+          waits = !rs ? [] : pick(rs, ['w_id', 'w_user', 'w_query', 'w_secs', 'b_id', 'b_user', 'b_state', 'b_query', 'b_xact', 'object', 'mode']).map((r) => ({
             wId: s(r[0]),
             wUser: s(r[1]),
             wQuery: s(r[2]).trim(),
@@ -118,8 +118,8 @@
           error = friendly(String((e as Error).message ?? e));
         }
         try {
-          const rs = await run(HELD[dialect]);
-          held = pick(rs, ['id', 'usuario', 'objeto', 'modo', 'concedida', 'quantas', 'estado', 'transacao', 'consulta']).map((r) => ({
+          const rs = HELD[dialect] ? await run(HELD[dialect]) : null;
+          held = !rs ? [] : pick(rs, ['id', 'usuario', 'objeto', 'modo', 'concedida', 'quantas', 'estado', 'transacao', 'consulta']).map((r) => ({
             id: s(r[0]),
             user: s(r[1]),
             object: s(r[2]),

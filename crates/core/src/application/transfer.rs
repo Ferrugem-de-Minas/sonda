@@ -139,7 +139,7 @@ pub async fn import_csv(pool: &dyn Database, a: &ImportArg) -> Result<TransferRe
                 .collect(),
             ..Default::default()
         };
-        match crate::domain::design::create(&design, d) {
+        match crate::domain::design::create(&design, pool.target()) {
             Ok(p) => (
                 p.all(),
                 design
@@ -453,7 +453,7 @@ async fn copy_table_inner(
             )));
         }
         let design = copy_design(&details, from, &a.target_schema, name, to);
-        let plan = crate::domain::design::create(&design, to).map_err(|e| anyhow!(e))?;
+        let plan = crate::domain::design::create(&design, dst.target()).map_err(|e| anyhow!(e))?;
         let cols: Vec<String> = design.columns.iter().map(|c| c.name.clone()).collect();
         let fams = design
             .columns

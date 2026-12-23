@@ -2,14 +2,14 @@
   import { locale, tr } from '../../lib/i18n';
   import { app, type SessionsTab } from '../../state/app.svelte';
   import { rpc } from '../../api';
-  import { SESSIONS, canCancelQuery, endSessionSql, hasSessions } from './serverSql';
+  import { SESSIONS, canCancelQuery, canEndSession, endSessionSql, engineOf, hasSessions, onlyRunning } from './serverSql';
   import type { ResultSet } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
 
   let { tab, embedded = false }: { tab: SessionsTab; embedded?: boolean } = $props();
 
   const conn = $derived(app.conn(tab.connId));
-  const dialect = $derived(conn?.driver ?? 'postgres');
+  const dialect = $derived(engineOf(conn));
   const canKill = $derived(!conn?.readOnly);
 
   interface Session {
@@ -154,14 +154,14 @@
       {/if}
       {#if tab.data}
         <span class="sum">
-          {#if dialect === 'clickhouse'}{all.length} {all.length === 1 ? tr('consulta rodando', 'query running') : tr('consultas rodando', 'queries running')}{:else}{all.length} {all.length === 1 ? tr('conexão', 'connection') : tr('conexões', 'connections')} · {counts.active} {tr('executando', 'running')}{/if}{#if counts.stuck}<span class="warn"> · {counts.stuck} {tr('parada', 'idle')}{counts.stuck === 1 ? '' : 's'} {tr('em transação', 'in transaction')}</span>{/if}
+          {#if onlyRunning(dialect)}{all.length} {all.length === 1 ? tr('consulta rodando', 'query running') : tr('consultas rodando', 'queries running')}{:else}{all.length} {all.length === 1 ? tr('conexão', 'connection') : tr('conexões', 'connections')} · {counts.active} {tr('executando', 'running')}{/if}{#if counts.stuck}<span class="warn"> · {counts.stuck} {tr('parada', 'idle')}{counts.stuck === 1 ? '' : 's'} {tr('em transação', 'in transaction')}</span>{/if}
         </span>
       {/if}
     </div>
     <span class="grow"></span>
     {#if hasSessions(dialect)}
       <input class="input search" placeholder={tr('Filtrar por usuário, banco, consulta…', 'Filter by user, database, query…')} bind:value={filter} aria-label={tr('Filtrar sessões', 'Filter sessions')} />
-      {#if dialect !== 'clickhouse'}
+      {#if !onlyRunning(dialect)}
         <label class="toggle"><input type="checkbox" bind:checked={tab.onlyActive} /><span>{tr('Só executando', 'Only running')}</span></label>
       {/if}
       <label class="toggle"><input type="checkbox" bind:checked={auto} /><span>{tr('Atualizar sozinho', 'Refresh automatically')}</span></label>
@@ -177,7 +177,7 @@
     <div class="empty"><span class="spin"></span></div>
   {:else if shown.length === 0}
     <div class="empty">
-      <p>{all.length === 0 ? (dialect === 'clickhouse' ? tr('Nenhuma consulta rodando agora no servidor.', 'No queries running on the server right now.') : tr('Nenhuma outra conexão aberta agora.', 'No other open connections right now.')) : tr('Nenhuma sessão com esse filtro.', 'No sessions with this filter.')}</p>
+      <p>{all.length === 0 ? (onlyRunning(dialect) ? tr('Nenhuma consulta rodando agora no servidor.', 'No queries running on the server right now.') : tr('Nenhuma outra conexão aberta agora.', 'No other open connections right now.')) : tr('Nenhuma sessão com esse filtro.', 'No sessions with this filter.')}</p>
     </div>
   {:else}
     <div class="list" class:dim={tab.loading}>
@@ -204,10 +204,10 @@
           </button>
           <span class="acts">
             {#if canKill}
-              {#if canCancelQuery(dialect) && (dialect !== 'clickhouse' || s.state !== 'idle')}
-                <button class="btn icon ghost" title={tr('Cancelar a consulta', 'Cancel the query')} aria-label={tr(`Cancelar a consulta da sessão ${s.id}`, `Cancel the query in session ${s.id}`)} disabled={tone === 'idle' && dialect !== 'clickhouse'} onclick={() => kill(s, false)}><Icon name="stop" size={14} /></button>
+              {#if canCancelQuery(dialect)}
+                <button class="btn icon ghost" title={tr('Cancelar a consulta', 'Cancel the query')} aria-label={tr(`Cancelar a consulta da sessão ${s.id}`, `Cancel the query in session ${s.id}`)} disabled={tone === 'idle'} onclick={() => kill(s, false)}><Icon name="stop" size={14} /></button>
               {/if}
-              {#if dialect !== 'clickhouse'}
+              {#if canEndSession(dialect)}
                 <button class="btn icon ghost danger" title={tr('Encerrar a sessão', 'End the session')} aria-label={tr(`Encerrar a sessão ${s.id}`, `End session ${s.id}`)} onclick={() => kill(s, true)}><Icon name="close" size={14} /></button>
               {/if}
             {/if}
@@ -233,8 +233,8 @@
     {#if lastRead}<span>{tr('Lido às', 'Read at')} {lastRead.toLocaleTimeString(locale)}</span>{/if}
     {#if auto}<span class="live"><i></i>{tr('atualizando a cada 3 s', 'refreshing every 3 s')}</span>{/if}
     <span class="grow"></span>
-    {#if dialect === 'postgres'}<span>{tr('Cancelar para só a consulta. Encerrar derruba a conexão e desfaz a transação dela.', 'Cancel stops only the query. End drops the connection and undoes its transaction.')}</span>{/if}
-    {#if dialect === 'clickhouse'}<span>{tr('No ClickHouse cada linha é uma consulta em execução.', 'In ClickHouse each row is a running query.')}</span>{/if}
+    {#if canCancelQuery(dialect) && canEndSession(dialect)}<span>{tr('Cancelar para só a consulta. Encerrar derruba a conexão e desfaz a transação dela.', 'Cancel stops only the query. End drops the connection and undoes its transaction.')}</span>{/if}
+    {#if onlyRunning(dialect)}<span>{tr('Neste banco cada linha é uma consulta em execução.', 'In this database each row is a running query.')}</span>{/if}
   </footer>
 </div>
 

@@ -14,7 +14,7 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
 use self::bridge::Bridge;
-use super::{group_columns, DriverSession};
+use super::{group_columns, pg_catalog, DriverSession};
 use crate::application::ports::RowSink;
 use crate::domain::model::*;
 use crate::domain::sql::ddl::jdbc_table_ddl;
@@ -24,6 +24,7 @@ use crate::domain::sql::statement::transaction_control;
 pub mod bridge;
 mod catalog;
 mod codec;
+mod extras;
 
 /// Rows in each message of the bridge.
 const BATCH: usize = 1000;
@@ -38,7 +39,10 @@ pub struct Launch {
     pub url: String,
     /// Account included.
     pub properties: BTreeMap<String, String>,
+    pub kerberos: Option<KerberosConfig>,
     pub dialect: Dialect,
+    /// Id of the driver.
+    pub product: String,
     pub read_only: bool,
 }
 
@@ -111,7 +115,7 @@ async fn open(bridge: &Bridge, l: &Launch, id: i64) -> Result<Value> {
         .call(
             "open",
             id,
-            json!({ "jars": jars, "class": l.class, "url": l.url, "properties": l.properties, "readOnly": l.read_only }),
+            json!({ "jars": jars, "class": l.class, "url": l.url, "properties": l.properties, "kerberos": l.kerberos, "readOnly": l.read_only }),
         )
         .await
         .map_err(fail)?;
@@ -142,6 +146,10 @@ impl Pool {
 
     pub fn dialect(&self) -> Dialect {
         self.0.launch.dialect
+    }
+
+    pub fn product(&self) -> &str {
+        &self.0.launch.product
     }
 
     pub async fn close(&self) {
@@ -219,11 +227,14 @@ impl Pool {
     }
 
     pub async fn objects(&self, schema: &str) -> Result<Vec<ObjectInfo>> {
+        if self.dialect() == Dialect::Postgres {
+            return pg_catalog::objects(self, schema).await;
+        }
         if let Some(list) = catalog::objects(self, schema).await {
             return Ok(list);
         }
         let found = self.ask("objects", json!({ "schema": schema })).await?;
-        Ok(list(&found)
+        let mut out: Vec<ObjectInfo> = list(&found)
             .iter()
             .map(|o| ObjectInfo {
                 name: text(&o[0]).unwrap_or_default(),
@@ -232,10 +243,25 @@ impl Pool {
                 detail: text(&o[3]),
                 row_estimate: None,
             })
-            .collect())
+            .collect();
+        for (name, kind, comment) in extras::list(self, schema).await {
+            if !out.iter().any(|o| o.name == name && o.kind == kind) {
+                out.push(ObjectInfo {
+                    name,
+                    kind,
+                    comment,
+                    detail: None,
+                    row_estimate: None,
+                });
+            }
+        }
+        Ok(out)
     }
 
     pub async fn table_details(&self, schema: &str, name: &str) -> Result<TableDetails> {
+        if self.dialect() == Dialect::Postgres {
+            return pg_catalog::details(self, schema, name).await;
+        }
         if let Some(code) = catalog::code(self, schema, name).await {
             return Ok(code);
         }
@@ -267,6 +293,12 @@ impl Pool {
                 text(&p[1]).unwrap_or_default(),
             )
         })))
+    }
+}
+
+impl pg_catalog::Ask for Pool {
+    async fn ask(&self, sql: &str) -> Result<Vec<Vec<Value>>> {
+        self.rows(sql).await
     }
 }
 

@@ -4,7 +4,11 @@ export type UserChange = { "action": "create", name: string, host: string | null
 /**
  * PostgreSQL: CREATEDB, CREATEROLE.
  */
-options: Array<string>, } | { "action": "password", name: string, host: string | null, password: string, } | { "action": "drop", name: string, host: string | null, } | { "action": "grant", name: string, host: string | null, privileges: Array<string>, 
+options: Array<string>, } | { "action": "password", name: string, host: string | null, password: string, } | { "action": "drop", name: string, host: string | null, 
+/**
+ * It is a role; some databases drop them with other words.
+ */
+role?: boolean, } | { "action": "grant", name: string, host: string | null, privileges: Array<string>, 
 /**
  * server | database | schema | schema_tables | table
  */

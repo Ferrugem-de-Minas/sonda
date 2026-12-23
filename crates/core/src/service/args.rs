@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// A folder of this computer or the address of a Git repository.
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallExtensionArg {
+    pub source: String,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct EnableExtensionArg {
+    pub id: String,
+    pub on: bool,
+}
+
 #[derive(Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]

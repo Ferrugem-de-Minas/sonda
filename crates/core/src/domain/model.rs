@@ -27,6 +27,14 @@ pub struct ConnectionConfig {
     pub no_password: bool,
     /// disable | prefer | require | verify-ca | verify-full
     pub ssl_mode: Option<String>,
+    /// Certificates of its own for SSL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub ssl: Option<SslFiles>,
+    /// Go out through a SOCKS or HTTP proxy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub proxy: Option<ProxyConfig>,
     /// SQLite file path.
     pub file: Option<String>,
     /// Accent colour shown next to the connection (e.g. red for production).
@@ -39,6 +47,10 @@ pub struct ConnectionConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub jdbc: Option<JdbcConfig>,
+    /// The project it belongs to; empty is none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[ts(as = "Option<String>", optional)]
+    pub project: String,
     /// Folder of the connection list; `/` separates the levels.
     #[serde(skip_serializing_if = "String::is_empty")]
     #[ts(as = "Option<String>", optional)]
@@ -58,6 +70,63 @@ pub struct ConnectionConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub manual_commit: Option<bool>,
+}
+
+/// Certificate files in PEM, for servers that ask for one or that use an
+/// authority the computer doesn't know. Empty means none.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SslFiles {
+    /// The authority that signed the server's certificate.
+    pub ca: String,
+    /// The client's own certificate, and its private key.
+    pub cert: String,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyKind {
+    #[default]
+    Socks5,
+    /// The CONNECT method.
+    Http,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProxyConfig {
+    pub kind: ProxyKind,
+    pub host: String,
+    pub port: Option<u16>,
+    /// Empty when the proxy asks for no account.
+    pub user: String,
+    /// Kept on disk only when the connection saves passwords.
+    pub password: Option<String>,
+}
+
+/// Logging in with Kerberos through a JDBC driver.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase", default)]
+pub struct KerberosConfig {
+    /// `ana@COMPANY.COM`; empty uses the ticket of who is logged in.
+    pub principal: String,
+    /// File with the key, instead of a ticket.
+    pub keytab: String,
+    /// `krb5.conf`; empty uses the one of the system.
+    pub conf: String,
+}
+
+impl KerberosConfig {
+    /// `ana` of `ana@COMPANY.COM` or `ana/admin@COMPANY.COM`.
+    pub fn user(&self) -> Option<&str> {
+        let name = self.principal.trim().split(['@', '/']).next()?;
+        (!name.is_empty()).then_some(name)
+    }
 }
 
 /// What the database is used for. In production, statements that change data
@@ -89,6 +158,9 @@ pub struct JdbcConfig {
     #[ts(optional = nullable)]
     pub url: Option<String>,
     pub properties: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub kerberos: Option<KerberosConfig>,
     /// The connections that Trevo puts together.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<JoinedConnection>>", optional)]
@@ -146,6 +218,13 @@ pub struct SshJump {
 impl ConnectionConfig {
     pub fn dialect(&self) -> Dialect {
         self.driver
+    }
+
+    /// The proxy, when one is filled in and the database is on the network.
+    pub fn active_proxy(&self) -> Option<&ProxyConfig> {
+        self.proxy
+            .as_ref()
+            .filter(|p| !p.host.trim().is_empty() && self.driver != Dialect::Sqlite)
     }
 }
 
@@ -360,6 +439,7 @@ pub struct SavedConnection {
     pub has_password: bool,
     /// An SSH password or key passphrase is saved.
     pub has_ssh_secret: bool,
+    pub has_proxy_secret: bool,
 }
 
 /// Classifies a database type name into a display kind.

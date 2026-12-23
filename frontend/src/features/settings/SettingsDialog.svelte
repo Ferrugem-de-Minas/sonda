@@ -1,10 +1,17 @@
 <script lang="ts">
   import { locale, tr } from '../../lib/i18n';
   import { app, ROW_HEIGHT, type Settings } from '../../state/app.svelte';
-  import { THEMES, swatch, applyTheme, themeById } from '../../lib/themes';
+  import { allThemes, swatch, applyTheme, themeById } from '../../lib/themes.svelte';
+  import ExtensionsPane from './ExtensionsPane.svelte';
+  import ShortcutsPane from './ShortcutsPane.svelte';
   import Icon from '../../components/Icon.svelte';
 
   const systemDark = () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true;
+
+  let { start = 'look' }: { start?: string } = $props();
+  const PANES = [['look', tr('Aparência', 'Appearance')], ['keys', tr('Atalhos', 'Shortcuts')], ['extensions', tr('Extensões', 'Extensions')]] as const;
+  // svelte-ignore state_referenced_locally
+  let pane = $state<string>(start);
 
   // Pointing at a theme shows it on the whole app; leaving puts the chosen one back.
   let preview = $state<string | null>(null);
@@ -12,7 +19,7 @@
     applyTheme(preview ?? app.settings.theme, systemDark());
   });
 
-  const options = [{ id: 'auto', name: tr('Automático', 'Automatic'), note: tr('Noite ou Dia, como o sistema', 'Night or Day, like the system') }, ...THEMES];
+  const options = $derived([{ id: 'auto', name: tr('Automático', 'Automatic'), note: tr('Noite ou Dia, como o sistema', 'Night or Day, like the system') }, ...allThemes()]);
 
   function pick(id: string) {
     preview = null;
@@ -41,7 +48,12 @@
     <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={() => (app.dialog = null)}><Icon name="close" size={14} /></button>
   </header>
 
+  <div class="panes" role="tablist">
+    {#each PANES as [id, label] (id)}<button role="tab" aria-selected={pane === id} class:on={pane === id} onclick={() => (pane = id)}>{label}</button>{/each}
+  </div>
+
   <div class="body scroll-thin">
+    {#if pane === 'keys'}<ShortcutsPane />{:else if pane === 'extensions'}<ExtensionsPane />{:else}
     <section>
       <h3>{tr('Tema', 'Theme')}</h3>
       <!-- svelte-ignore a11y_interactive_supports_focus -->
@@ -118,10 +130,35 @@
         </label>
       </div>
     </section>
+    {/if}
   </div>
 </div>
 
 <style>
+  .panes {
+    display: flex;
+    gap: 4px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  .panes button {
+    margin-bottom: -1px;
+    padding: 9px 6px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+    font: 500 13px var(--font);
+    cursor: pointer;
+  }
+  .panes button.on {
+    border-color: var(--accent);
+    color: var(--ink);
+  }
+  .panes button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -3px;
+  }
   .settings {
     padding: 0;
     top: 50%;

@@ -50,3 +50,9 @@ pub fn db_error(e: sqlx::Error) -> DbError {
         },
     }
 }
+
+/// SQL that isn't fixed in Sonda: what the user wrote, or a statement of ours
+/// whose names went through `quote_ident`.
+pub fn ready(sql: impl Into<String>) -> sqlx::AssertSqlSafe<String> {
+    sqlx::AssertSqlSafe(sql.into())
+}

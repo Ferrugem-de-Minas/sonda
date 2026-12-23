@@ -3,17 +3,20 @@
   import { codeToEdit } from './editCode';
   import { connectionRows } from './connectionTree';
   import { tools } from '../admin/maintenance';
-  import { hasSessions } from '../admin/serverSql';
+  import { placeOf, recipes } from '../objects/newObject';
+  import { engineOf, hasAccounts, hasSessions } from '../admin/serverSql';
   import { colorOf } from '../connections/databases';
   import { environmentOf } from '../connections/environments';
   import { tr } from '../../lib/i18n';
   import { app, formatCount, quoteIdent } from '../../state/app.svelte';
-  import { badge, overJdbc, qualified, selectFirst } from '../../lib/dialects.svelte';
+  import { badge, qualified, selectFirst } from '../../lib/dialects.svelte';
   import { rpc } from '../../api';
   import type { ObjectInfo, SavedConnection } from '../../api/types';
   import type { DbUser } from '../../api/generated/DbUser';
   import Icon from '../../components/Icon.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
+  import { extensions } from '../../state/extensions.svelte';
+  import { canMove, moveSql, SPACES } from '../admin/spaces';
   import ScriptsPanel from './ScriptsPanel.svelte';
 
   const GROUPS: { kinds: string[]; label: string; icon: string }[] = [
@@ -178,6 +181,32 @@
     });
   }
 
+  /** The tablespaces come up in the same place as the menu. */
+  async function moveObject(at: { x: number; y: number }, c: SavedConnection, schema: string, o: ObjectInfo) {
+    const engine = engineOf(c);
+    try {
+      const { results } = await rpc('query', { id: c.id, session: `spaces:${c.id}`, sql: SPACES[engine], mode: 'exact', schema: null, limit: 500 });
+      if (results[0]?.error) throw new Error(results[0].error.message);
+      const names = (results[0]?.rows ?? []).map((r) => String(r[0])).filter((n) => n !== 'pg_global');
+      const items = names.map((name) => ({
+        label: name,
+        icon: 'folder',
+        action: () => {
+          const sql = moveSql(engine, qualified(schema, o.name, c.driver), name, c.driver);
+          app.confirm({
+            title: tr(`Mover ${o.name} para ${name}?`, `Move ${o.name} to ${name}?`),
+            body: tr('A tabela fica travada enquanto é copiada.', 'The table is locked while it is copied.'),
+            sql,
+            buttons: [{ label: tr('Mover', 'Move'), tone: 'primary', action: () => runChange(c, schema, sql, tr(`${o.name} agora está em ${name}.`, `${o.name} is now in ${name}.`)) }],
+          });
+        },
+      }));
+      if (items.length) menu = { ...at, items };
+    } catch (e) {
+      app.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+
   function truncateObject(c: SavedConnection, schema: string, o: ObjectInfo) {
     const sql = emptySql(c.driver, schema, o);
     const n = o.rowEstimate ? tr(` (cerca de ${formatCount(o.rowEstimate)})`, ` (about ${formatCount(o.rowEstimate)})`) : '';
@@ -201,7 +230,7 @@
           action: (to) => {
             to = to.trim();
             if (!to || to === o.name) return;
-            return runChange(c, schema, renameSql(c.driver, schema, o, to), tr(`${o.name} agora se chama ${to}.`, `${o.name} is now called ${to}.`), o.name);
+            return runChange(c, schema, renameSql(c.driver, schema, o, to, c.jdbc?.driver), tr(`${o.name} agora se chama ${to}.`, `${o.name} is now called ${to}.`), o.name);
           },
         },
       ],
@@ -215,18 +244,68 @@
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: tr('Novo editor SQL', 'New SQL editor'), icon: 'sql', hint: 'Ctrl T', action: () => app.newSqlTab(c.id) },
-        ...(on ? [{ label: tr('Buscar no banco…', 'Search the database…'), icon: 'search', hint: 'Ctrl Shift F', action: () => app.openSearch(c.id) }] : []),
+        { label: tr('Novo editor SQL', 'New SQL editor'), icon: 'sql', hint: app.keys('new_editor'), action: () => app.newSqlTab(c.id) },
+        ...(on ? [{ label: tr('Buscar no banco…', 'Search the database…'), icon: 'search', hint: app.keys('search'), action: () => app.openSearch(c.id) }] : []),
         on ? { label: tr('Desconectar', 'Disconnect'), icon: 'unplug', action: () => app.disconnect(c.id) } : { label: tr('Conectar', 'Connect'), icon: 'plug', action: () => clickConnection(c) },
         on ? { label: tr('Atualizar', 'Refresh'), icon: 'refresh', action: () => app.loadSchemas(c.id) } : '-',
+        ...(on && !c.readOnly && recipes(placeOf(c, '')).some((r) => r.kind === 'schema') ? [{ label: tr('Novo esquema…', 'New schema…'), icon: 'schema', action: () => (app.dialog = { kind: 'newObject', connId: c.id, schema: '', what: 'schema' }) }] : []),
         ...(on ? [{ label: tr('Administração', 'Administration'), icon: 'gear', action: () => app.openAdmin(c.id) }] : []),
-        ...(on && hasSessions(c.driver) ? [{ label: tr('Sessões do servidor', 'Server sessions'), icon: 'activity', action: () => app.openSessions(c.id) }] : []),
+        ...(on && hasSessions(engineOf(c)) ? [{ label: tr('Sessões do servidor', 'Server sessions'), icon: 'activity', action: () => app.openSessions(c.id) }] : []),
         ...(on ? [{ label: tr('Backup e restauração', 'Backup and restore'), icon: 'save', action: () => app.openAdmin(c.id, 'backup') }] : []),
+        ...extensions.menu('connection', c.id, () => ({})),
         '-',
+        { label: tr('Mover para o projeto…', 'Move to project…'), icon: 'folder', action: () => toProject(e, c) },
         { label: tr('Mover para pasta…', 'Move to folder…'), icon: 'folder', action: () => moveTo(c) },
         { label: tr('Editar conexão', 'Edit connection'), icon: 'edit', action: () => (app.dialog = { kind: 'connection', config: { ...c } }) },
         { label: tr('Duplicar', 'Duplicate'), icon: 'copy', action: () => (app.dialog = { kind: 'connection', config: { ...c, id: '', name: c.name + tr(' (cópia)', ' (copy)') } }) },
         { label: tr('Excluir conexão', 'Delete connection'), icon: 'trash', danger: true, action: () => confirmDelete(c) },
+      ],
+    };
+  }
+
+  function toProject(e: MouseEvent, c: SavedConnection) {
+    const at = { x: e.clientX, y: e.clientY };
+    const move = (project: string) => void app.patchConnection(c, { project }).then(() => app.notify(project ? tr(`${c.name} agora está em ${project}`, `${c.name} is now in ${project}`) : tr(`${c.name} saiu do projeto`, `${c.name} left the project`), 'ok'), (x) => app.notify(String(x.message ?? x), 'error'));
+    // After this menu closes.
+    setTimeout(() => {
+      menu = {
+        ...at,
+        items: [
+          ...app.projects.map((p) => ({ label: p, icon: p === c.project ? 'check' : 'folder', action: () => move(p) })),
+          ...(c.project ? [{ label: tr('Nenhum projeto', 'No project'), icon: 'close', action: () => move('') }] : []),
+          ...(app.projects.length ? ['-' as const] : []),
+          { label: tr('Novo projeto…', 'New project…'), icon: 'plus', action: () => askProject(move) },
+        ],
+      };
+    });
+  }
+
+  function askProject(then: (name: string) => unknown) {
+    app.confirm({
+      title: tr('Novo projeto', 'New project'),
+      body: tr('Reúne conexões, scripts, abas, tarefas e painéis que andam juntos.', 'Brings together connections, scripts, tabs, tasks and dashboards that belong together.'),
+      input: { label: tr('Nome', 'Name'), value: '' },
+      buttons: [{ label: tr('Criar', 'Create'), tone: 'primary', action: (name) => { try { then(app.createProject(name)); } catch (x) { app.notify((x as Error).message, 'error'); } } }],
+    });
+  }
+
+  function projectMenu(e: MouseEvent) {
+    const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const now = app.project;
+    menu = {
+      x: b.left,
+      y: b.bottom + 4,
+      items: [
+        { label: tr('Todos os projetos', 'Every project'), icon: now ? 'db' : 'check', hint: String(app.connections.length), action: () => app.openProject('') },
+        ...app.projects.map((p) => ({ label: p, icon: p === now ? 'check' : 'folder', hint: String(app.connections.filter((c) => c.project === p).length), action: () => app.openProject(p) })),
+        '-',
+        { label: tr('Novo projeto…', 'New project…'), icon: 'plus', action: () => askProject((n) => app.openProject(n)) },
+        ...(now
+          ? [
+              { label: tr(`Renomear ${now}…`, `Rename ${now}…`), icon: 'edit', action: () => app.confirm({ title: tr('Renomear projeto', 'Rename project'), body: tr('A pasta dos scripts já salvos continua com o nome antigo.', 'The folder of the scripts already saved keeps the old name.'), input: { label: tr('Nome', 'Name'), value: now }, buttons: [{ label: tr('Renomear', 'Rename'), tone: 'primary', action: (to) => (to.trim() ? app.renameProject(now, to).catch((x) => app.notify(x.message, 'error')) : undefined) }] }) },
+              { label: tr(`Desfazer ${now}…`, `Remove ${now}…`), icon: 'undo', action: () => app.confirm({ title: tr(`Desfazer o projeto ${now}?`, `Remove the project ${now}?`), body: tr('As conexões e os scripts continuam aqui, sem projeto.', 'The connections and scripts stay here, without a project.'), buttons: [{ label: tr('Desfazer', 'Remove'), tone: 'danger', action: () => app.renameProject(now, '').catch((x) => app.notify(x.message, 'error')) }] }) },
+            ]
+          : []),
       ],
     };
   }
@@ -273,7 +352,7 @@
     if (dragged && (dragged.folder ?? '') !== folder) void app.setFolder(dragged, folder);
     dragged = over = null;
   }
-  const rows = $derived(connectionRows(app.connections, (f) => app.expanded[`d:${f}`] === false));
+  const rows = $derived(connectionRows(app.mine, (f) => app.expanded[`d:${f}`] === false));
 
   let confirming = $state<string | null>(null);
   function confirmDelete(c: SavedConnection) {
@@ -313,8 +392,12 @@
       if (o.kind === 'table' || o.kind === 'partitioned') {
         items.push({ label: tr('Comparar dados com…', 'Compare data with…'), icon: 'compare', action: () => app.openCompare(c.id, schema, o.name) });
         if (c.driver !== 'clickhouse') items.push({ label: tr('Gerar dados de teste…', 'Generate test data…'), icon: 'dice', action: () => (app.dialog = { kind: 'mock', connId: c.id, schema, table: o.name }) });
+        if (c.driver === 'postgres') items.push({ label: tr('Segurança por linha…', 'Row security…'), icon: 'lock', action: () => (app.dialog = { kind: 'rowSecurity', connId: c.id, schema, table: o.name }) });
+        if (!c.readOnly && recipes(placeOf(c, schema)).some((r) => r.kind === 'trigger')) items.push({ label: tr('Novo trigger…', 'New trigger…'), icon: 'trigger', action: () => (app.dialog = { kind: 'newObject', connId: c.id, schema, what: 'trigger', values: { table: o.name } }) });
         if (tools(c.driver, schema, o.name).length) items.push({ label: tr('Manutenção…', 'Maintenance…'), icon: 'wrench', action: () => (app.dialog = { kind: 'maintenance', connId: c.id, schema, tables: [o.name] }) });
       }
+      const extra = extensions.menu('table', c.id, () => ({ schema, table: o.name }));
+      if (extra.length) items.push('-', ...extra);
     } else {
       items.push({ label: tr('Ver definição', 'View definition'), icon: 'braces', action: () => app.openTable(c.id, schema, o.name, o.kind) });
       if (editableCode(c.driver, o.kind) && !c.readOnly) {
@@ -329,7 +412,8 @@
       items.push({ label: tr('Atualizar view materializada', 'Refresh materialized view'), icon: 'refresh', action: () => app.newSqlTab(c.id, `REFRESH MATERIALIZED VIEW ${q};`, schema) });
     if (!c.readOnly && canDrop(c.driver, o.kind)) {
       items.push('-');
-      if (canRename(c.driver, o.kind)) items.push({ label: tr('Renomear…', 'Rename…'), icon: 'edit', action: () => renameObject(c, schema, o) });
+      if (canRename(c.driver, o.kind, c.jdbc?.driver)) items.push({ label: tr('Renomear…', 'Rename…'), icon: 'edit', action: () => renameObject(c, schema, o) });
+      if (o.kind === 'table' && canMove(engineOf(c))) items.push({ label: tr('Mover para tablespace…', 'Move to tablespace…'), icon: 'folder', action: () => void moveObject({ x: e.clientX, y: e.clientY }, c, schema, o) });
       if (o.kind === 'table' || o.kind === 'partitioned') items.push({ label: tr('Esvaziar…', 'Empty…'), icon: 'undo', danger: true, action: () => truncateObject(c, schema, o) });
       items.push({ label: tr('Excluir…', 'Delete…'), icon: 'trash', danger: true, action: () => dropObject(c, schema, o) });
     }
@@ -370,6 +454,7 @@
         { label: tr('Buscar texto nas tabelas…', 'Search text in the tables…'), icon: 'search', action: () => app.openSearch(c.id, schema, 'data') },
         { label: tr('Diagrama de tabelas', 'Table diagram'), icon: 'diagram', action: () => app.openDiagram(c.id, schema) },
         ...(c.readOnly ? [] : [{ label: tr('Nova tabela…', 'New table…'), icon: 'table', action: () => app.openDesign(c.id, schema, null) }]),
+        ...(!c.readOnly && recipes(placeOf(c, schema)).length ? [{ label: tr('Criar outro objeto…', 'Create another object…'), icon: 'plus', action: () => (app.dialog = { kind: 'newObject', connId: c.id, schema }) }] : []),
         ...(c.readOnly ? [] : [{ label: tr('Importar arquivo para nova tabela…', 'Import file into a new table…'), icon: 'download', action: () => (app.dialog = { kind: 'import', connId: c.id, schema, table: null }) }]),
         { label: tr('Copiar tabelas…', 'Copy tables…'), icon: 'copy', action: () => (app.dialog = { kind: 'copy', connId: c.id, schema, tables: [] }) },
         { label: tr('Comparar com outro esquema…', 'Compare with another schema…'), icon: 'compare', action: () => app.openCompare(c.id, schema) },
@@ -384,6 +469,9 @@
 </script>
 
 <aside class="side">
+  <button class="project" onclick={projectMenu} aria-haspopup="menu" title={tr('Trocar de projeto', 'Switch project')}>
+    <Icon name="folder" size={14} /><span>{app.project || tr('Todos os projetos', 'Every project')}</span><i><Icon name="chevron" size={11} /></i>
+  </button>
   <div class="views" role="tablist" aria-label={tr('Painel lateral', 'Side panel')}>
     <button role="tab" aria-selected={app.sideView === 'tree'} class:on={app.sideView === 'tree'} onclick={() => app.setSideView('tree')}><Icon name="db" size={13} />{tr('Conexões', 'Connections')}</button>
     <button role="tab" aria-selected={app.sideView === 'scripts'} class:on={app.sideView === 'scripts'} onclick={() => app.setSideView('scripts')}><Icon name="script" size={13} />Scripts</button>
@@ -401,7 +489,7 @@
     <ScriptsPanel />
   {:else}
   <div class="tree scroll-thin" role="tree" tabindex="-1" ondragover={(e) => dragged && e.preventDefault()} ondrop={(e) => dropIn(e, '')}>
-    {#if app.connections.length === 0}
+    {#if app.mine.length === 0}
       <div class="first">
         <p>{tr('Nenhuma conexão ainda.', 'No connections yet.')}</p>
         <button class="btn primary" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" />{tr('Nova conexão', 'New connection')}</button>
@@ -543,7 +631,7 @@
             {/if}
           {/if}
         {/each}
-        {#if c.driver !== 'sqlite' && !overJdbc(c.driver) && app.schemas[c.id]}
+        {#if hasAccounts(c) && app.schemas[c.id]}
           {@const ak = `a:${c.id}`}
           {@const aOpen = !!app.expanded[ak]}
           {@const acc = accounts[c.id]}
@@ -588,6 +676,38 @@
 {#if menu}<ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => (menu = null)} />{/if}
 
 <style>
+  .project {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 10px 0;
+    padding: 6px 9px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: none;
+    color: var(--ink);
+    font: 600 13px var(--font);
+    text-align: left;
+    cursor: pointer;
+  }
+  .project:hover {
+    border-color: var(--line);
+    background: var(--panel-2);
+  }
+  .project:focus-visible {
+    outline: 2px solid var(--accent);
+  }
+  .project span {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .project i {
+    display: flex;
+    color: var(--faint);
+    transform: rotate(90deg);
+  }
   .side {
     display: flex;
     flex-direction: column;

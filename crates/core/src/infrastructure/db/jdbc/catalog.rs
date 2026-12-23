@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::Pool;
+use super::{extras, Pool};
 use crate::domain::model::{ObjectInfo, TableDetails};
 use crate::domain::sql::literal::string_literal;
 use crate::domain::sql::quote::{place_parts, qualified, quote_ident};
@@ -353,6 +353,10 @@ pub async fn finish(p: &Pool, t: &mut TableDetails) {
             t.size_bytes = first(p, &sql).await;
         }
         _ if view => {
+            t.ddl = extras::code(p, &t.schema, &t.name, "view").await;
+            if t.ddl.is_some() {
+                return;
+            }
             let (s, n) = (lit(&owner, d), lit(&t.name, d));
             let sql = format!("SELECT view_definition FROM information_schema.views WHERE table_schema = {s} AND table_name = {n}");
             if let Some(body) = first_text(p, &sql).await {
@@ -411,7 +415,8 @@ pub async fn routine(p: &Pool, schema: &str, name: &str) -> Option<TableDetails>
         None if procedure => "procedure".into(),
         None => "function".into(),
     };
-    let ddl = body.unwrap_or_else(|| {
+    let own = extras::code(p, schema, name, &kind).await;
+    let ddl = own.or(body).unwrap_or_else(|| {
         crate::trf!(
             "-- O driver não mostra o código de {name}.",
             "-- The driver doesn't show the code of {name}."

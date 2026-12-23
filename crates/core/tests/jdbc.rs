@@ -30,7 +30,10 @@ fn temp_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sonda-jdbc-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     // The downloads are shared by every test and every run.
-    let cache = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-jdbc");
+    let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+    let cache = target
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"))
+        .join("test-jdbc");
     std::fs::create_dir_all(&cache).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(cache.canonicalize().unwrap(), dir.join("jdbc")).unwrap();
@@ -684,6 +687,11 @@ BEGIN rename_it(1); END;
     assert!(plan.to_string().contains("CUSTOMERS"), "{plan}");
     let script = db.dump("SONDA", true).await;
     db.rows(&script).await;
+    // The views of the server are for its administrators.
+    let dba = Db::open(json!({ "name": "dba", "driver": "oracle", "host": "127.0.0.1", "port": 51521, "database": "FREEPDB1", "user": "system", "password": "sonda", "jdbc": { "driver": "oracle" } })).await;
+    administration(&dba, "oracle", "SONDA.CUSTOMERS", true).await;
+    make_objects(&db, "oracle").await;
+    dba.done();
     db.rows("BEGIN rename_it(1); END;\n/").await;
     assert_eq!(db.rows("select count(*) from lots").await, json!([[250]]));
     db.done();
@@ -840,5 +848,381 @@ GO").await;
     let script = db.dump("loja.dbo", true).await;
     db.rows(&script).await;
     assert_eq!(db.rows("EXEC totals").await, json!([[2]]));
+    administration(&db, "sqlserver", "dbo.customers", true).await;
+    make_objects(&db, "sqlserver").await;
+    db.done();
+}
+
+/// The queries the administration screens use, taken from where they are.
+fn screen_sql(list: &str, engine: &str) -> Option<String> {
+    let ts = include_str!("../../../frontend/src/features/admin/serverSql.ts");
+    let list = ts.split(&format!("export const {list}:")).nth(1)?;
+    let list = &list[..list.find("\n};")?];
+    let sql = list.split(&format!("\n  {engine}: `")).nth(1)?;
+    Some(sql[..sql.find('`')?].replace("\\\\", "\\"))
+}
+
+/// The panel, the sessions, the locks and the accounts of a server.
+async fn administration(db: &Db, engine: &str, table: &str, settings: bool) {
+    for list in ["SESSIONS", "WAITS", "HELD"] {
+        if let Some(sql) = screen_sql(list, engine) {
+            db.rows(&sql).await;
+        }
+    }
+    let st = db.call("serverStats", json!({})).await;
+    assert_eq!(st["notes"], json!([]), "{engine}");
+    let metrics = st["metrics"].as_array().unwrap();
+    assert!(metrics.iter().all(|m| m["label"] != ""), "{st}");
+    assert!(metrics.len() > 1, "{st}");
+    assert_eq!(!st["settings"].as_array().unwrap().is_empty(), settings);
+
+    let change = |c: Value| db.call("changeUser", json!({ "change": c, "dryRun": false }));
+    let names = |l: &Value| -> Vec<String> {
+        l["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| u["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let list = db.call("users", json!({})).await;
+    assert_eq!(list["limited"], false, "{list}");
+    for (name, role) in [("sonda_ana", false), ("sonda_team", true)] {
+        let old = names(&list)
+            .into_iter()
+            .find(|n| n.eq_ignore_ascii_case(name));
+        if let Some(old) = old {
+            change(json!({ "action": "drop", "name": old, "role": role })).await;
+        }
+    }
+    let r = change(json!({ "action": "create", "name": "sonda_ana", "password": "Passw0rd'x", "login": true, "options": [] })).await;
+    assert!(!r["statements"].to_string().contains("Passw0rd"), "{r}");
+    change(json!({ "action": "create", "name": "sonda_team", "login": false, "options": [] }))
+        .await;
+    let list = db.call("users", json!({})).await;
+    let find = |n: &str| {
+        names(&list)
+            .into_iter()
+            .find(|x| x.eq_ignore_ascii_case(n))
+            .unwrap_or_else(|| panic!("{n}: {list}"))
+    };
+    let (ana, team) = (find("sonda_ana"), find("sonda_team"));
+    assert!(
+        list["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u["current"] == true),
+        "{list}"
+    );
+    change(json!({ "action": "password", "name": ana, "password": "Other-pass-2" })).await;
+    change(json!({ "action": "grant", "name": ana, "privileges": ["SELECT", "INSERT"], "scope": "table", "object": table, "grantable": engine != "h2", "revoke": false })).await;
+    change(json!({ "action": "role", "name": ana, "role": team, "revoke": false })).await;
+    let p = db.call("userPrivileges", json!({ "name": ana })).await;
+    let on_table = |p: &Value| {
+        p.as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| {
+                x["scope"] == "table" && x["object"].as_str().unwrap().eq_ignore_ascii_case(table)
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        on_table(&p)[0]["privileges"].to_string().contains("SELECT"),
+        "{p}"
+    );
+    let list = db.call("users", json!({})).await;
+    let of = list["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["name"] == ana.as_str())
+        .unwrap();
+    assert_eq!(of["memberOf"], json!([team]), "{of}");
+    change(json!({ "action": "grant", "name": ana, "privileges": ["SELECT", "INSERT"], "scope": "table", "object": table, "grantable": engine == "sqlserver", "revoke": true })).await;
+    change(json!({ "action": "role", "name": ana, "role": team, "revoke": true })).await;
+    let p = db.call("userPrivileges", json!({ "name": ana })).await;
+    assert!(on_table(&p).is_empty(), "{p}");
+    change(json!({ "action": "drop", "name": team, "role": true })).await;
+    change(json!({ "action": "drop", "name": ana })).await;
+}
+
+#[tokio::test]
+async fn small_databases_have_administration() {
+    if !enabled() {
+        return;
+    }
+    let mut cfg = file("h2", "admin");
+    cfg["user"] = json!("SA");
+    let db = Db::open(cfg).await;
+    db.rows("CREATE TABLE t (id INTEGER PRIMARY KEY)").await;
+    administration(&db, "h2", "PUBLIC.T", true).await;
+    db.done();
+    let mut cfg = file("hsqldb", "admin");
+    cfg["user"] = json!("SA");
+    let db = Db::open(cfg).await;
+    db.rows("CREATE TABLE t (id INTEGER PRIMARY KEY)").await;
+    administration(&db, "hsqldb", "PUBLIC.T", true).await;
+    db.done();
+    for id in ["derby", "duckdb"] {
+        let mut cfg = file(id, "admin");
+        if id == "derby" {
+            cfg["jdbc"]["url"] = json!("jdbc:derby:memory:admin");
+            cfg["jdbc"]["properties"] = json!({ "create": "true" });
+        }
+        let db = Db::open(cfg).await;
+        db.rows("CREATE TABLE t (id INTEGER PRIMARY KEY)").await;
+        let st = db.call("serverStats", json!({})).await;
+        assert_eq!(st["notes"], json!([]), "{id}");
+        assert!(!st["metrics"].as_array().unwrap().is_empty(), "{st}");
+        db.done();
+    }
+}
+
+/// Every change of the table editor, then the code of what isn't a table.
+async fn structure(db: &Db, schema: &str, upper: bool, extra: &str, objects: &[(&str, &str)]) {
+    let n = |s: &str| {
+        if upper {
+            s.to_uppercase()
+        } else {
+            s.to_string()
+        }
+    };
+    db.rows("CREATE TABLE things (id INTEGER NOT NULL PRIMARY KEY, name VARCHAR(20), qty INTEGER DEFAULT 1 NOT NULL, gone INTEGER)").await;
+    db.rows("INSERT INTO things VALUES (1, 'a', 5, 0)").await;
+    let design = |table: String| async move {
+        db.call("tableDesign", json!({ "schema": schema, "name": table }))
+            .await
+    };
+    let save = |d: Value| async move {
+        let r = db.call("designTable", json!({ "design": d })).await;
+        assert_eq!(r["saved"], true, "{r}");
+    };
+    let mut d = design(n("things")).await;
+    let cols = d["columns"].as_array_mut().unwrap();
+    cols.remove(3);
+    cols[1]["name"] = json!(n("title"));
+    cols[1]["dataType"] = json!("VARCHAR(50)");
+    cols[1]["nullable"] = json!(false);
+    cols[2]["nullable"] = json!(true);
+    cols[2]["default"] = json!("7");
+    cols.push(json!({ "name": n("city"), "dataType": "VARCHAR(10)", "nullable": true, "default": "'BH'" }));
+    save(d).await;
+    db.rows("INSERT INTO things (id, title) VALUES (2, 'a longer title than twenty')")
+        .await;
+    assert_eq!(
+        db.rows("SELECT id, title, qty, city FROM things ORDER BY id")
+            .await,
+        json!([
+            [1, "a", 5, "BH"],
+            [2, "a longer title than twenty", 7, "BH"]
+        ])
+    );
+    let mut d = design(n("things")).await;
+    let cols = d["columns"].as_array().unwrap();
+    assert_eq!(
+        (&cols[1]["nullable"], &cols[2]["nullable"]),
+        (&json!(false), &json!(true))
+    );
+    d["name"] = json!(n("stuff"));
+    d["columns"][2]["default"] = Value::Null;
+    save(d).await;
+    assert_eq!(db.rows("SELECT count(*) FROM stuff").await, json!([[2]]));
+
+    db.rows(extra).await;
+    let list = db.call("objects", json!({ "schema": schema })).await;
+    for (name, kind) in objects {
+        let name = n(name);
+        let has = |o: &Value| o["name"] == name.as_str() && o["kind"] == *kind;
+        assert!(list.as_array().unwrap().iter().any(has), "{name}: {list}");
+        let t = db
+            .call("table", json!({ "schema": schema, "name": name }))
+            .await;
+        let ddl = t["ddl"].as_str().unwrap();
+        assert!(ddl.starts_with("CREATE"), "{t}");
+        // The code shown must work when it is run again.
+        let drop = json!([format!(
+            "DROP {} {name}",
+            if *kind == "function" { "MACRO" } else { kind }
+        )]);
+        db.rows(drop[0].as_str().unwrap()).await;
+        db.rows(ddl).await;
+    }
+}
+
+#[tokio::test]
+async fn small_databases_change_their_structure() {
+    if !enabled() {
+        return;
+    }
+    let db = Db::open(file("h2", "s")).await;
+    structure(
+        &db,
+        "PUBLIC",
+        true,
+        "CREATE SEQUENCE sq START WITH 5; CREATE VIEW vw AS SELECT id FROM stuff",
+        &[("sq", "sequence"), ("vw", "view")],
+    )
+    .await;
+    db.done();
+    let mut cfg = file("hsqldb", "s");
+    cfg["user"] = json!("SA");
+    let db = Db::open(cfg).await;
+    structure(&db, "PUBLIC", true, "CREATE SEQUENCE sq START WITH 5; CREATE VIEW vw AS SELECT id FROM stuff;\nCREATE TRIGGER tg AFTER INSERT ON stuff DELETE FROM stuff WHERE id > 99", &[("sq", "sequence"), ("tg", "trigger"), ("vw", "view")]).await;
+    db.done();
+    let mut cfg = file("derby", "s");
+    cfg["user"] = json!("APP");
+    cfg["jdbc"]["url"] = json!("jdbc:derby:memory:s");
+    cfg["jdbc"]["properties"] = json!({ "create": "true" });
+    let db = Db::open(cfg).await;
+    structure(&db, "APP", true, "CREATE SEQUENCE sq START WITH 5; CREATE VIEW vw AS SELECT id FROM stuff;\nCREATE TRIGGER tg AFTER INSERT ON stuff FOR EACH STATEMENT DELETE FROM stuff WHERE id > 99", &[("tg", "trigger"), ("vw", "view")]).await;
+    db.done();
+    let db = Db::open(file("duckdb", "s")).await;
+    structure(&db, "main", false, "CREATE SEQUENCE sq START WITH 5; CREATE VIEW vw AS SELECT id FROM stuff; CREATE MACRO twice(x) AS x * 2", &[("sq", "sequence"), ("vw", "view"), ("twice", "function")]).await;
+    db.done();
+}
+
+/// Creates what the "create" window writes, the file being kept by its tests.
+async fn make_objects(db: &Db, engine: &str) {
+    let all: Value =
+        serde_json::from_str(include_str!("../../../dev/fixtures/new_objects.json")).unwrap();
+    let case = &all[engine];
+    let mut all = vec![case["table"].as_str().unwrap()];
+    for m in case["made"].as_array().unwrap() {
+        all.extend(
+            m["sql"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap()),
+        );
+    }
+    for sql in all {
+        let r = db.run(sql, json!({ "mode": "exact" })).await;
+        assert!(
+            r[0]["error"].is_null(),
+            "{engine}: {sql}\n{}",
+            r[0]["error"]
+        );
+    }
+    let list = db
+        .call("objects", json!({ "schema": case["schema"] }))
+        .await;
+    for m in case["made"].as_array().unwrap() {
+        let kind = m["kind"].as_str().unwrap();
+        // Derby's own catalog of sequences isn't listed by the driver.
+        if kind == "schema" || (engine == "derby" && kind == "sequence") {
+            continue;
+        }
+        let found = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["name"] == m["name"] && o["kind"] == kind);
+        assert!(found, "{engine}: {kind} {} is not in {list}", m["name"]);
+    }
+}
+
+#[tokio::test]
+async fn small_databases_create_objects() {
+    if !enabled() {
+        return;
+    }
+    for id in ["h2", "hsqldb", "derby", "duckdb"] {
+        let mut cfg = file(id, "m");
+        match id {
+            "hsqldb" => cfg["user"] = json!("SA"),
+            "derby" => {
+                cfg["user"] = json!("APP");
+                cfg["jdbc"]["url"] = json!("jdbc:derby:memory:m");
+                cfg["jdbc"]["properties"] = json!({ "create": "true" });
+            }
+            _ => {}
+        }
+        let db = Db::open(cfg).await;
+        make_objects(&db, id).await;
+        db.done();
+    }
+}
+
+/// PostgreSQL through its Java driver, with a key instead of a password. The
+/// rest of Sonda has to treat it as the PostgreSQL it already knows.
+#[tokio::test]
+async fn kerberos_logs_in_to_postgres() {
+    if !enabled() || !(servers() || std::env::var_os("SONDA_TEST_DATABASES").is_some()) {
+        return;
+    }
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dev/company");
+    let db = Db::open(json!({
+        "name": "krb", "driver": "postgres", "host": "localhost", "port": 55434, "database": "loja", "user": "", "noPassword": true,
+        "jdbc": { "driver": "postgresql", "kerberos": { "principal": "ana@SONDA.TEST", "keytab": dev.join("out/ana.keytab"), "conf": dev.join("krb5.conf") } }
+    }))
+    .await;
+    assert_eq!(db.rows("SELECT current_user::text").await, json!([["ana"]]));
+    db.rows("DROP SCHEMA IF EXISTS krb CASCADE; CREATE SCHEMA krb; CREATE TABLE krb.people (id int PRIMARY KEY, name text); INSERT INTO krb.people VALUES (1, 'A'), (2, 'B'), (3, 'C'); CREATE TYPE krb.mood AS ENUM ('ok', 'bad'); CREATE FUNCTION krb.one() RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE VIEW krb.v AS SELECT id FROM krb.people; CREATE TABLE krb.pets (id serial PRIMARY KEY, name text NOT NULL, owner int REFERENCES krb.people, mood krb.mood DEFAULT 'ok', born date, tags text[], extra jsonb); INSERT INTO krb.pets (name, owner, tags, extra) VALUES ('Rex', 1, '{a,b}', '{\"k\": 1}')").await;
+    let r = db
+        .run("DO $$ BEGIN RAISE NOTICE 'hello'; END $$", json!({}))
+        .await;
+    assert!(r[0]["messages"].to_string().contains("hello"), "{r:?}");
+    let list = db.call("objects", json!({ "schema": "krb" })).await;
+    assert!(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["name"] == "pets" && o["kind"] == "table"),
+        "{list}"
+    );
+    for (name, kind) in [
+        ("mood", "type"),
+        ("one", "function"),
+        ("v", "view"),
+        ("pets_id_seq", "sequence"),
+    ] {
+        assert!(
+            list.as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["name"] == name && o["kind"] == kind),
+            "{name}: {list}"
+        );
+        let ddl = db
+            .call("table", json!({ "schema": "krb", "name": name }))
+            .await["ddl"]
+            .to_string();
+        assert!(ddl.contains("CREATE"), "{ddl}");
+    }
+    let t = db
+        .call("table", json!({ "schema": "krb", "name": "pets" }))
+        .await;
+    assert_eq!(t["columns"].as_array().unwrap().len(), 7, "{t}");
+    assert!(t["constraints"].to_string().contains("people"), "{t}");
+    let page = db
+        .run(
+            "SELECT * FROM krb.people ORDER BY id",
+            json!({ "limit": 2 }),
+        )
+        .await;
+    assert_eq!(page[0]["rows"], json!([[1, "A"], [2, "B"]]), "{page:?}");
+    assert_eq!(page[0]["truncated"], true);
+    // The values read as they do without the driver.
+    let values = "SELECT true, 1::int8, 9007199254740993, 1.50, 1.5::float8, 'NaN'::float8, '{a,b}'::text[], '\\x01ff'::bytea, '2024-01-02 03:04:05+00'::timestamptz AT TIME ZONE 'UTC', '1 day 02:00'::interval, '{\"k\": 1}'::jsonb, 'x'::char(3), B'101', '[1,5)'::int4range, 12.5::money, '10.0.0.1'::inet, NULL::int";
+    let direct = Db::open(json!({ "name": "d", "driver": "postgres", "host": "127.0.0.1", "port": 55434, "database": "loja", "user": "sonda", "password": "sonda", "sslMode": "disable" })).await;
+    let (a, b) = (
+        db.run(values, json!({})).await,
+        direct.run(values, json!({})).await,
+    );
+    assert_eq!(a[0]["rows"], b[0]["rows"]);
+    assert_eq!(a[0]["columns"], b[0]["columns"]);
+    direct.done();
+    let script = db.dump("krb", true).await;
+    db.rows(&script).await;
+    assert_eq!(
+        db.rows("SELECT name, tags::text, extra->>'k' FROM krb.pets")
+            .await,
+        json!([["Rex", "{a,b}", "1"]])
+    );
+    db.rows("DROP SCHEMA krb CASCADE").await;
     db.done();
 }

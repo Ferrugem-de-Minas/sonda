@@ -22,6 +22,10 @@ A interface segue o idioma do sistema: português ou inglês.
 - **Qualquer driver JDBC.** Informe o `.jar`, a coordenada do Maven ou um endereço, e o Sonda descobre a classe.
 - **Vindo do DBeaver?** O Sonda lê dele as conexões, as pastas e as senhas salvas, no seu computador.
 - **Produção protegida.** Marque a conexão como produção e cada alteração mostra o SQL e pergunta antes.
+- **Scripts com Git, para a equipe toda.** Salve versões, veja o que mudou linha a linha, envie e receba, sem sair do
+  Sonda.
+- **Extensões.** Comandos, temas e exportadores feitos por qualquer pessoa, que rodam separados do app: sem rede e sem
+  arquivos.
 - **Painéis, gráficos e montador de consultas**, que em outros clientes costumam ficar na edição paga.
 
 ## O que já faz
@@ -32,6 +36,9 @@ A interface segue o idioma do sistema: português ou inglês.
   Sonda baixa um só para ele.
 - Conexões em pastas, com cores e ambientes (desenvolvimento, homologação, produção), SQL que roda ao conectar,
   confirmação automática ou manual, e um sinal por minuto para redes que derrubam sessões paradas.
+- Projetos: cada um reúne suas conexões, scripts, abas, tarefas e painéis. Troque de projeto no topo da barra lateral.
+- Certificado de cliente e autoridade certificadora própria no PostgreSQL, MySQL e ClickHouse; proxy SOCKS5 e HTTP;
+  entrada com Kerberos no PostgreSQL e nos drivers JDBC que aceitam.
 - Paleta de comandos (Ctrl+K): vai para qualquer tabela, script, painel ou ação.
 - Montador de consultas: escolha as tabelas, que já entram ligadas pelas chaves, marque colunas, resuma e filtre.
 - Resultado em grade, gráfico ou texto; fixe um para comparar com o próximo; mensagens do servidor na aba Saída.
@@ -39,6 +46,12 @@ A interface segue o idioma do sistema: português ou inglês.
 - Histórico de todos os comandos, de todas as conexões, com busca (Ctrl+H).
 - No editor SQL, Ctrl+clique ou F12 abre a tabela ou função sob o cursor, passar o mouse mostra as colunas, os
   comandos se dobram, e Ctrl+Shift+O lista os do script.
+- Comandos dentro do script: `@set nome = valor`, `@unset`, `@include arquivo.sql`, `@export` (salva o próximo
+  resultado num arquivo) e `@echo`.
+- Colunas calculadas na grade: digite uma fórmula com as outras colunas (`preco * quantidade`). Existem só no Sonda;
+  vão junto quando você copia da grade, mas não na exportação do resultado completo.
+- Janelas para criar views, funções, procedures, triggers, sequências e tablespaces, e a segurança por linha do
+  PostgreSQL, com o SQL à vista.
 - Relações da tabela, de ida e de volta, e as linhas que usam uma linha. Em bancos sem chaves declaradas dá para
   anotar uma relação só no Sonda.
 - Dados de teste: preenche uma tabela com linhas que respeitam tipos, chaves e unicidade.
@@ -95,7 +108,8 @@ A interface segue o idioma do sistema: português ou inglês.
   aparece antes de aplicar.
 - Administração por conexão: painel do servidor ao vivo, sessões, quem trava
   quem, contas e papéis, permissões, troca de senha, e backup em `.sql` que
-  restaura no mesmo banco, tudo ou nada.
+  restaura no mesmo banco, tudo ou nada. Para bancos grandes, o backup também roda com o `pg_dump` e o `mysqldump`
+  do próprio servidor.
 - Visualizadores ao lado da grade (Shift+Enter numa célula): JSON em árvore,
   imagem, mapa para geometrias (WKB/EWKB do MySQL e PostGIS, WKT, GeoJSON),
   texto e hexadecimal. O fundo do OpenStreetMap é opcional e só baixa
@@ -112,7 +126,8 @@ A interface segue o idioma do sistema: português ou inglês.
 - Scripts salvos: o que você digita no editor SQL vira um arquivo `.sql`
   numa pasta por conexão, salvo enquanto você digita, e os scripts abertos
   voltam quando o Sonda abre de novo. O painel Scripts lista, renomeia, move
-  entre pastas, marca favoritos e exclui. Tabelas e views também podem ir
+  entre pastas, marca favoritos e exclui. **Versões** guarda tudo no Git, num repositório só ou em um por projeto;
+  quando você e o servidor mudaram as mesmas linhas, ele pergunta o que fica. Tabelas e views também podem ir
   para os Favoritos de cada conexão na árvore.
 - Tarefas: uma exportação de consulta, um backup ou uma cópia entre
   conexões fica guardada com as escolhas feitas, roda de novo com um clique
@@ -141,7 +156,9 @@ A interface segue o idioma do sistema: português ou inglês.
   transação desfeita no fim.
 - Aparência: oito temas (Noite, Dia, Grafite, Floresta, Ameixa, Papel, Areia e
   Alto contraste) ou automático pelo sistema, tamanho do texto do editor e da
-  grade e densidade das linhas, em Ctrl+, ou na engrenagem.
+  grade e densidade das linhas, em Ctrl+, ou na engrenagem. Todos os atalhos do teclado também mudam ali.
+- Extensões, de uma pasta ou de um repositório Git: chegam desligadas e mostram o que trazem antes de você ligar. Veja
+  [como fazer uma](docs/extensions.md) (em inglês).
 
 ## Uso pelo terminal (MCP)
 
@@ -285,12 +302,10 @@ navegador e protótipo usam o mesmo código de tela. Em `frontend/src`:
 
 ## Limites conhecidos
 
-- **Bancos por JDBC**: o que aparece depende do que cada driver informa. Oracle e SQL Server têm editor de estrutura,
-  código das rotinas, backup e plano; nos outros, a árvore, a grade, o editor, a importação e a exportação funcionam do
-  jeito padrão. Oracle, SQL Server, H2, DuckDB, HSQLDB, Derby e CSV são testados de verdade; os outros drivers
-  da lista não foram experimentados num servidor.
-- Painéis, relações anotadas e o histórico ficam neste computador. Proxy SOCKS e HTTP não são suportados; use o túnel
-  SSH.
+- **Bancos por JDBC**: o que aparece depende do que cada driver informa. O editor de estrutura e
+  a administração seguem o que cada produto aceita. Oracle, SQL Server, H2, DuckDB, HSQLDB, Derby e CSV são testados de verdade; o SQL dos outros
+  bancos da lista segue a documentação deles e não foi experimentado num servidor.
+- Painéis, relações anotadas e o histórico ficam neste computador.
 - **Senhas salvas** ficam no chaveiro do sistema (Chaves no macOS,
   Gerenciador de Credenciais no Windows, GNOME Keyring ou KWallet no Linux).
   Se nenhum chaveiro responder, voltam ao arquivo `connections.json` da pasta
@@ -306,9 +321,9 @@ navegador e protótipo usam o mesmo código de tela. Em `frontend/src`:
   `USE` e `SET` valem até fechar a aba ou passar uma hora parada. Valores
   aparecem no mesmo texto do `clickhouse-client` (arrays como `['a','b']`).
   Restrições (`CONSTRAINT … CHECK`) aparecem só no DDL.
-- O backup é feito pelo próprio Sonda, em SQL: serve para bancos pequenos e
-  médios e não substitui `pg_dump` ou `mysqldump` em bases grandes. Eventos
-  agendados do MySQL ficam de fora.
+- O backup feito pelo próprio Sonda, em SQL, serve para bancos pequenos e médios e deixa de fora os eventos agendados
+  do MySQL. O que usa `pg_dump` e `mysqldump` precisa desses programas no computador.
+- As **Versões** precisam do Git instalado e usam as chaves e senhas que ele já tem.
 - A busca de texto lê cada tabela inteira no banco; em tabelas muito grandes
   ela demora, e dá para parar a qualquer momento.
 - O SQLite abre só arquivos que já existem.

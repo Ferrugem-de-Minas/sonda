@@ -7,7 +7,9 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use super::jdbc::JdbcDriver;
-use super::model::{ConnectionConfig, Environment, JdbcConfig, SshConfig, SshJump};
+use super::model::{
+    ConnectionConfig, Environment, JdbcConfig, ProxyConfig, ProxyKind, SshConfig, SshJump, SslFiles,
+};
 use super::sql::split::Dialect;
 
 /// One connection of DBeaver.
@@ -21,6 +23,8 @@ pub struct FoundConnection {
     /// The database, as DBeaver calls it.
     pub database: String,
     pub address: String,
+    /// The project it is in, except DBeaver's first one.
+    pub project: String,
     pub folder: String,
     pub has_password: bool,
     /// Why it can't be brought.
@@ -136,6 +140,7 @@ pub fn read(
             } else {
                 format!("{host}/{database}")
             },
+            project: String::new(),
             folder: folder.clone(),
             has_password: password.is_some(),
             problem: None,
@@ -199,6 +204,20 @@ pub fn read(
             cfg.ssl_mode = Some(if https { "verify-full" } else { "disable" }.into());
         }
         cfg.ssh = ssh(&conf["handlers"], credentials.map(|k| &k[id.as_str()]));
+        cfg.proxy = proxy(&conf["handlers"], credentials.map(|k| &k[id.as_str()]));
+        if native.is_some() {
+            cfg.ssl = ssl(&conf["handlers"]);
+            // The driver's own word for how much to check, when it was chosen.
+            for h in conf["handlers"].as_object().into_iter().flatten() {
+                let mode = text(&h.1["properties"], "sslMode");
+                if matches!(
+                    mode.as_str(),
+                    "disable" | "prefer" | "require" | "verify-ca" | "verify-full"
+                ) {
+                    cfg.ssl_mode = Some(mode);
+                }
+            }
+        }
         if native.is_none() {
             // An address that doesn't come from the fields has to be kept whole.
             let typed = cfg.host.is_empty() && !file && !url.is_empty();
@@ -214,6 +233,7 @@ pub fn read(
                     .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
                     .collect::<BTreeMap<_, _>>(),
                 sources: vec![],
+                kerberos: None,
             });
         } else if cfg.host.is_empty() && !file {
             if let Some((host, port, database)) = from_url(&url) {
@@ -266,6 +286,39 @@ fn ssh(handlers: &Value, credentials: Option<&Value>) -> Option<SshConfig> {
     })
 }
 
+fn proxy(handlers: &Value, credentials: Option<&Value>) -> Option<ProxyConfig> {
+    let h = &handlers["socks_proxy"];
+    if !h["enabled"].as_bool().unwrap_or(false) {
+        return None;
+    }
+    let p = &h["properties"];
+    let secret = credentials.map(|c| &c["network/socks_proxy"]);
+    let from = |key: &str| secret.map(|s| text(s, key)).filter(|t| !t.is_empty());
+    let host = text(p, "socks-host");
+    (!host.is_empty()).then(|| ProxyConfig {
+        kind: ProxyKind::Socks5,
+        host,
+        port: text(p, "socks-port").parse().ok(),
+        user: from("user").unwrap_or_else(|| text(p, "socks-username")),
+        password: from("password"),
+    })
+}
+
+/// The certificate files, whatever the handler is called in each database.
+fn ssl(handlers: &Value) -> Option<SslFiles> {
+    let on = handlers
+        .as_object()?
+        .iter()
+        .find(|(name, h)| name.contains("ssl") && h["enabled"].as_bool().unwrap_or(false))?;
+    let p = &on.1["properties"];
+    let files = SslFiles {
+        ca: text(p, "ssl.ca.cert"),
+        cert: text(p, "ssl.client.cert"),
+        key: text(p, "ssl.client.key"),
+    };
+    (files != SslFiles::default()).then_some(files)
+}
+
 /// Host, port and database of `jdbc:x://host:port/database?…`.
 fn from_url(url: &str) -> Option<(String, Option<u16>, String)> {
     let rest = url.split_once("://")?.1;
@@ -304,7 +357,9 @@ mod tests {
                         "bootstrap": { "initQueries": ["set role leitor"] },
                         "handlers": { "ssh_tunnel": { "type": "TUNNEL", "enabled": true, "properties": {
                             "host": "bastion", "port": 2222, "authType": "PUBLIC_KEY", "keyPath": "/k/id",
-                            "jumpServer0.enabled": true, "jumpServer0.host": "porta", "jumpServer0.port": 22, "jumpServer0.name": "eu" } } } } },
+                            "jumpServer0.enabled": true, "jumpServer0.host": "porta", "jumpServer0.port": 22, "jumpServer0.name": "eu" } },
+                            "socks_proxy": { "type": "PROXY", "enabled": true, "properties": { "socks-host": "saida", "socks-port": 1080 } },
+                            "postgre_ssl": { "type": "CONFIG", "enabled": true, "properties": { "ssl.ca.cert": "/c/ca.pem", "sslMode": "verify-ca" } } } } },
                 "b": { "provider": "sqlserver", "driver": "mssql_jdbc_ms_new", "name": "ERP",
                     "configuration": { "host": "erp", "port": "1433", "database": "erp", "url": "x", "type": "dev",
                         "properties": { "loginTimeout": "5", "@dbeaver-x": "1" } } },
@@ -313,7 +368,7 @@ mod tests {
                 "e": { "provider": "oracle", "driver": "oracle_thin", "name": "Url", "configuration": { "url": "jdbc:oracle:thin:@//o:1521/X", "configurationType": "URL" } }
             }
         });
-        let secrets = json!({ "a": { "#connection": { "user": "ana", "password": "s1" }, "network/ssh_tunnel": { "user": "tunel", "password": "frase" } } });
+        let secrets = json!({ "a": { "#connection": { "user": "ana", "password": "s1" }, "network/ssh_tunnel": { "user": "tunel", "password": "frase" }, "network/socks_proxy": { "user": "p", "password": "s2" } } });
         let list = read(
             &sources.to_string(),
             Some(&secrets),
@@ -339,6 +394,13 @@ mod tests {
             ("tunel", Some("frase"))
         );
         assert_eq!(ssh.jump.as_ref().unwrap().host, "porta");
+        let proxy = a.proxy.as_ref().unwrap();
+        assert_eq!(
+            (proxy.host.as_str(), proxy.port, proxy.password.as_deref()),
+            ("saida", Some(1080), Some("s2"))
+        );
+        assert_eq!(a.ssl.as_ref().unwrap().ca, "/c/ca.pem");
+        assert_eq!(a.ssl_mode.as_deref(), Some("verify-ca"));
         let b = get("b").config.as_ref().unwrap();
         assert_eq!(b.driver, Dialect::Sqlserver);
         let j = b.jdbc.as_ref().unwrap();

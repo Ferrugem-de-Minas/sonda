@@ -9,9 +9,13 @@
   import { dashboards, type Dashboard } from '../../state/dashboards.svelte';
   import TextView from './TextView.svelte';
   import type { ResultSet } from '../../api/types';
+  import { commands } from '../../lib/script';
+  import { withComputed } from '../../lib/formula';
+  import { extensions } from '../../state/extensions.svelte';
   import { canAnalyze, FORMATTER } from '../../lib/dialects.svelte';
   import SqlEditor from './SqlEditor.svelte';
   import Grid from '../../components/Grid.svelte';
+  import Keys from '../../components/Keys.svelte';
   import Icon from '../../components/Icon.svelte';
   import PlanView from './PlanView.svelte';
   import StatsBar from '../../components/StatsBar.svelte';
@@ -120,6 +124,8 @@
     window.addEventListener('pointerup', up);
   }
 
+  /** What the grid, the chart and the text show. */
+  const seen = $derived(rs?.isQuery ? withComputed(rs.columns, rs.rows, rs.computed) : null);
   const fresh = $derived(tab.results.filter((r) => !r.pinned));
   const said = $derived(fresh.reduce((n, r) => n + r.messages.length, 0));
 
@@ -144,9 +150,9 @@
     };
     menu = {
       x: b.left,
-      y: b.top - 16 - (dashboards.list.length + 1) * 32,
+      y: b.top - 16 - (dashboards.list.filter((x) => app.showsDashboard(x)).length + 1) * 32,
       items: [
-        ...dashboards.list.map((d) => ({ label: d.name, icon: 'chart', action: () => add(d) })),
+        ...dashboards.list.filter((x) => app.showsDashboard(x)).map((d) => ({ label: d.name, icon: 'chart', action: () => add(d) })),
         { label: tr('Novo painel…', 'New dashboard…'), icon: 'plus', action: () => app.confirm({ title: tr('Novo painel', 'New dashboard'), body: '', input: { label: tr('Nome', 'Name'), value: '' }, buttons: [{ label: tr('Criar', 'Create'), tone: 'primary', action: (name) => add(dashboards.create(name)) }] }) },
       ],
     };
@@ -174,11 +180,14 @@
 
   function exportMenu(e: MouseEvent, r: ResultSet) {
     const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const seen = withComputed(r.columns, r.rows, (r as ShownResult).computed);
+    const extra = extensions.menu('result', tab.connId, () => ({ schema: schemaName, sql: r.statement, result: { ...seen, truncated: r.truncated } }));
     menu = {
       x: b.left,
-      y: b.top - 16 - (FORMATS.length + 1) * 32,
+      y: b.top - 16 - (FORMATS.length + 1 + extra.length) * 32,
       items: [
         ...FORMATS.map((f) => ({ label: f.label, hint: f.note, action: () => app.exportResult(tab.connId, r, f.id, tr('resultado', 'result'), schemaName) })),
+        ...(extra.length ? ['-' as const, ...extra] : []),
         '-',
         { label: tr('Salvar como tarefa…', 'Save as task…'), icon: 'event', hint: tr('Para exportar de novo depois', 'To export again later'), action: () => app.openTasks(app.exportTask(tab.connId, r.statement, schemaName ?? null, tab.title)) },
       ],
@@ -194,13 +203,23 @@
     try {
       const { format: fmt } = await import('sql-formatter');
       const language = FORMATTER[dialect];
-      const out = fmt(text, {
+      const pretty = (sql: string) => fmt(sql, {
         language,
         keywordCase: 'upper',
         tabWidth: 2,
         linesBetweenQueries: 2,
         paramTypes: { custom: [{ regex: String.raw`\$\{\s*[A-Za-z_][\w.]*\s*\}` }, { regex: String.raw`:[A-Za-z_]\w*` }] },
       });
+      // Command lines stay as they are, and the SQL between them is formatted.
+      const parts: string[] = [];
+      let at = 0;
+      for (const c of [...commands(text, dialect), null]) {
+        const sql = text.slice(at, c?.from).trim();
+        if (sql) parts.push((parts.length ? '\n' : '') + pretty(sql));
+        if (c) parts.push((sql ? '\n' : '') + text.slice(c.from, c.to).trim());
+        at = c?.to ?? text.length;
+      }
+      const out = parts.join('\n');
       if (sel) editor?.replace(sel.from, sel.to, out);
       else editor?.replace(0, tab.sql.length, out + (tab.sql.endsWith('\n') ? '\n' : ''));
     } catch (e) {
@@ -244,14 +263,16 @@
 
   function moreMenu(e: MouseEvent) {
     const items: (MenuItem | '-')[] = [
-      { label: tr('Abrir arquivo .sql', 'Open .sql file'), icon: 'folder', hint: 'Ctrl+O', action: () => app.openFile(tab) },
-      { label: tab.filePath ? tr('Salvar', 'Save') : tr('Salvar como arquivo', 'Save as file'), icon: 'save', hint: 'Ctrl+S', action: () => app.saveFile(tab) },
+      { label: tr('Abrir arquivo .sql', 'Open .sql file'), icon: 'folder', hint: app.keys('open'), action: () => app.openFile(tab) },
+      { label: tab.filePath ? tr('Salvar', 'Save') : tr('Salvar como arquivo', 'Save as file'), icon: 'save', hint: app.keys('save'), action: () => app.saveFile(tab) },
     ];
     if (tab.filePath) items.push({ label: tr('Salvar como…', 'Save as…'), action: () => app.saveFile(tab, true) });
-    items.push('-', { label: tr('Ir para um comando…', 'Go to a statement…'), icon: 'script', hint: 'Ctrl+Shift+O', action: () => setTimeout(outline) });
-    items.push({ label: tr('Formatar SQL', 'Format SQL'), icon: 'wand', hint: 'Ctrl+Shift+F', action: format });
-    items.push({ label: tr('Plano de execução', 'Execution plan'), icon: 'plan', hint: 'Ctrl+E', action: () => explain() });
+    items.push('-', { label: tr('Ir para um comando…', 'Go to a statement…'), icon: 'script', hint: app.keys('outline'), action: () => setTimeout(outline) });
+    items.push({ label: tr('Formatar SQL', 'Format SQL'), icon: 'wand', hint: app.keys('format'), action: format });
+    items.push({ label: tr('Plano de execução', 'Execution plan'), icon: 'plan', hint: app.keys('explain'), action: () => explain() });
     if (canAnalyze(dialect)) items.push({ label: dialect === 'clickhouse' ? tr('Plano do pipeline', 'Pipeline plan') : tr('Plano com execução real', 'Plan with actual execution'), icon: 'activity', action: () => explain(true) });
+    const extra = extensions.menu('editor', tab.connId, () => ({ schema: schemaName, sql: editor?.current()?.text ?? tab.sql }));
+    if (extra.length) items.push('-', ...extra);
     menu = { ...below(e), items };
   }
 
@@ -268,17 +289,17 @@
 <section class="sqltab">
   <div class="toolbar">
     <div class="left">
-      <button class="btn primary run" disabled={tab.running} onclick={() => editor?.runCurrent()} title={tr('Executar o comando sob o cursor (Ctrl+Enter)', 'Run the command under the cursor (Ctrl+Enter)')}>
+      <button class="btn primary run" disabled={tab.running} onclick={() => editor?.runCurrent()} title={tr('Executar o comando sob o cursor', 'Run the command under the cursor') + app.hint('run')}>
         <Icon name="play" size={14} />{tr('Executar', 'Run')}
-        <kbd>Ctrl ↵</kbd>
+        {#if app.keys('run')}<kbd>{app.keys('run')}</kbd>{/if}
       </button>
-      <button class="btn" disabled={tab.running} onclick={() => editor?.runAll()} title={tr('Executar o script inteiro (Ctrl+Shift+Enter)', 'Run the whole script (Ctrl+Shift+Enter)')}>
+      <button class="btn" disabled={tab.running} onclick={() => editor?.runAll()} title={tr('Executar o script inteiro', 'Run the whole script') + app.hint('run_script')}>
         <Icon name="playall" size={14} />Script
       </button>
-      <button class="btn" disabled={tab.running} onclick={() => explain()} title={tr('Plano de execução do comando sob o cursor (Ctrl+E)', 'Execution plan of the command under the cursor (Ctrl+E)')}>
+      <button class="btn" disabled={tab.running} onclick={() => explain()} title={tr('Plano de execução do comando sob o cursor', 'Execution plan of the command under the cursor') + app.hint('explain')}>
         <Icon name="plan" size={14} />{tr('Plano', 'Plan')}
       </button>
-      <button class="btn icon ghost" onclick={format} title={tr('Formatar SQL (Ctrl+Shift+F)', 'Format SQL (Ctrl+Shift+F)')} aria-label={tr('Formatar SQL', 'Format SQL')}><Icon name="wand" size={15} /></button>
+      <button class="btn icon ghost" onclick={format} title={tr('Formatar SQL', 'Format SQL') + app.hint('format')} aria-label={tr('Formatar SQL', 'Format SQL')}><Icon name="wand" size={15} /></button>
       <button class="btn ghost ai" onclick={askAbout} title={tr('Perguntar ao assistente sobre o comando sob o cursor', 'Ask the assistant about the command under the cursor')} disabled={tab.aiWorking}>
         {#if tab.aiWorking}<span class="spin"></span>{tr('Escrevendo…', 'Writing…')}{:else}<Icon name="sparkle" size={14} />{tr('IA', 'AI')}{/if}
       </button>
@@ -304,7 +325,7 @@
       <label class="target" title={tr('Conexão deste editor', "This editor's connection")}>
         <span class="dot" style:background={conn?.color ?? 'var(--faint)'}></span>
         <select bind:value={tab.connId} aria-label={tr('Conexão', 'Connection')} disabled={tab.inTransaction} onchange={() => { const info = app.scripts.find((x) => x.path === tab.scriptPath); if (info) void app.setScriptMeta(info, { connId: tab.connId }); }}>
-          {#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+          {#each app.choices(tab.connId) as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
         </select>
       </label>
       {#if (app.schemas[tab.connId] ?? []).length > 1}
@@ -387,8 +408,8 @@
         {:else if !rs}
           <div class="state idle">
             <div class="keys">
-              <span><kbd>Ctrl</kbd> <kbd>Enter</kbd> {tr('executa o comando sob o cursor', 'runs the command under the cursor')}</span>
-              <span><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Enter</kbd> {tr('executa o script', 'runs the script')}</span>
+              <span><Keys id="run" /> {tr('executa o comando sob o cursor', 'runs the command under the cursor')}</span>
+              <span><Keys id="run_script" /> {tr('executa o script', 'runs the script')}</span>
               <span><kbd>Ctrl</kbd> <kbd>{tr('Espaço', 'Space')}</kbd> {tr('sugere tabelas e colunas', 'suggests tables and columns')}</span>
             </div>
           </div>
@@ -402,11 +423,11 @@
             <pre>{rs.statement}</pre>
           </div>
         {:else if rs.isQuery && rs.view === 'chart'}
-          {#key rs.statement}<ChartView columns={rs.columns} rows={rs.rows} truncated={rs.truncated} bind:spec={() => rs.chart ?? null, (v) => (rs.chart = v)} />{/key}
+          {#key rs.statement}<ChartView columns={seen!.columns} rows={seen!.rows} truncated={rs.truncated} bind:spec={() => rs.chart ?? null, (v) => (rs.chart = v)} />{/key}
         {:else if rs.isQuery && rs.view === 'text'}
-          <TextView columns={rs.columns} rows={rs.rows} />
+          <TextView columns={seen!.columns} rows={seen!.rows} />
         {:else if rs.isQuery}
-          <Grid columns={rs.columns} rows={rs.rows} truncated={rs.truncated} loading={tab.running} onLoadMore={() => app.loadMore(tab)} emptyText={tr('A consulta não retornou linhas', 'The query returned no rows')} {dialect} bind:stats bind:recordView />
+          <Grid columns={rs.columns} rows={rs.rows} computed={rs.computed} onComputed={(list) => (rs.computed = list)} truncated={rs.truncated} loading={tab.running} onLoadMore={() => app.loadMore(tab)} emptyText={tr('A consulta não retornou linhas', 'The query returned no rows')} {dialect} bind:stats bind:recordView />
         {:else}
           <div class="state done">
             <Icon name="info" size={16} />

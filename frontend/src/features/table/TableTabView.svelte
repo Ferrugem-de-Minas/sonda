@@ -400,6 +400,7 @@
   }
 
   const CONSTRAINT: Record<string, string> = { primary: tr('Chave primária', 'Primary key'), foreign: tr('Chave estrangeira', 'Foreign key'), unique: tr('Única', 'Unique'), check: tr('Verificação', 'Check'), exclusion: tr('Exclusão', 'Exclusion') };
+  const computedKey = $derived(app.computedKey(tab));
 </script>
 
 <section class="tt">
@@ -458,6 +459,8 @@
             bind:this={grid}
             columns={cols}
             rows={shown}
+            computed={app.computed[computedKey]}
+            onComputed={(list) => app.setComputed(computedKey, list)}
             truncated={tab.data.truncated}
             loading={tab.loading}
             onLoadMore={more}
