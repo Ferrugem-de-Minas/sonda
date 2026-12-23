@@ -5,6 +5,8 @@
   import type { SelectionStats } from '../../lib/format';
   import type { ShownResult } from '../../state/app.svelte';
   import ChartView from './ChartView.svelte';
+  import { guess } from './chartData';
+  import { dashboards, type Dashboard } from '../../state/dashboards.svelte';
   import TextView from './TextView.svelte';
   import type { ResultSet } from '../../api/types';
   import { canAnalyze, FORMATTER } from '../../lib/dialects.svelte';
@@ -131,6 +133,23 @@
       return;
     }
     r.pinned = new Date().toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  }
+  /** Puts the result, as it is shown now, on a dashboard. */
+  function toBoard(e: MouseEvent, r: ShownResult) {
+    const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const add = (d: Dashboard) => {
+      const chart = r.chart ?? guess(r.columns, r.rows);
+      dashboards.add(d, { title: tab.scriptPath ? tab.title : (r.columns[chart?.ys[0] ?? 0]?.name ?? tab.title), connId: tab.connId, schema: schemaName ?? null, sql: r.statement, view: r.rows.length === 1 && r.columns.length <= 2 ? 'number' : r.view === 'chart' && chart ? 'chart' : 'table', chart: r.view === 'chart' && chart ? $state.snapshot(chart) : chart, wide: false });
+      app.openDashboard(d.id);
+    };
+    menu = {
+      x: b.left,
+      y: b.top - 16 - (dashboards.list.length + 1) * 32,
+      items: [
+        ...dashboards.list.map((d) => ({ label: d.name, icon: 'chart', action: () => add(d) })),
+        { label: tr('Novo painel…', 'New dashboard…'), icon: 'plus', action: () => app.confirm({ title: tr('Novo painel', 'New dashboard'), body: '', input: { label: tr('Nome', 'Name'), value: '' }, buttons: [{ label: tr('Criar', 'Create'), tone: 'primary', action: (name) => add(dashboards.create(name)) }] }) },
+      ],
+    };
   }
   const VIEWS = [['grid', 'table', tr('Grade', 'Grid')], ['chart', 'chart', tr('Gráfico', 'Chart')], ['text', 'script', tr('Texto', 'Text')]] as const;
 
@@ -405,10 +424,11 @@
           <span class="muted">{formatMs(rs.durationMs)}</span>
           {#if rs.truncated}<button class="btn sm ghost" disabled={tab.running} onclick={() => app.loadMore(tab)}>{tr('Carregar mais', 'Load more')} {app.rowLimit.toLocaleString(locale)}</button>{/if}
           <span class="grow"></span>
-          {#if stats}<StatsBar {stats} />{:else}<span class="muted tip">{tr('Clique duplo abre o valor · botão direito copia como JSON, INSERT e mais', 'Double-click opens the value · right-click copies as JSON, INSERT and more')}</span>{/if}
+          {#if stats}<StatsBar {stats} />{/if}
           <span class="rviews" role="group" aria-label={tr('Como ver', 'View as')}>
             {#each VIEWS as [v, icon, label] (v)}<button class:on={(rs.view ?? 'grid') === v} title={label} aria-label={label} aria-pressed={(rs.view ?? 'grid') === v} onclick={() => (rs.view = v)}><Icon name={icon} size={14} /></button>{/each}
           </span>
+          <button class="btn sm ghost" onclick={(e) => toBoard(e, rs)} title={tr('Mostra este resultado num painel que se atualiza sozinho', 'Shows this result on a dashboard that refreshes by itself')}><Icon name="chart" size={13} />{tr('Pôr no painel', 'Add to dashboard')}</button>
           <button class="btn sm ghost" class:on={!!rs.pinned} onclick={() => pin(rs)} title={tr('Guarda este resultado quando você rodar outra consulta', 'Keeps this result when you run another query')}><Icon name="pin" size={13} />{rs.pinned ? tr('Soltar', 'Unpin') : tr('Fixar', 'Pin')}</button>
           <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title={tr('Ver uma linha por vez', 'View one row at a time')}><Icon name="record" size={13} />{tr('Registro', 'Record')}</button>
           <button class="btn sm" onclick={(e) => exportMenu(e, rs)} title={tr('Exporta o resultado completo, não só as linhas carregadas', 'Exports the complete result, not just the loaded rows')}><Icon name="download" size={14} />{tr('Exportar', 'Export')}</button>
@@ -864,12 +884,6 @@
   .grow {
     flex: 1;
   }
-  .tip {
-    font-size: 11.5px;
-  }
   @media (max-width: 760px) {
-    .tip {
-      display: none;
     }
-  }
 </style>

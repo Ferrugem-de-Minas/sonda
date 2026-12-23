@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
 import { app, type AdminView, type AiMessage, type Settings, type Tab } from '../state/app.svelte';
+import { dashboards, readWidget } from '../state/dashboards.svelte';
 import { THEMES } from '../lib/themes';
 import { absolute, find, hideText, restore, show, type Handler } from './bridge';
 import { connection, given, message, noHidden, object, open, plain, resultText } from './common';
@@ -61,12 +62,59 @@ export const screen: Record<string, Handler> = {
     return last ? hideText(said(last)) : 'no answer';
   },
 
+  list_dashboards: async (a, call) => {
+    if (!a.dashboard) return dashboards.list.map((d) => show({ id: d.id, name: d.name, refresh_seconds: d.every, widgets: d.widgets.map((w) => `${w.title} (${w.view})`).join(', ') })).join('\n') || 'There are no dashboards.';
+    const d = find(dashboards.list, a.dashboard, (x) => [x.id, x.name], 'dashboard');
+    const out = [];
+    for (const w of d.widgets) {
+      const head = `${w.title} [${w.view}] in ${app.conn(w.connId)?.name ?? 'deleted connection'}\n${w.sql}`;
+      if (!a.read) out.push(head);
+      else {
+        const c = await open(w.connId, call);
+        out.push(`${head}\n${resultText(await readWidget(w, c.driver).catch((e) => { throw new Error(`${w.title}: ${message(e)}`); }))}`);
+      }
+    }
+    return hideText(out.join('\n\n')) || 'It is empty.';
+  },
+
+  save_dashboard: async (a, call) => {
+    const old = a.dashboard ? find(dashboards.list, a.dashboard, (x) => [x.id, x.name], 'dashboard') : null;
+    if (!old && !a.name) throw new Error('missing "name"');
+    const widgets = [];
+    for (const w of a.widgets ?? []) {
+      const c = connection(w.connection);
+      noHidden(w.sql);
+      if (!(await rpc('onlyReads', { sql: w.sql, dialect: c.driver }))) throw new Error(`"${w.title}": only queries that read can be on a dashboard`);
+      widgets.push({ title: w.title, connId: c.id, schema: w.schema ?? null, sql: w.sql, view: w.view ?? 'chart', chart: null, wide: !!w.wide });
+    }
+    const before = plain(dashboards.list);
+    const d = old ?? dashboards.create(a.name);
+    if (a.name) d.name = a.name;
+    if (a.refresh_seconds !== undefined) d.every = a.refresh_seconds;
+    if (a.widgets) d.widgets = [];
+    for (const w of widgets) dashboards.add(d, w);
+    dashboards.save();
+    call.done(tr(`Painel "${d.name}" salvo`, `Dashboard "${d.name}" saved`), restore(async () => plain(dashboards.list), plain(dashboards.list), async () => ((dashboards.list = before), dashboards.save())));
+    app.openDashboard(d.id);
+    return `saved ${d.id}`;
+  },
+
+  delete_dashboard: async (a, call) => {
+    const d = find(dashboards.list, a.dashboard, (x) => [x.id, x.name], 'dashboard');
+    const before = plain(dashboards.list);
+    dashboards.remove(d.id);
+    for (const t of [...app.tabs]) if (t.kind === 'dashboard' && t.board === d.id) app.closeTab(t.id);
+    call.done(tr(`Painel "${d.name}" excluído`, `Dashboard "${d.name}" deleted`), restore(async () => plain(dashboards.list), plain(dashboards.list), async () => ((dashboards.list = before), dashboards.save())));
+    return 'deleted';
+  },
+
   list_tabs: async () => app.tabs.map(tabLine).join('\n') || 'There are no open tabs.',
 
   open_tab: async (a, call) => {
     const { what } = a;
     if (what === 'tasks') app.openTasks();
     else if (what === 'history') app.openHistory(a.connection ? connection(a.connection).id : '');
+    else if (what === 'dashboard' && a.name) app.openDashboard(find(dashboards.list, a.name, (d) => [d.id, d.name], 'dashboard').id);
     else if (what === 'drivers') {
       app.dialog = { kind: 'drivers' };
       return 'showing the drivers';
@@ -91,7 +139,8 @@ export const screen: Record<string, Handler> = {
         app.toggleAi(true);
         return 'showing the assistant';
       }
-      if (what === 'sql') app.newSqlTab(c.id, a.sql ?? '', a.schema ?? null);
+      if (what === 'builder') app.openBuilder(c.id, a.schema ?? app.schemas[c.id]?.find((s) => !s.system)?.name ?? '');
+      else if (what === 'sql') app.newSqlTab(c.id, a.sql ?? '', a.schema ?? null);
       else if (what === 'table') {
         need('schema', 'name');
         const o = await object(c, a.schema, a.name);

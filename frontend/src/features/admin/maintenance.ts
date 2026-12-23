@@ -50,8 +50,8 @@ export function tools(driver: string, schema: string, table: string | null): Too
     case 'oracle':
       return [
         table
-          ? { id: 'analyze', label: tr('Atualizar estatísticas', 'Update statistics'), what: tr('Coleta as estatísticas da tabela e dos índices.', 'Gathers the statistics of the table and its indexes.'), sql: `BEGIN DBMS_STATS.GATHER_TABLE_STATS(${text(schema)}, ${text(table)}, cascade => TRUE); END;\n/` }
-          : { id: 'analyze', label: tr('Atualizar estatísticas', 'Update statistics'), what: tr('Coleta as estatísticas do esquema inteiro.', 'Gathers the statistics of the whole schema.'), sql: `BEGIN DBMS_STATS.GATHER_SCHEMA_STATS(${text(schema)}); END;\n/` },
+          ? { id: 'analyze', label: tr('Atualizar estatísticas', 'Update statistics'), what: tr('Coleta as estatísticas da tabela e dos índices.', 'Gathers the statistics of the table and its indexes.'), sql: `BEGIN DBMS_STATS.GATHER_TABLE_STATS(${text(`"${schema}"`)}, ${text(`"${table}"`)}, cascade => TRUE); END;\n/` }
+          : { id: 'analyze', label: tr('Atualizar estatísticas', 'Update statistics'), what: tr('Coleta as estatísticas do esquema inteiro.', 'Gathers the statistics of the whole schema.'), sql: `BEGIN DBMS_STATS.GATHER_SCHEMA_STATS(${text(`"${schema}"`)}); END;\n/` },
         ...(table ? [{ id: 'move', label: tr('Compactar', 'Compact'), what: tr('Reescreve a tabela e mantém os índices (Oracle 12.2 ou mais novo).', 'Rewrites the table and keeps its indexes (Oracle 12.2 or newer).'), sql: `ALTER TABLE ${t} MOVE ONLINE;` }] : []),
       ];
     case 'sqlserver': {

@@ -1,3 +1,6 @@
+import type { Query } from '../features/builder/build';
+import { dashboards } from './dashboards.svelte';
+import { drivers } from './drivers.svelte';
 import type { ChartSpec } from '../features/sql/chartData';
 import { locale, tr } from '../lib/i18n';
 import { rpc, exportResult as exportFile } from '../api';
@@ -212,7 +215,36 @@ export interface HistoryTab {
   onlyErrors: boolean;
 }
 
-export type Tab = HistoryTab | SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab | DebugTab;
+/** A query built by choosing tables and columns. */
+export interface BuilderTab {
+  id: string;
+  kind: 'builder';
+  title: string;
+  connId: string;
+  schema: string;
+  query: Query;
+}
+
+export interface DashboardTab {
+  id: string;
+  kind: 'dashboard';
+  title: string;
+  /** A dashboard may read several connections. */
+  connId: '';
+  board: string;
+}
+
+/** A relation the database doesn't declare, noted by the user. */
+export interface VirtualKey {
+  connId: string;
+  schema: string;
+  from: string;
+  fromColumns: string[];
+  to: string;
+  toColumns: string[];
+}
+
+export type Tab = BuilderTab | DashboardTab | HistoryTab | SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab | DebugTab;
 
 export interface Settings {
   /** A theme id from themes.ts, or 'auto' to follow the system. */
@@ -367,6 +399,8 @@ class AppState {
 
   async loadConnections() {
     this.connections = await rpc('listConnections');
+    // Their names and colors come from the list of drivers.
+    if (this.connections.some((c) => c.jdbc)) void drivers.load().catch(() => {});
     void this.loadFavorites();
   }
 
@@ -556,7 +590,15 @@ class AppState {
 
   needsPassword(id: string) {
     const c = this.conn(id);
-    return !!c && c.driver !== 'sqlite' && !c.noPassword && !c.hasPassword && !c.savePassword;
+    // A file, or databases joined together, have no user: there is nothing to ask.
+    return !!c && c.driver !== 'sqlite' && !(c.jdbc && !c.user) && !c.noPassword && !c.hasPassword && !c.savePassword;
+  }
+
+  /** Whether a change here reaches a production database, itself or one it joins. */
+  isProduction(id: string): boolean {
+    const c = this.conn(id);
+    if (!c || c.readOnly) return false;
+    return c.environment === 'production' || !!c.jdbc?.sources?.some((s) => s.writable && this.conn(s.connectionId)?.environment === 'production' && !this.conn(s.connectionId)?.readOnly);
   }
 
   /** Once a minute, for the connections that asked for it. */
@@ -918,7 +960,13 @@ class AppState {
     tab.error = null;
     try {
       if (!(await this.ensureConnected(tab.connId))) throw new Error(tr('Sem conexão', 'No connection'));
-      tab.model = await rpc('erModel', { id: tab.connId, schema: tab.schema, views: tab.views });
+      const model = await rpc('erModel', { id: tab.connId, schema: tab.schema, views: tab.views });
+      const there = new Set(model.tables.map((t) => t.name));
+      for (const k of this.virtualKeys) {
+        if (k.connId !== tab.connId || k.schema !== tab.schema || !there.has(k.from) || !there.has(k.to)) continue;
+        model.links.push({ name: tr('relação sua', 'your relation'), from: k.from, fromColumns: k.fromColumns, to: k.to, toColumns: k.toColumns, optional: true, oneToOne: false });
+      }
+      tab.model = model;
     } catch (e) {
       tab.error = String((e as Error).message ?? e);
     } finally {
@@ -1040,6 +1088,41 @@ class AppState {
 
   // ------------------------------------------------------------ queries
 
+  virtualKeys = $state<VirtualKey[]>(store('sonda.virtualKeys', []));
+  addVirtualKey(k: VirtualKey) {
+    this.virtualKeys.push(k);
+    persist('sonda.virtualKeys', this.virtualKeys);
+  }
+  removeVirtualKey(k: VirtualKey) {
+    const text = JSON.stringify(k);
+    this.virtualKeys = this.virtualKeys.filter((x) => JSON.stringify(x) !== text);
+    persist('sonda.virtualKeys', this.virtualKeys);
+  }
+
+  openBuilder(connId: string, schema: string) {
+    const tab: BuilderTab = { id: uid('b'), kind: 'builder', title: tr('Montar consulta', 'Build a query'), connId, schema, query: { tables: [], joins: [], fields: [], distinct: false, limit: null } };
+    this.tabs.push(tab);
+    this.activeTabId = tab.id;
+  }
+
+  openDashboard(id: string) {
+    const open = this.tabs.find((t) => t.kind === 'dashboard' && t.board === id);
+    const board = dashboards.get(id);
+    if (!open && !board) return;
+    const tab = open ?? ({ id: uid('p'), kind: 'dashboard', title: board!.name, connId: '', board: id } satisfies DashboardTab);
+    if (!open) this.tabs.push(tab);
+    this.activeTabId = tab.id;
+  }
+
+  newDashboard() {
+    this.confirm({
+      title: tr('Novo painel', 'New dashboard'),
+      body: tr('Junta gráficos e números de várias consultas, atualizados sozinhos.', 'Puts together charts and numbers from several queries, refreshed by themselves.'),
+      input: { label: tr('Nome', 'Name'), value: '' },
+      buttons: [{ label: tr('Criar', 'Create'), tone: 'primary', action: (name) => this.openDashboard(dashboards.create(name).id) }],
+    });
+  }
+
   clearHistory() {
     this.history = [];
     persist('sonda.history', []);
@@ -1061,12 +1144,12 @@ class AppState {
   /** In production, shows the SQL that changes something and waits for a yes. */
   async mayChange(connId: string, sql: string): Promise<boolean> {
     const c = this.conn(connId);
-    if (c?.environment !== 'production' || c.readOnly) return true;
+    if (!c || !this.isProduction(connId)) return true;
     if (await rpc('onlyReads', { sql, dialect: c.driver })) return true;
     return new Promise((resolve) => {
       this.confirm({
         title: tr(`Alterar ${c.name}?`, `Change ${c.name}?`),
-        body: tr('Esta conexão está marcada como produção.', 'This connection is marked as production.'),
+        body: c.environment === 'production' ? tr('Esta conexão está marcada como produção.', 'This connection is marked as production.') : tr('Ela junta um banco de produção em que se pode gravar.', 'It joins a production database that can be written to.'),
         sql: sql.trim(),
         buttons: [{ label: tr('Rodar em produção', 'Run in production'), tone: 'danger', action: () => resolve(true) }],
         cancel: () => resolve(false),
@@ -1130,7 +1213,7 @@ class AppState {
       params = { ...params, sql: substituteVariables(params.sql, values, dialect) };
     }
     let runs = params.sql;
-    if (params.mode === 'current' && this.conn(tab.connId)?.environment === 'production') {
+    if (params.mode === 'current' && this.isProduction(tab.connId)) {
       const stmts = await rpc('split', { sql: runs, dialect });
       const at = params.cursor;
       runs = (stmts.find((s) => at >= s.start && at <= s.end + 1) ?? [...stmts].reverse().find((s) => s.start <= at) ?? stmts[0])?.text ?? runs;

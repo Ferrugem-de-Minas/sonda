@@ -484,14 +484,14 @@
                 </label>
               {/if}
               {#if !jdbc ? !isFile : usesFields}
-                <label class="host">
+                {#if !jdbc || driver?.url.includes('{host}')}<label class="host">
                   <span>{tr('Servidor', 'Server')}</span>
                   <input class="input mono" bind:value={form.host} required />
                 </label>
                 <label class="port">
                   <span>{tr('Porta', 'Port')}</span>
                   <input class="input mono" type="number" bind:value={form.port} min="1" max="65535" />
-                </label>
+                </label>{/if}
                 {#if !jdbc || driver?.url.includes('{database}')}
                   <label>
                     <span>{form.driver === 'oracle' ? tr('Serviço', 'Service') : tr('Banco', 'Database')}</span>
@@ -544,7 +544,7 @@
                   {:else if driver.installed && drivers.java}
                     <span class="grow">{tr(`Driver pronto, rodando no Java ${drivers.java.version}`, `Driver ready, running on Java ${drivers.java.version}`)}</span>
                   {:else}
-                    <span class="grow">{driver.installed ? tr('O driver está aqui; falta o Java.', 'The driver is here; Java is missing.') : tr('O Sonda baixa o driver oficial na primeira conexão', 'Sonda downloads the official driver on the first connection')}{#if missing} ({megabytes(missing)}){/if}{#if !drivers.java}. {tr('O Java vem junto, só para o Sonda (cerca de 45 MB).', 'Java comes along, only for Sonda (about 45 MB).')}{/if}</span>
+                    <span class="grow">{driver.installed ? tr('O driver está aqui; falta o Java.', 'The driver is here; Java is missing.') : driver.custom ? tr('O Sonda baixa o driver na primeira conexão', 'Sonda downloads the driver on the first connection') : tr('O Sonda baixa o driver oficial na primeira conexão', 'Sonda downloads the official driver on the first connection')}{#if missing} ({megabytes(missing)}){/if}{#if !drivers.java}. {tr('O Java vem junto, só para o Sonda (cerca de 45 MB).', 'Java comes along, only for Sonda (about 45 MB).')}{/if}</span>
                     <button type="button" class="btn sm" onclick={() => drivers.install(driver.id).catch((e) => (test = { ok: false, text: String(e.message ?? e) }))}>{tr('Baixar agora', 'Download now')}</button>
                   {/if}
                 </div>
@@ -704,7 +704,7 @@
         {/if}
 
         {#if test}
-          <div class="test" class:ok={test.ok}><Icon name={test.ok ? 'check' : 'warn'} size={15} /><span>{test.text}</span></div>
+          <div class="test" class:ok={test.ok} {@attach (el) => { if (test) el.scrollIntoView({ block: 'nearest' }); }}><Icon name={test.ok ? 'check' : 'warn'} size={15} /><span>{test.text}</span></div>
         {/if}
         {#if isDemo}<p class="demo">{tr('Este protótipo usa dados de exemplo, então o teste e o salvamento são simulados.', 'This prototype uses sample data, so testing and saving are simulated.')}</p>{/if}
       </div>

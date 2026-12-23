@@ -905,6 +905,51 @@
     }
   },
   {
+    "name": "note_relation",
+    "description": "Notes a relation between two tables that the database doesn't declare as a foreign key. It stays in Sonda, for the diagram, the relations and the query builder.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "column": {
+          "type": "string"
+        },
+        "ref_table": {
+          "type": "string"
+        },
+        "ref_column": {
+          "type": "string"
+        },
+        "remove": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "table",
+        "column",
+        "ref_table",
+        "ref_column"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "run_sql",
     "description": "Runs SQL. What only reads runs right away, in a read-only transaction. What changes data, structure or transactions waits for the user to confirm in the Sonda window, where the exact SQL is shown.",
     "inputSchema": {
@@ -2952,6 +2997,118 @@
     }
   },
   {
+    "name": "list_dashboards",
+    "description": "Lists the dashboards; with one of them, its widgets and SQL, and with read their current results.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "type": "string",
+          "description": "Id or name."
+        },
+        "read": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "save_dashboard",
+    "description": "Creates a dashboard, or changes one: charts, numbers and tables from queries, refreshed by themselves. Only queries that read.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "type": "string",
+          "description": "Id or name of the one to change."
+        },
+        "name": {
+          "type": "string"
+        },
+        "refresh_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400,
+          "description": "0 refreshes only when asked."
+        },
+        "widgets": {
+          "type": "array",
+          "maxItems": 40,
+          "description": "Replaces all of them.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "connection": {
+                "type": "string",
+                "description": "Id or name of the connection."
+              },
+              "schema": {
+                "type": "string"
+              },
+              "sql": {
+                "type": "string"
+              },
+              "view": {
+                "type": "string",
+                "enum": [
+                  "chart",
+                  "number",
+                  "table"
+                ]
+              },
+              "wide": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "title",
+              "connection",
+              "sql"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_dashboard",
+    "description": "Deletes a dashboard. The databases don't change.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "type": "string",
+          "description": "Id or name."
+        }
+      },
+      "required": [
+        "dashboard"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "list_tabs",
     "description": "Lists the tabs open in the Sonda window.",
     "inputSchema": {
@@ -2996,9 +3153,10 @@
             "assistant",
             "script",
             "history",
-            "drivers"
+            "drivers",
+            "builder"
           ],
-          "description": "design without a name starts a new table; tree and scripts are the side panel."
+          "description": "design without a name starts a new table; tree and scripts are the side panel. builder assembles a query by picking tables; dashboard with a name opens one of list_dashboards."
         },
         "schema": {
           "type": "string"

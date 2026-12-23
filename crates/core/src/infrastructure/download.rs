@@ -57,7 +57,8 @@ pub fn client() -> Result<reqwest::Client> {
 }
 
 /// Saves `address` as `target`. The file only gets its name after its
-/// SHA-256 matched, so a file with that name is always whole.
+/// SHA-256 matched, so a file with that name is always whole. A file chosen
+/// by the user has none to compare: it only has to be a JAR, not an error page.
 pub async fn fetch(address: &str, target: &Path, sha256: &str, running: &Running) -> Result<()> {
     let dir = target.parent().context("folder")?;
     std::fs::create_dir_all(dir)?;
@@ -77,8 +78,12 @@ pub async fn fetch(address: &str, target: &Path, sha256: &str, running: &Running
     let _cleanup = Cleanup(&part);
     let mut file = std::fs::File::create(&part)?;
     let mut hash = Sha256::new();
+    let mut start: Vec<u8> = vec![];
     while let Some(chunk) = response.chunk().await.with_context(failed)? {
         hash.update(&chunk);
+        if start.len() < 4 {
+            start.extend(chunk.iter().take(4));
+        }
         file.write_all(&chunk).with_context(|| {
             crate::trf!(
                 "Não consegui gravar em {}",
@@ -90,7 +95,17 @@ pub async fn fetch(address: &str, target: &Path, sha256: &str, running: &Running
     }
     file.sync_all()?;
     drop(file);
-    if !hex::encode(hash.finalize()).eq_ignore_ascii_case(sha256) {
+    if sha256.is_empty() {
+        if !start.starts_with(b"PK\x03\x04") {
+            return Err(anyhow!(
+                "{}",
+                crate::trf!(
+                    "O que veio de {address} não é um arquivo JAR. Confira o endereço.",
+                    "What came from {address} is not a JAR file. Check the address."
+                )
+            ));
+        }
+    } else if !hex::encode(hash.finalize()).eq_ignore_ascii_case(sha256) {
         return Err(anyhow!(
             "{}",
             crate::trf!(
@@ -108,5 +123,52 @@ struct Cleanup<'a>(&'a Path);
 impl Drop for Cleanup<'_> {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Answers one request with `body`.
+    async fn serve(body: &'static [u8]) -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let _ = s.read(&mut [0; 2048]).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            s.write_all(head.as_bytes()).await.unwrap();
+            s.write_all(body).await.unwrap();
+        });
+        format!("http://{at}/driver.jar")
+    }
+
+    #[tokio::test]
+    async fn only_whole_files_get_their_name() {
+        let dir = std::env::temp_dir().join(format!("sonda-dl-{}", uuid::Uuid::new_v4()));
+        let progress = Progress::default();
+        let running = progress.start("x", 0);
+        let jar: &[u8] = b"PK\x03\x04 a jar";
+        let sum = hex::encode(Sha256::digest(jar));
+        let cases: [(&'static [u8], &str, bool); 4] = [
+            (jar, &sum, true),
+            (b"PK\x03\x04 changed", &sum, false),
+            (jar, "", true),
+            (b"<html>login</html>", "", false),
+        ];
+        for (i, (body, sha, ok)) in cases.into_iter().enumerate() {
+            let target = dir.join(format!("{i}.jar"));
+            let got = fetch(&serve(body).await, &target, sha, &running).await;
+            assert_eq!(got.is_ok(), ok, "{i}");
+            assert_eq!(target.is_file(), ok, "{i}");
+        }
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(left, 2, "no partial file stays");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

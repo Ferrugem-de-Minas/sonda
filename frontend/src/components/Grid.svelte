@@ -284,8 +284,10 @@
 
   // Pasting a block from a spreadsheet or from the grid itself.
   function onPaste(e: ClipboardEvent) {
-    const g = range;
-    if (editing || !editable || !g) return;
+    if (editing || !editable) return;
+    // With no cell chosen, as in an empty table, the block becomes new rows.
+    const g = range ?? (onAppendRows && ncols ? { r1: total, r2: total, c1: 0, c2: 0 } : null);
+    if (!g) return;
     const text = e.clipboardData?.getData('text/plain');
     if (!text) return;
     e.preventDefault();
@@ -783,6 +785,7 @@
     if (cells <= 200_000) {
       for (let r = g.r1; r <= g.r2; r++) {
         const row = rows[order[r]];
+        if (!row) continue;
         for (let c = g.c1; c <= g.c2; c++) {
           if (columns[vis[c]].kind !== 'number') continue;
           const v = row[vis[c]];

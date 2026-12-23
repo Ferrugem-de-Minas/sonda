@@ -2,6 +2,7 @@
 //! address each one receives.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use crate::domain::model::ConnectionConfig;
@@ -41,6 +42,7 @@ pub struct DriverFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub path: Option<String>,
+    /// Empty in the files the user points to.
     pub sha256: String,
     pub size: u64,
 }
@@ -65,7 +67,14 @@ impl DriverFile {
     /// Name of the file on this computer.
     pub fn name(&self) -> String {
         let address = self.address().unwrap_or_default();
-        address.rsplit('/').next().unwrap_or_default().to_string()
+        let name = address.split(['?', '#']).next().unwrap_or_default();
+        let name = name.rsplit('/').next().unwrap_or_default();
+        if !self.sha256.is_empty() {
+            return name.to_string();
+        }
+        // Two addresses typed by the user may end in the same file name.
+        let sum = hex::encode(Sha256::digest(address.as_bytes()));
+        format!("{}-{name}", &sum[..12])
     }
 }
 
@@ -256,8 +265,8 @@ fn escape(s: &str) -> String {
 pub fn trevo_url(cfg: &ConnectionConfig) -> Option<String> {
     let host = cfg.host.trim();
     let mode = cfg.ssl_mode.as_deref().unwrap_or("prefer");
-    let account = match (&cfg.user.trim(), cfg.password.as_deref().unwrap_or("")) {
-        (u, "") if u.is_empty() => String::new(),
+    let account = match (cfg.user.trim(), cfg.password.as_deref().unwrap_or("")) {
+        ("", "") => String::new(),
         (u, "") => format!("{}@", escape(u)),
         (u, p) => format!("{}:{}@", escape(u), escape(p)),
     };

@@ -107,6 +107,14 @@ impl JdbcDrivers {
 
     pub fn delete(&self, id: &str) -> Result<()> {
         let mut list = self.added()?;
+        // Its own downloads go too; those of the catalogue may serve another.
+        for d in list.iter().filter(|d| d.id == id) {
+            for (f, p) in d.files.iter().zip(self.paths(d)) {
+                if f.path.is_none() && f.sha256.is_empty() && p.is_file() {
+                    std::fs::remove_file(p)?;
+                }
+            }
+        }
         list.retain(|d| d.id != id);
         self.write(&list)
     }

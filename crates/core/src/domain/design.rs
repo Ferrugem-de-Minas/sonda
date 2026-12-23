@@ -915,13 +915,11 @@ pub fn alter(current: &TableDetails, design: &TableDesign, d: Dialect) -> Result
                             ));
                         }
                     }
-                    Dialect::Hive => {
-                        if !same(&c.data_type, &o.data_type) {
-                            out.push(alter(format!(
-                                "CHANGE COLUMN {col} {col} {}",
-                                c.data_type.trim()
-                            )));
-                        }
+                    Dialect::Hive if !same(&c.data_type, &o.data_type) => {
+                        out.push(alter(format!(
+                            "CHANGE COLUMN {col} {col} {}",
+                            c.data_type.trim()
+                        )));
                     }
                     _ => {}
                 }

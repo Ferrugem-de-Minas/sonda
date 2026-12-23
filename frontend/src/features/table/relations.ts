@@ -1,3 +1,5 @@
+import { app, type VirtualKey } from '../../state/app.svelte';
+import type { TableDetails } from '../../api/types';
 import { rpc } from '../../api';
 import type { ErLink } from '../../api/generated/ErLink';
 
@@ -13,5 +15,23 @@ export async function incoming(connId: string, schema: string, table: string): P
     known.set(key, k);
     k.links.catch(() => known.delete(key));
   }
-  return (await k.links).filter((l) => l.to === table);
+  const mine = app.virtualKeys.filter((v) => v.connId === connId && v.schema === schema && v.to === table).map((v): Incoming => ({ name: '', from: v.from, fromColumns: [...v.fromColumns], to: v.to, toColumns: [...v.toColumns], optional: true, oneToOne: false }));
+  return [...(await k.links).filter((l) => l.to === table), ...mine];
+}
+
+export interface ForeignKey {
+  name: string;
+  columns: string[];
+  refSchema: string | null;
+  refTable: string;
+  refColumns: string[];
+  onDelete?: string | null;
+  /** Noted by the user; the database doesn't know it. */
+  mine?: VirtualKey;
+}
+
+/** Where a table points to: the keys of the database and the ones the user noted. */
+export function foreignKeys(connId: string, schema: string, table: string, d: TableDetails | null): ForeignKey[] {
+  const real = (d?.constraints ?? []).flatMap((c): ForeignKey[] => (c.kind === 'foreign' && c.refTable ? [{ name: c.name, columns: c.columns, refSchema: c.refSchema, refTable: c.refTable, refColumns: c.refColumns.length ? c.refColumns : c.columns }] : []));
+  return [...real, ...app.virtualKeys.filter((v) => v.connId === connId && v.schema === schema && v.from === table).map((v): ForeignKey => ({ name: v.fromColumns.join() + v.to, columns: v.fromColumns, refSchema: schema, refTable: v.to, refColumns: v.toColumns, mine: v }))];
 }
