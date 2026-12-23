@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { decodeText, rpc } from '../api';
 import { tr } from '../lib/i18n';
+import { nativeBackups, reason } from '../state/nativeBackups.svelte';
 import { app } from '../state/app.svelte';
 import type { CopyTableResult } from '../api/generated/CopyTableResult';
 import type { CsvOptions } from '../api/generated/CsvOptions';
@@ -175,6 +176,34 @@ export const transfer: Record<string, Handler> = {
     const s = await invoke<DumpSummary>('dump_file', { req, path });
     call.done(tr(`Backup de ${a.schema} em ${path}`, `Backup of ${a.schema} in ${path}`));
     return [`saved to ${path}: ${s.tables} table(s), ${s.rows} row(s), ${s.other} other object(s)`, ...s.notes].join('\n');
+  },
+
+  native_backup: async (a, call) => {
+    const c = await open(a.connection, call);
+    const tools = app.settings.toolsFolder || null;
+    const found = await rpc('nativeTools', { id: c.id, folder: tools });
+    if (!found.program) throw new Error('only direct connections to PostgreSQL and MySQL have programs for this; use backup_schema');
+    if (!found.dump) throw new Error(`${found.program} is not in this computer; install the client programs of the database, or set tools_folder with edit_settings`);
+    const path = absolute(a.path);
+    const wait = async (kind: 'backup' | 'restore', jobId: string) => {
+      call.onCancel(() => void rpc('nativeCancel', { jobId }).catch(() => {}));
+      const p = await nativeBackups.follow({ jobId, connId: c.id, kind, path });
+      if (p.state !== 'done') throw new Error(p.state === 'cancelled' ? 'canceled' : `${reason(p.log)}\n\n${p.log.slice(-15).join('\n')}`);
+      return p;
+    };
+    if (a.action === 'restore') {
+      writable(c);
+      await call.confirm(tr(`Carregar o backup em ${c.name}?`, `Load the backup into ${c.name}?`), [label(c), path, ...(a.drop_first ? [tr('O que existir com os mesmos nomes é apagado antes.', 'Whatever exists with the same names is dropped first.')] : []), tr('Um backup pode rodar qualquer comando no banco.', 'A backup can run any command in the database.')], tr('Carregar', 'Load'));
+      const { jobId } = await rpc('nativeRestore', { id: c.id, path, database: a.schemas?.[0] ?? null, clean: !!a.drop_first, noOwner: !!a.no_owner, oneTransaction: a.all_or_nothing ?? true, jobs: a.jobs ?? 1, tools });
+      await wait('restore', jobId);
+      call.done(tr(`Backup ${path} carregado em "${c.name}"`, `Backup ${path} loaded into "${c.name}"`));
+      return 'loaded';
+    }
+    if (await invoke<boolean>('path_exists', { path })) throw new Error(`${path} already exists; choose another name`);
+    const { jobId } = await rpc('nativeBackup', { id: c.id, path, format: a.format ?? (c.driver === 'mysql' ? 'sql' : 'custom'), content: a.content ?? 'all', schemas: a.schemas ?? [], tables: a.tables ?? [], clean: !!a.drop_first, noOwner: !!a.no_owner, jobs: a.jobs ?? 1, tools });
+    const p = await wait('backup', jobId);
+    call.done(tr(`Backup de "${c.name}" em ${path}`, `Backup of "${c.name}" in ${path}`));
+    return `saved to ${path}: ${p.bytes} bytes in ${Math.round(p.elapsedMs / 1000)} s`;
   },
 
   run_sql_file: async (a, call) => {

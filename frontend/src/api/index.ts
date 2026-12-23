@@ -129,6 +129,32 @@ export async function exportResult(req: ExportRequest, baseName = tr('resultado'
   return tr(`Arquivo ${f.label} baixado`, `${f.label} file downloaded`);
 }
 
+/** Exports to a named file; the ending chooses the format. In the browser it is a download. */
+export async function exportTo(req: Omit<ExportRequest, 'format'>, path: string): Promise<string> {
+  const ext = /\.(\w+)$/.exec(path)?.[1].toLowerCase();
+  const f = FORMATS.find((x) => x.ext === ext);
+  if (!f) throw new Error(tr(`O nome do arquivo precisa terminar em ${FORMATS.map((x) => `.${x.ext}`).join(', ')}.`, `The file name must end in ${FORMATS.map((x) => `.${x.ext}`).join(', ')}.`));
+  if (!isTauri || isDemo) return exportResult({ ...req, format: f.id }, path.replace(/^.*[/\\]/, '').replace(/\.\w+$/, ''));
+  const { invoke } = await import('@tauri-apps/api/core');
+  const full = await fullPath(path);
+  const n = await invoke<number>('export_file', { req: { ...req, format: f.id }, path: full });
+  return `${n.toLocaleString(locale)} ${n === 1 ? tr('linha salva em', 'row saved to') : tr('linhas salvas em', 'rows saved to')} ${full}`;
+}
+
+/** `~` is the home folder, and a bare name goes to Downloads. */
+async function fullPath(path: string): Promise<string> {
+  const { homeDir, downloadDir, join } = await import('@tauri-apps/api/path');
+  if (/^~[/\\]/.test(path)) return join(await homeDir(), path.slice(2));
+  if (/^(\/|[A-Za-z]:[\\/])/.test(path)) return path;
+  return join(await downloadDir(), path);
+}
+
+export async function readSqlFile(path: string): Promise<string> {
+  if (!isTauri) throw new Error(tr('No navegador, @include só lê scripts salvos.', 'In the browser, @include only reads saved scripts.'));
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('read_text_file', { path: await fullPath(path) });
+}
+
 /** Asks for a .sql file and returns its name and text, or null when cancelled. */
 export async function openSqlFile(): Promise<{ path: string | null; name: string; text: string } | null> {
   if (isTauri) {
@@ -183,7 +209,7 @@ export async function saveMadeFile(content: { text: string } | { dataUrl: string
     else await invoke('write_data_url', { path, url: content.dataUrl });
     return path;
   }
-  const blob = 'text' in content ? new Blob([content.text], { type: 'image/svg+xml;charset=utf-8' }) : await (await fetch(content.dataUrl)).blob();
+  const blob = 'text' in content ? new Blob([content.text], { type: ext === 'svg' ? 'image/svg+xml;charset=utf-8' : 'text/plain;charset=utf-8' }) : await (await fetch(content.dataUrl)).blob();
   download(blob, suggested);
   return suggested;
 }

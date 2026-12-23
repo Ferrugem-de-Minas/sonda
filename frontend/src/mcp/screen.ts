@@ -2,11 +2,33 @@
 import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app, type AdminView, type AiMessage, type Settings, type Tab } from '../state/app.svelte';
+import { compile, withComputed, type ComputedColumn } from '../lib/formula';
+import { app, type AdminView, type AiMessage, type Settings, type ShownResult, type Tab } from '../state/app.svelte';
+import { keysOf, normal, problem, SHORTCUTS } from '../lib/shortcuts';
 import { dashboards, readWidget } from '../state/dashboards.svelte';
-import { THEMES } from '../lib/themes';
+import { allThemes } from '../lib/themes.svelte';
 import { absolute, find, hideText, restore, show, type Handler } from './bridge';
 import { connection, given, message, noHidden, object, open, plain, resultText } from './common';
+
+/** The changed shortcuts, over the ones already changed; null goes back to the default. */
+function shortcuts(wanted: Record<string, string | null>) {
+  const next = { ...app.settings.shortcuts };
+  for (const [id, keys] of Object.entries(wanted)) {
+    const s = SHORTCUTS.find((x) => x.id === id);
+    if (!s) throw new Error(`there is no shortcut "${id}"; there are: ${SHORTCUTS.map((x) => x.id).join(', ')}`);
+    if (keys === null) delete next[id];
+    else {
+      const n = keys && normal(keys);
+      if (n === null) throw new Error(`"${keys}" is not a shortcut; write it like Ctrl+Shift+F`);
+      next[id] = n;
+    }
+  }
+  for (const id of Object.keys(wanted)) {
+    const bad = problem(id, keysOf(id, next), next);
+    if (bad) throw new Error(`${id}: ${bad.clash ? `the keys are already used by ${bad.clash}` : bad.text}`);
+  }
+  return next;
+}
 
 const said = (m: AiMessage) => (m.role === 'user' ? `user: ${m.text}` : `assistant: ${(m.events ?? []).map((e) => (e.kind === 'text' ? e.text : `[${e.kind}${e.tool ? ` ${e.tool}` : ''}] ${e.text}`)).join('\n')}`);
 
@@ -17,7 +39,7 @@ const tabOf = (wanted?: string): Tab => {
 };
 const tabLine = (t: Tab) => `${t.id} ${t.kind} "${t.title}"${t.connId ? ` (${app.conn(t.connId)?.name})` : ''}${t.id === app.activeTabId ? ' [on screen]' : ''}${t.kind === 'sql' && t.inTransaction ? ' [open transaction]' : ''}${t.kind === 'sql' && t.running ? ' [running]' : ''}`;
 
-const ADMIN: Record<string, AdminView> = { dashboard: 'painel', sessions: 'sessoes', locks: 'travas', users: 'usuarios', backup: 'backup' };
+const ADMIN: Record<string, AdminView> = { dashboard: 'painel', sessions: 'sessoes', locks: 'travas', users: 'usuarios', storage: 'espaco', backup: 'backup' };
 
 export const screen: Record<string, Handler> = {
   view_assistant: async (a) => {
@@ -113,6 +135,7 @@ export const screen: Record<string, Handler> = {
   open_tab: async (a, call) => {
     const { what } = a;
     if (what === 'tasks') app.openTasks();
+    else if (what === 'versions') app.openGit();
     else if (what === 'history') app.openHistory(a.connection ? connection(a.connection).id : '');
     else if (what === 'dashboard' && a.name) app.openDashboard(find(dashboards.list, a.name, (d) => [d.id, d.name], 'dashboard').id);
     else if (what === 'drivers') {
@@ -199,6 +222,29 @@ export const screen: Record<string, Handler> = {
     return 'saved';
   },
 
+  edit_calculated_columns: async (a, call) => {
+    const t = tabOf(a.tab);
+    const rs = t.kind === 'sql' ? t.results[t.activeResult] : t.kind === 'table' ? t.data : null;
+    if (!rs?.columns.length) throw new Error('the tab shows no rows: open a table, or run a query in an SQL tab');
+    const names = rs.columns.map((c) => c.name);
+    for (const c of a.columns as ComputedColumn[]) {
+      if (names.some((n) => n.toLowerCase() === c.name.toLowerCase())) throw new Error(`there is already a column named ${c.name}`);
+      compile(c.formula, names);
+      names.push(c.name);
+    }
+    const list = (a.columns as ComputedColumn[]).map((c) => ({ name: c.name, formula: c.formula }));
+    if (t.kind === 'table') {
+      const key = app.computedKey(t);
+      const read = async () => plain(app.computed[key] ?? []);
+      const before = await read();
+      app.setComputed(key, list);
+      call.done(tr(`Colunas calculadas de ${t.name}`, `Calculated columns of ${t.name}`), restore(read, await read(), async () => app.setComputed(key, before)));
+    } else (rs as ShownResult).computed = list;
+    app.activeTabId = t.id;
+    const out = withComputed(rs.columns, rs.rows.slice(0, 20), list);
+    return resultText({ ...rs, ...out, truncated: rs.truncated || rs.rows.length > 20 });
+  },
+
   close_tab: async (a) => {
     const t = tabOf(a.tab);
     app.requestClose(t.id);
@@ -215,14 +261,15 @@ export const screen: Record<string, Handler> = {
     const [vault, folder, command] = await Promise.all([rpc('secretStorage', {}), rpc('scriptsFolder', {}), invoke<string>('mcp_command').catch(message)]);
     const s = app.settings;
     return show({
-      theme: s.theme, editor_font: s.editorFont, grid_font: s.gridFont, density: s.density, row_limit: s.rowLimit, manual_commit: s.manualCommit,
-      themes: ['auto', ...THEMES.map((t) => t.id)], scripts_folder: folder, saved_in_system_keychain: vault.keychain, keychain_problem: vault.problem, register_command: command,
+      theme: s.theme, editor_font: s.editorFont, grid_font: s.gridFont, density: s.density, row_limit: s.rowLimit, manual_commit: s.manualCommit, tools_folder: s.toolsFolder,
+      shortcuts: Object.fromEntries(SHORTCUTS.map((x) => [x.id, keysOf(x.id, s.shortcuts)])),
+      themes: ['auto', ...allThemes().map((t) => t.id)], scripts_folder: folder, saved_in_system_keychain: vault.keychain, keychain_problem: vault.problem, register_command: command,
     });
   },
 
   edit_settings: async (a, call) => {
-    if (a.theme !== undefined && a.theme !== 'auto') find(THEMES, a.theme, (t) => [t.id, t.name], 'theme');
-    const patch = given({ theme: a.theme, editorFont: a.editor_font, gridFont: a.grid_font, density: a.density, rowLimit: a.row_limit, manualCommit: a.manual_commit }) as Partial<Settings>;
+    if (a.theme !== undefined && a.theme !== 'auto') find(allThemes(), a.theme, (t) => [t.id, t.name], 'theme');
+    const patch = given({ theme: a.theme, editorFont: a.editor_font, gridFont: a.grid_font, density: a.density, rowLimit: a.row_limit, manualCommit: a.manual_commit, toolsFolder: a.tools_folder && absolute(a.tools_folder), shortcuts: a.shortcuts && shortcuts(a.shortcuts) }) as Partial<Settings>;
     const read = async () => plain(app.settings);
     const before = await read();
     app.setSettings(patch);

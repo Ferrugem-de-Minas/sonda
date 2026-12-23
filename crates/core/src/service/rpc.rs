@@ -1,7 +1,13 @@
 //! The single entry point (`Service::call`) and the method list the
 //! frontend's types are written from.
 
+use super::git::*;
+use super::native_backup::{NativeJobArg, NativeStarted, NativeTools, NativeToolsArg};
 use super::*;
+use crate::domain::extension::Extension;
+use crate::domain::git::{GitCommit, GitStatus};
+use crate::domain::native_backup::{NativeBackupArg, NativeRestoreArg};
+use crate::infrastructure::native_backup::NativeProgress;
 
 /// The server's own message, without sqlx's wrapper repeating it.
 pub(super) fn plain_error(e: anyhow::Error) -> anyhow::Error {
@@ -115,6 +121,23 @@ rpc_methods! {
         let j = job.lock().unwrap();
         ai::poll(&j, a.from)
     }
+    "nativeTools" => |s, a: NativeToolsArg| -> NativeTools {
+        s.native_tools(&a).await?
+    }
+    "nativeBackup" => |s, a: NativeBackupArg| -> NativeStarted {
+        s.native_backup(a).await?
+    }
+    "nativeRestore" => |s, a: NativeRestoreArg| -> NativeStarted {
+        s.native_restore(a).await?
+    }
+    "nativeProgress" => |s, a: NativeJobArg| -> NativeProgress {
+        s.native_progress(&a.job_id)?
+    }
+    "nativeCancel" => |s, a: NativeJobArg| -> () {
+        if let Ok(job) = s.native_job(&a.job_id) {
+            job.cancel();
+        }
+    }
     "aiCancel" => |s, a: AiJobArg| -> () {
         if let Ok(job) = s.ai_job(&a.job_id) {
             job.lock().unwrap().cancel();
@@ -138,8 +161,8 @@ rpc_methods! {
         s.scripts.save(&a.path, &a.text, a.conn_id.as_deref())?
     }
     "createScript" => |s, a: IdArg| -> ScriptInfo {
-        let folder = s.find(&a.id).map(|c| c.name).unwrap_or_else(|_| "Scripts".into());
-        s.scripts.create(&a.id, &folder)?
+        let (project, folder) = s.find(&a.id).map(|c| (c.project, c.name)).unwrap_or_else(|_| (String::new(), "Scripts".into()));
+        s.scripts.create(&a.id, &project, &folder)?
     }
     "renameScript" => |s, a: RenameScriptArg| -> ScriptInfo {
         s.scripts.rename(&a.from, &a.to)?
@@ -152,6 +175,51 @@ rpc_methods! {
     }
     "scriptsFolder" => |s, _a: NoArgs| -> String {
         s.scripts.root().display().to_string()
+    }
+    "gitStatus" => |s, a: GitArg| -> GitStatus {
+        s.git_status(&a.project).await?
+    }
+    "gitStart" => |s, a: GitStartArg| -> () {
+        s.git_start(&a).await?;
+    }
+    "gitCommit" => |s, a: GitCommitArg| -> () {
+        s.git_commit(&a).await?;
+    }
+    "gitDiscard" => |s, a: GitPathsArg| -> () {
+        s.git_discard(&a).await?;
+    }
+    "gitLog" => |s, a: GitLogArg| -> Vec<GitCommit> {
+        s.git_log(&a).await?
+    }
+    "gitDiff" => |s, a: GitDiffArg| -> GitTexts {
+        s.git_diff(&a).await?
+    }
+    "gitSetup" => |s, a: GitSetupArg| -> () {
+        s.git_setup(&a).await?;
+    }
+    "gitSync" => |s, a: GitSyncArg| -> () {
+        s.git_repo(&a.project)?.sync(a.what, a.prefer).await?;
+    }
+    "gitBranches" => |s, a: GitArg| -> Vec<String> {
+        s.git_repo(&a.project)?.branches().await?
+    }
+    "gitSwitch" => |s, a: GitBranchArg| -> () {
+        s.git_switch(&a).await?;
+    }
+    "listExtensions" => |s, _a: NoArgs| -> Vec<Extension> {
+        s.extensions.list()
+    }
+    "installExtension" => |s, a: InstallExtensionArg| -> Extension {
+        s.extensions.install(&a.source).await?
+    }
+    "enableExtension" => |s, a: EnableExtensionArg| -> Extension {
+        s.extensions.enable(&a.id, a.on)?
+    }
+    "removeExtension" => |s, a: IdArg| -> () {
+        s.extensions.remove(&a.id)?;
+    }
+    "extensionCode" => |s, a: IdArg| -> String {
+        s.extensions.code(&a.id)?
     }
     "listFavorites" => |s, _a: NoArgs| -> Vec<Favorite> {
         s.scripts.favorites()

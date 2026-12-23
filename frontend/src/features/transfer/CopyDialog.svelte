@@ -22,7 +22,7 @@
   const shown = $derived(all.filter((o) => !filter || o.name.toLowerCase().includes(filter.toLowerCase())));
   const chosen = $derived(all.filter((o) => picked[o.name]).map((o) => o.name));
 
-  const targets = $derived(app.connections.filter((c) => !c.readOnly));
+  const targets = $derived(app.mine.filter((c) => !c.readOnly));
   let targetId = $state<string>('');
   let targetSchema = $state<string>('');
   let mode = $state<CopyMode>('create');

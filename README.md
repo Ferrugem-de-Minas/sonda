@@ -22,6 +22,9 @@ The interface follows the system language: Portuguese or English.
 - **Any JDBC driver.** Give the `.jar`, the Maven coordinates or an address, and Sonda finds the driver class.
 - **Coming from DBeaver?** Sonda reads your connections, folders and saved passwords from it, on your computer.
 - **Production is protected.** Mark a connection as production and every change shows its SQL and asks first.
+- **Scripts with Git, for the whole team.** Save versions, see what changed line by line, send and receive, without
+  leaving Sonda.
+- **Extensions.** Commands, themes and exporters made by anyone, run apart from the app: no network and no files.
 - **Dashboards, charts and a query builder**, which usually are in the paid edition of other clients.
 
 ## What it does
@@ -32,6 +35,10 @@ The interface follows the system language: Portuguese or English.
   has it; otherwise Sonda downloads one of its own.
 - Connections in folders, with colors and environments (development, test, production), SQL that runs when connecting,
   automatic or manual commit, and a signal every minute for networks that drop quiet sessions.
+- Projects: each one gathers its connections, scripts, tabs, tasks and dashboards. Change projects at the top of the
+  side panel.
+- Client certificates and your own certificate authority in PostgreSQL, MySQL and ClickHouse; SOCKS5 and HTTP proxies;
+  Kerberos sign-in in PostgreSQL and in JDBC drivers that support it.
 - Command palette (Ctrl+K): goes to any table, script, dashboard or action.
 - Query builder: pick the tables, which come in already joined by their keys, check columns, summarize and filter.
 - Results as a grid, a chart or text; pin one to compare it with the next; server messages in the Output tab.
@@ -39,6 +46,12 @@ The interface follows the system language: Portuguese or English.
 - History of every command, of all connections, with search (Ctrl+H).
 - In the SQL editor, Ctrl+click or F12 opens the table or function under the cursor, hovering shows the columns,
   statements fold, and Ctrl+Shift+O lists the ones of the script.
+- Commands inside a script: `@set name = value`, `@unset`, `@include file.sql`, `@export` (saves the next result in a
+  file) and `@echo`.
+- Calculated columns in the grid: type a formula with the other columns (`price * amount`). They exist only in Sonda;
+  they come along when you copy from the grid, but not in the export of the complete result.
+- Windows to create views, functions, procedures, triggers, sequences and tablespaces, and PostgreSQL row security,
+  with the SQL shown.
 - Relations of a table, in and out, and the rows that use a given row. For databases without declared keys you can
   note a relation in Sonda only.
 - Test data: fills a table with rows that respect types, keys and uniqueness.
@@ -95,7 +108,8 @@ The interface follows the system language: Portuguese or English.
   is shown before it is applied.
 - Administration per connection: live server dashboard, sessions, who is blocking
   whom, accounts and roles, permissions, password changes, and `.sql` backups that
-  restore into the same database, all or nothing.
+  restore into the same database, all or nothing. For large databases, backups also run with the server's own
+  `pg_dump` and `mysqldump`.
 - Viewers next to the grid (Shift+Enter on a cell): JSON as a tree,
   image, map for geometries (MySQL and PostGIS WKB/EWKB, WKT, GeoJSON),
   text and hexadecimal. The OpenStreetMap background is optional and only downloads
@@ -112,7 +126,8 @@ The interface follows the system language: Portuguese or English.
 - Saved scripts: what you type in the SQL editor becomes a `.sql` file
   in a folder per connection, saved as you type, and open scripts
   come back when Sonda opens again. The Scripts panel lists, renames, moves
-  between folders, marks favorites and deletes. Tables and views can also go
+  between folders, marks favorites and deletes. **Versions** keeps them in Git, in one repository for everything or
+  one per project; when you and the server changed the same lines, it asks what stays. Tables and views can also go
   to each connection's Favorites in the tree.
 - Tasks: a query export, a backup or a copy between
   connections is stored with the choices you made, runs again with one click
@@ -141,7 +156,9 @@ The interface follows the system language: Portuguese or English.
   transaction that is undone at the end.
 - Appearance: eight themes (Night, Day, Graphite, Forest, Plum, Paper, Sand and
   High contrast) or automatic from the system, text size of the editor and the
-  grid, and row density, in Ctrl+, or the gear.
+  grid, and row density, in Ctrl+, or the gear. Every keyboard shortcut can be changed there too.
+- Extensions, from a folder or a Git repository: they arrive turned off and show what they bring before you turn them
+  on. See [how to make one](docs/extensions.md).
 
 ## Using it from the terminal (MCP)
 
@@ -287,12 +304,10 @@ and prototype use the same screen code. In `frontend/src`:
 
 ## Known limitations
 
-- **Databases through JDBC**: what appears depends on what each driver tells. Oracle and SQL Server have the
-  structure editor, the code of routines, backup and plans; in the others the tree, the grid, the editor, import and
-  export work in the standard way. Oracle, SQL Server, H2, DuckDB, HSQLDB, Derby and CSV are tested against
-  the real thing; the other drivers of the list were not tried on a server.
-- Dashboards, noted relations and the history stay on this computer. SOCKS and HTTP proxies are not supported; use
-  the SSH tunnel.
+- **Databases through JDBC**: what appears depends on what each driver tells. The structure editor and
+  the administration follow what each product accepts. Oracle, SQL Server, H2, DuckDB, HSQLDB, Derby and CSV are tested against
+  the real thing; the SQL for the other databases of the list follows their documentation and was not tried on a server.
+- Dashboards, noted relations and the history stay on this computer.
 - **Saved passwords** are kept in the system keychain (Keychain on macOS,
   Credential Manager on Windows, GNOME Keyring or KWallet on Linux).
   If no keychain responds, they go back to the `connections.json` file in the configuration
@@ -308,9 +323,9 @@ and prototype use the same screen code. In `frontend/src`:
   `USE` and `SET` last until you close the tab or it sits idle for an hour. Values
   appear in the same text as `clickhouse-client` (arrays as `['a','b']`).
   Constraints (`CONSTRAINT … CHECK`) appear only in the DDL.
-- Backups are made by Sonda itself, in SQL: they suit small and
-  medium databases and don't replace `pg_dump` or `mysqldump` for large ones. MySQL
-  scheduled events are left out.
+- Backups made by Sonda itself, in SQL, suit small and medium databases and leave MySQL scheduled events out. The ones
+  with `pg_dump` and `mysqldump` need these programs on the computer.
+- **Versions** need Git installed, and use the keys and passwords it already has.
 - Text search reads each whole table in the database; on very large tables
   it takes a while, and you can stop at any time.
 - SQLite only opens files that already exist.

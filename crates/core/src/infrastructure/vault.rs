@@ -26,6 +26,8 @@ pub struct Secrets {
     pub ssh_password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_passphrase: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_password: Option<String>,
     /// Settings of a JDBC driver that hold a secret, such as a token.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub jdbc: BTreeMap<String, String>,
@@ -37,6 +39,7 @@ impl Secrets {
         none(&self.password)
             && none(&self.ssh_password)
             && none(&self.ssh_passphrase)
+            && none(&self.proxy_password)
             && self.jdbc.is_empty()
     }
 
@@ -50,6 +53,9 @@ impl Secrets {
         if let Some(ssh) = c.ssh.as_mut() {
             out.ssh_password = keep(ssh.password.take());
             out.ssh_passphrase = keep(ssh.passphrase.take());
+        }
+        if let Some(proxy) = c.proxy.as_mut() {
+            out.proxy_password = keep(proxy.password.take());
         }
         if let Some(jdbc) = c.jdbc.as_mut() {
             // The name stays, so the connection still shows the setting.
@@ -79,6 +85,9 @@ impl Secrets {
             if empty(&ssh.passphrase) {
                 ssh.passphrase = self.ssh_passphrase;
             }
+        }
+        if let Some(proxy) = c.proxy.as_mut().filter(|p| empty(&p.password)) {
+            proxy.password = self.proxy_password;
         }
         if let Some(jdbc) = c.jdbc.as_mut() {
             for (name, value) in self.jdbc {

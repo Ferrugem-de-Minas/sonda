@@ -8,8 +8,8 @@ use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions, MySqlRow, My
 use sqlx::pool::PoolConnection;
 use sqlx::{Column, Either, Executor, Row, TypeInfo, ValueRef};
 
-use super::sqlx_util::{db_error, friendly};
-use super::{group_columns, Driver, DriverSession};
+use super::sqlx_util::{db_error, friendly, ready};
+use super::{group_columns, tls, Driver, DriverSession};
 use crate::application::ports::RowSink;
 use crate::domain::model::*;
 use crate::domain::sql::quote::quote_ident;
@@ -48,6 +48,17 @@ impl Driver for Pool {
                 _ => MySqlSslMode::Preferred,
             };
             o = o.ssl_mode(mode);
+        }
+        if let Some(files) = &cfg.ssl {
+            let pem = tls::read(files)?;
+            if let Some(ca) = pem.ca {
+                o = o.ssl_ca_from_pem(ca);
+            }
+            if let Some((cert, key)) = pem.identity {
+                o = o
+                    .ssl_client_cert_from_pem(cert)
+                    .ssl_client_key_from_pem(key);
+            }
         }
         let pool = MySqlPoolOptions::new()
             .max_connections(8)
@@ -90,7 +101,7 @@ impl Driver for Pool {
     }
 
     async fn cancel(&self, backend: i64) -> Result<()> {
-        sqlx::raw_sql(&format!("KILL QUERY {backend}"))
+        sqlx::raw_sql(ready(format!("KILL QUERY {backend}")))
             .execute(&self.0)
             .await?;
         Ok(())
@@ -163,14 +174,18 @@ impl DriverSession for Session {
     async fn complete_columns(&mut self, sql: &str, rs: &mut ResultSet) {
         if rs.is_query && rs.columns.is_empty() {
             // No rows came back, so ask the server for the column list.
-            if let Ok(d) = self.0.describe(sql).await {
+            if let Ok(d) = self
+                .0
+                .describe(sqlx::SqlSafeStr::into_sql_str(ready(sql)))
+                .await
+            {
                 rs.columns = d.columns().iter().map(column_info).collect();
             }
         }
     }
 
     async fn run_simple(&mut self, sql: &str) -> Result<()> {
-        self.0.execute(sql).await?;
+        self.0.execute(sqlx::raw_sql(ready(sql))).await?;
         Ok(())
     }
 
@@ -179,7 +194,7 @@ impl DriverSession for Session {
         // matches what the user saw.
         let mut n = 0;
         let mut cols: Vec<ColumnInfo> = vec![];
-        let mut s = sqlx::raw_sql(sql).fetch(&mut *self.0);
+        let mut s = sqlx::raw_sql(ready(sql)).fetch(&mut *self.0);
         while let Some(row) = s.try_next().await? {
             if n == 0 {
                 cols = row.columns().iter().map(column_info).collect();
@@ -220,7 +235,7 @@ async fn run(
     limit: usize,
     rs: &mut ResultSet,
 ) -> Result<(), sqlx::Error> {
-    let mut stream = sqlx::raw_sql(sql).fetch_many(&mut **c);
+    let mut stream = sqlx::raw_sql(ready(sql)).fetch_many(&mut **c);
     while let Some(item) = stream.try_next().await? {
         match item {
             Either::Left(done) => {
@@ -478,7 +493,7 @@ async fn my_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Result<Tab
             quote_ident(schema, Dialect::Mysql),
             quote_ident(name, Dialect::Mysql)
         );
-        if let Ok(n) = sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM {q}"))
+        if let Ok(n) = sqlx::query_scalar::<_, i64>(ready(format!("SELECT COUNT(*) FROM {q}")))
             .fetch_one(p)
             .await
         {
@@ -612,7 +627,7 @@ async fn my_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Result<Tab
     } else {
         format!("SHOW CREATE TABLE {q}")
     };
-    if let Ok(r) = sqlx::raw_sql(&show).fetch_one(p).await {
+    if let Ok(r) = sqlx::raw_sql(ready(show)).fetch_one(p).await {
         t.ddl = my_str(&r, 1).map(|s| format!("{s};"));
     }
     Ok(t)
@@ -647,7 +662,7 @@ async fn my_routine_details(p: &sqlx::MySqlPool, schema: &str, name: &str) -> Re
         None if is_event => ("event", format!("SHOW CREATE EVENT {q}"), 3),
         None => ("trigger", format!("SHOW CREATE TRIGGER {q}"), 2),
     };
-    let r = sqlx::raw_sql(&show).fetch_one(p).await.map_err(|_| {
+    let r = sqlx::raw_sql(ready(show)).fetch_one(p).await.map_err(|_| {
         anyhow!(
             "{}",
             crate::trf!(

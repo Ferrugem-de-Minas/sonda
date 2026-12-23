@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focus } from '../../lib/focus';
   import { tr } from '../../lib/i18n';
   import { onDestroy } from 'svelte';
   import { app, type DebugTab } from '../../state/app.svelte';
@@ -7,6 +8,7 @@
   import type { DebugTarget } from '../../api/generated/DebugTarget';
   import type { DebugState } from '../../api/generated/DebugState';
   import type { DebugStep } from '../../api/generated/DebugStep';
+  import { match, pressed } from '../../lib/shortcuts';
   import Icon from '../../components/Icon.svelte';
 
   let { tab }: { tab: DebugTab } = $props();
@@ -112,11 +114,10 @@
 
   function key(e: KeyboardEvent) {
     if (app.activeTabId !== tab.id || !running) return;
-    if (e.key === 'F10') step('over');
-    else if (e.key === 'F11') step('into');
-    else if (e.key === 'F5' && e.shiftKey) stop();
-    else if (e.key === 'F5') step('continue');
-    else return;
+    const id = match('debug', pressed(e), app.settings.shortcuts);
+    if (!id) return;
+    if (id === 'stop') stop();
+    else step(id === 'step_over' ? 'over' : id === 'step_into' ? 'into' : 'continue');
     e.preventDefault();
   }
 
@@ -151,10 +152,10 @@
     </div>
     {#if running}
       <div class="ctl" role="toolbar" aria-label={tr('Passos', 'Steps')}>
-        <button class="btn sm" onclick={() => step('over')} disabled={busy} title={tr('Passar por cima (F10)', 'Step over (F10)')}><Icon name="stepover" size={14} />{tr('Passar', 'Step over')}</button>
-        <button class="btn sm" onclick={() => step('into')} disabled={busy} title={tr('Entrar na chamada (F11)', 'Step into the call (F11)')}><Icon name="stepinto" size={14} />{tr('Entrar', 'Step into')}</button>
-        <button class="btn sm primary" onclick={() => step('continue')} disabled={busy} title={tr('Continuar até a próxima parada (F5)', 'Continue to the next breakpoint (F5)')}><Icon name="play" size={13} />{tr('Continuar', 'Continue')}</button>
-        <button class="btn sm danger" onclick={stop} title={tr('Parar e desfazer (Shift+F5)', 'Stop and undo (Shift+F5)')}><Icon name="stop" size={13} />{tr('Parar', 'Stop')}</button>
+        <button class="btn sm" onclick={() => step('over')} disabled={busy} title={tr('Passar por cima', 'Step over') + app.hint('step_over')}><Icon name="stepover" size={14} />{tr('Passar', 'Step over')}</button>
+        <button class="btn sm" onclick={() => step('into')} disabled={busy} title={tr('Entrar na chamada', 'Step into the call') + app.hint('step_into')}><Icon name="stepinto" size={14} />{tr('Entrar', 'Step into')}</button>
+        <button class="btn sm primary" onclick={() => step('continue')} disabled={busy} title={tr('Continuar até a próxima parada', 'Continue to the next breakpoint') + app.hint('continue')}><Icon name="play" size={13} />{tr('Continuar', 'Continue')}</button>
+        <button class="btn sm danger" onclick={stop} title={tr('Parar e desfazer', 'Stop and undo') + app.hint('stop')}><Icon name="stop" size={13} />{tr('Parar', 'Stop')}</button>
       </div>
     {/if}
   </header>
@@ -243,8 +244,7 @@ CREATE EXTENSION IF NOT EXISTS pldbgapi;`, "# postgresql.conf (then restart Post
                     <td class="vt">{v.dataType}</td>
                     <td class="vv" class:null={v.value === null} ondblclick={() => { editing = v.name; editValue = v.value ?? ''; }}>
                       {#if editing === v.name}
-                        <!-- svelte-ignore a11y_autofocus -->
-                        <input class="input sm mono" bind:value={editValue} autofocus onkeydown={(e) => { if (e.key === 'Enter') setValue(v.name); else if (e.key === 'Escape') editing = null; }} onblur={() => (editing = null)} />
+                        <input class="input sm mono" bind:value={editValue} use:focus onkeydown={(e) => { if (e.key === 'Enter') setValue(v.name); else if (e.key === 'Escape') editing = null; }} onblur={() => (editing = null)} />
                       {:else}{v.value ?? 'NULL'}{/if}
                     </td>
                   </tr>

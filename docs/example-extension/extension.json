@@ -1,0 +1,28 @@
+{
+  "id": "example",
+  "name": "Example",
+  "version": "1.0.0",
+  "sonda": 1,
+  "author": "Sonda",
+  "description": "A bit of everything an extension can bring. Copy it to start yours.",
+  "permissions": ["read"],
+  "main": "main.js",
+  "commands": [
+    { "id": "sample", "title": "Random sample", "on": "table", "databases": ["postgres"], "sql": "SELECT *\nFROM ${table} TABLESAMPLE SYSTEM (1)\nLIMIT 100;" },
+    { "id": "typescript", "title": "Copy as a TypeScript type", "on": "table" },
+    { "id": "nulls", "title": "Count the empty values", "on": "table" },
+    { "id": "yaml", "title": "YAML", "on": "result" }
+  ],
+  "snippets": [
+    { "prefix": "last", "label": "last rows", "body": "SELECT *\nFROM ${table}\nORDER BY ${created_at} DESC\nLIMIT 50;" }
+  ],
+  "themes": [
+    {
+      "id": "ocean",
+      "name": "Ocean",
+      "note": "Deep teal with coral",
+      "dark": true,
+      "colors": { "bg": "#0a1a20", "panel": "#0e2129", "panel2": "#132a34", "panel3": "#1a3641", "line": "#23424e", "lineSoft": "#193039", "ink": "#e4f1f4", "ink2": "#b9d0d6", "muted": "#7f9ea7", "faint": "#577680", "accent": "#ff8a70", "accentInk": "#2a0d05", "teal": "#5fd4c8", "yellow": "#f0d27a", "red": "#ff6f6f", "green": "#7fdc9a", "violet": "#b8a8ff", "orange": "#ffae75" }
+    }
+  ]
+}

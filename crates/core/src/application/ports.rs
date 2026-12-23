@@ -6,6 +6,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::domain::flavor::Target;
 use crate::domain::model::{
     ColumnInfo, DbError, ObjectInfo, ResultSet, SchemaInfo, ServerInfo, TableDetails,
 };
@@ -15,6 +16,18 @@ use crate::domain::sql::split::{Dialect, Statement};
 #[async_trait]
 pub trait Database: Send + Sync {
     fn dialect(&self) -> Dialect;
+    /// Id of the JDBC driver, which says which database is behind a dialect
+    /// that many share; empty for the native ones.
+    fn product(&self) -> &str {
+        ""
+    }
+    /// Where `CREATE` and `ALTER` statements will run.
+    fn target(&self) -> Target<'_> {
+        Target {
+            d: self.dialect(),
+            product: self.product(),
+        }
+    }
     /// A connection of its own, kept until it is dropped.
     async fn acquire(&self) -> Result<Session>;
     async fn server_info(&self) -> Result<ServerInfo>;

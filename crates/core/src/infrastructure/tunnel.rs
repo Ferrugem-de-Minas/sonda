@@ -14,8 +14,9 @@ use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-use crate::domain::model::{ConnectionConfig, SshConfig};
+use crate::domain::model::{ConnectionConfig, ProxyConfig, SshConfig};
 use crate::domain::sql::split::Dialect;
+use crate::infrastructure::{expand_home, proxy};
 
 pub struct Tunnel {
     pub local_port: u16,
@@ -149,7 +150,34 @@ struct Server<'a> {
     known: Option<String>,
 }
 
+/// Forwards a local port to the database through the connection's proxy.
+pub async fn open_proxy(via: &ProxyConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
+    let (host, port) = target(cfg);
+    // Once before anything else, so what is wrong is said by its name.
+    drop(proxy::dial(via, &host, port).await?);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let local_port = listener.local_addr()?.port();
+    let via = via.clone();
+    let task = tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            let (via, host) = (via.clone(), host.clone());
+            tokio::spawn(async move {
+                if let Ok(mut far) = proxy::dial(&via, &host, port).await {
+                    let _ = tokio::io::copy_bidirectional(&mut tcp, &mut far).await;
+                }
+            });
+        }
+    });
+    Ok(Tunnel {
+        local_port,
+        host_key: String::new(),
+        jump_key: None,
+        task,
+    })
+}
+
 pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
+    let proxy = cfg.active_proxy();
     let (db_host, db_port) = target(cfg);
     let user = if ssh.user.is_empty() {
         &cfg.user
@@ -172,11 +200,16 @@ pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
                 user: if j.user.is_empty() { user } else { &j.user },
                 known: j.host_key.clone(),
             };
-            let (handle, key) = login(&server, ssh, None).await?;
+            let (handle, key) = login(&server, ssh, Way::first(proxy)).await?;
             (Some(handle), Some(key))
         }
     };
-    let (handle, host_key) = login(&last, ssh, first.as_ref()).await?;
+    let (handle, host_key) = login(
+        &last,
+        ssh,
+        first.as_ref().map_or(Way::first(proxy), Way::Server),
+    )
+    .await?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let local_port = listener.local_addr()?.port();
     let handle = Arc::new(handle);
@@ -211,12 +244,27 @@ pub async fn open(ssh: &SshConfig, cfg: &ConnectionConfig) -> Result<Tunnel> {
     })
 }
 
+/// How an SSH server is reached.
+#[derive(Clone, Copy)]
+enum Way<'a> {
+    Direct,
+    Proxy(&'a ProxyConfig),
+    Server(&'a client::Handle<Checker>),
+}
+
+impl<'a> Way<'a> {
+    /// The way to the first server.
+    fn first(proxy: Option<&'a ProxyConfig>) -> Self {
+        proxy.map_or(Way::Direct, Way::Proxy)
+    }
+}
+
 /// Connects to an SSH server, through another one if given, and logs in.
 /// Gives the fingerprint of its key too.
 async fn login(
     at: &Server<'_>,
     ssh: &SshConfig,
-    through: Option<&client::Handle<Checker>>,
+    through: Way<'_>,
 ) -> Result<(client::Handle<Checker>, String)> {
     let Server { host, port, .. } = *at;
     let config = Arc::new(client::Config {
@@ -235,8 +283,18 @@ async fn login(
     };
     let connect = async {
         match through {
-            None => client::connect(config, (host, port), checker).await,
-            Some(h) => {
+            Way::Direct => client::connect(config, (host, port), checker).await,
+            Way::Proxy(p) => {
+                let stream = match proxy::dial(p, host, port).await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        *problem.lock().unwrap() = Some(e.to_string());
+                        return Err(russh::Error::Disconnect);
+                    }
+                };
+                client::connect_stream(config, stream, checker).await
+            }
+            Way::Server(h) => {
                 let channel = h
                     .channel_open_direct_tcpip(host, port as u32, "127.0.0.1", 0)
                     .await?;
@@ -380,15 +438,6 @@ async fn with_agent(handle: &mut client::Handle<Checker>, user: &str) -> Result<
         }
     }
     Ok(false)
-}
-
-fn expand_home(path: &str) -> std::path::PathBuf {
-    match path.strip_prefix("~/") {
-        Some(rest) => dirs::home_dir()
-            .map(|h| h.join(rest))
-            .unwrap_or_else(|| rest.into()),
-        None => path.into(),
-    }
 }
 
 #[cfg(test)]

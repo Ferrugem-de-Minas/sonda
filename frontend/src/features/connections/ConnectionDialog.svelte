@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focus } from '../../lib/focus';
   import { tr } from '../../lib/i18n';
   import { app } from '../../state/app.svelte';
   import { rpc, isTauri, isDemo } from '../../api';
@@ -7,12 +8,14 @@
   import type { SecretStorage } from '../../api/generated/SecretStorage';
   import type { DriverProperty } from '../../api/generated/DriverProperty';
   import type { Environment } from '../../api/generated/Environment';
+  import type { ProxyConfig } from '../../api/generated/ProxyConfig';
   import type { JdbcConfig } from '../../api/generated/JdbcConfig';
   import { DEFAULT_PORT, badge, databaseLabel, overJdbc } from '../../lib/dialects.svelte';
   import { drivers, megabytes } from '../../state/drivers.svelte';
   import { GROUPS, choiceOf, choices, colorOf, type Choice } from './databases';
   import { ENVIRONMENTS } from './environments';
   import Icon from '../../components/Icon.svelte';
+  import AccessFields from './AccessFields.svelte';
   import JoinEditor from './JoinEditor.svelte';
 
   // Where a remembered password goes: the system keychain or the file.
@@ -21,17 +24,20 @@
 
   let { config }: { config: Partial<SavedConnection> | null } = $props();
 
+  const KERBEROS = ['postgresql', 'oracle', 'sqlserver', 'db2', 'hive', 'spark', 'trino', 'presto', 'yugabyte', 'opengauss', 'greenplum'];
   const COLORS = ['#6273f2', '#4fc1c6', '#f7e463', '#ef5a3c', '#5ccf8e', '#c084fc', '#f59e0b', null];
   const SSL = [
     ['prefer', tr('Preferir', 'Prefer')],
     ['disable', tr('Desligado', 'Off')],
     ['require', tr('Exigir', 'Require')],
+    ['verify-ca', tr('Exigir e verificar a autoridade', 'Require and verify the authority')],
     ['verify-full', tr('Exigir e verificar o certificado', 'Require and verify the certificate')],
   ];
   // ClickHouse talks HTTP; SSL means HTTPS (port 8443).
   const CH_SSL = [
     ['disable', tr('Desligado (HTTP)', 'Off (HTTP)')],
     ['verify-full', tr('HTTPS, verificando o certificado', 'HTTPS, verifying the certificate')],
+    ['verify-ca', tr('HTTPS, verificando só a autoridade', 'HTTPS, verifying only the authority')],
     ['require', tr('HTTPS sem verificar o certificado', 'HTTPS without verifying the certificate')],
   ];
   const chHttps = (m: string | null | undefined) => m === 'require' || m === 'verify-full' || m === 'verify-ca';
@@ -63,6 +69,7 @@
     readOnly: initial?.readOnly ?? false,
     ssh: null,
     folder: initial?.folder ?? '',
+    project: initial?.project ?? app.project,
     environment: initial?.environment ?? 'none',
     initSql: initial?.initSql ?? '',
     keepAlive: initial?.keepAlive ?? false,
@@ -97,6 +104,7 @@
     const before = form.port;
     const old = jdbc ? driver?.port : DEFAULT_PORT[form.driver];
     if (c.driver) {
+      kerberosOn = c.driver === 'postgresql' || (kerberosOn && jdbc?.driver === c.driver);
       if (jdbc?.driver !== c.driver) jdbc = { driver: c.driver, url: null, properties: {}, sources: [] };
       form.driver = c.dialect;
     } else {
@@ -189,6 +197,16 @@
     hostKey: initial?.ssh?.hostKey ?? null,
     jump: { host: '', port: 22, user: '', hostKey: null, ...initial?.ssh?.jump },
   });
+  // The same goes for the certificates, the proxy and Kerberos.
+  // svelte-ignore state_referenced_locally
+  let ssl = $state({ ca: '', cert: '', key: '', ...initial?.ssl });
+  const useSsl = $derived(!jdbc && !isFile && form.sslMode !== 'disable');
+  let proxyOn = $state(!!initial?.proxy?.host);
+  let proxy = $state<ProxyConfig>({ kind: 'socks5', host: '', port: null, user: '', ...initial?.proxy, password: '' });
+  // svelte-ignore state_referenced_locally
+  let kerberosOn = $state(!!initial?.jdbc?.kerberos);
+  let kerberos = $state({ principal: '', keytab: '', conf: '', ...initial?.jdbc?.kerberos });
+  const takesKerberos = $derived(!!jdbc && !joined && KERBEROS.includes(jdbc.driver));
   let sshAuth = $state<'password' | 'key' | 'agent'>(initial?.ssh?.agent ? 'agent' : initial?.ssh?.keyFile ? 'key' : 'password');
   // svelte-ignore state_referenced_locally
   let jumpOn = $state(!!initial?.ssh?.jump?.host);
@@ -299,9 +317,13 @@
   }
 
   function payload(): ConnectionConfig {
-    const p: ConnectionConfig = { ...form, password: (!form.noPassword && form.password) || null, ssh: null, folder: form.folder?.trim() ?? '', jdbc: jdbc ? $state.snapshot(jdbc) : null };
+    const p: ConnectionConfig = { ...form, password: (!form.noPassword && form.password) || null, ssh: null, folder: form.folder?.trim() ?? '', project: form.project?.trim() ?? '', jdbc: jdbc ? $state.snapshot(jdbc) : null };
     if (p.jdbc && !p.jdbc.url?.trim()) p.jdbc.url = null;
     if (p.jdbc) p.jdbc.sources = p.jdbc.sources ?? [];
+    if (p.jdbc) p.jdbc.kerberos = takesKerberos && kerberosOn ? { principal: kerberos.principal.trim(), keytab: kerberos.keytab.trim(), conf: kerberos.conf.trim() } : null;
+    if (p.jdbc?.kerberos) Object.assign(p, { noPassword: true, password: null });
+    p.ssl = useSsl && Object.values(ssl).some((f) => f.trim()) ? { ca: ssl.ca.trim(), cert: ssl.cert.trim(), key: ssl.key.trim() } : null;
+    p.proxy = proxyOn && !isFile && !joined && proxy.host.trim() ? { ...proxy, host: proxy.host.trim(), port: proxy.port || (proxy.kind === 'http' ? 8080 : 1080), user: proxy.user.trim(), password: (proxy.user.trim() && proxy.password) || null } : null;
     if (sshOn && !isFile && !joined && ssh.host.trim()) {
       const key = sshAuth === 'key';
       p.ssh = {
@@ -390,8 +412,7 @@
       <h2 id="cdtitle">{tr('Nova conexão', 'New connection')}</h2>
       <div class="search">
         <Icon name="search" size={14} />
-        <!-- svelte-ignore a11y_autofocus -->
-        <input class="input" autofocus placeholder={tr('Qual é o banco?', 'Which database?')} aria-label={tr('Procurar banco', 'Search databases')} bind:value={query} onkeydown={(e) => e.key === 'Enter' && found[0] && pick(found[0])} />
+        <input class="input" use:focus placeholder={tr('Qual é o banco?', 'Which database?')} aria-label={tr('Procurar banco', 'Search databases')} bind:value={query} onkeydown={(e) => e.key === 'Enter' && found[0] && pick(found[0])} />
       </div>
       <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={close}><Icon name="close" size={14} /></button>
     </header>
@@ -444,7 +465,7 @@
       <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={close}><Icon name="close" size={14} /></button>
     </header>
     <div class="tabs" role="tablist" aria-label={tr('Partes da conexão', 'Parts of the connection')}>
-      {#each [['main', joined ? tr('Bancos', 'Databases') : tr('Conexão', 'Connection'), ''], ...(isFile || joined ? [] : [['ssh', tr('Túnel SSH', 'SSH tunnel'), sshOn ? '•' : '']]), ...(jdbc && !joined ? [['driver', tr('Ajustes do driver', 'Driver settings'), setCount ? String(setCount) : '']] : []), ['more', tr('Organização e segurança', 'Organization and safety'), '']] as [id, label, mark] (id)}
+      {#each [['main', joined ? tr('Bancos', 'Databases') : tr('Conexão', 'Connection'), ''], ...(isFile || joined ? [] : [['ssh', tr('Túnel e proxy', 'Tunnel and proxy'), sshOn || proxyOn ? '•' : '']]), ...(jdbc && !joined ? [['driver', tr('Ajustes do driver', 'Driver settings'), setCount ? String(setCount) : '']] : []), ['more', tr('Organização e segurança', 'Organization and safety'), '']] as [id, label, mark] (id)}
         <button type="button" role="tab" aria-selected={pane === id} class:on={pane === id} onclick={() => ((pane = id as Pane), id === 'driver' && !settings && loadProperties())}>{label}{#if mark}<b>{mark}</b>{/if}</button>
       {/each}
     </div>
@@ -502,8 +523,9 @@
               {#if jdbc || !isFile}
                 <label>
                   <span>{tr('Usuário', 'User')}</span>
-                  <input class="input mono" bind:value={form.user} autocomplete="off" placeholder={jdbc ? tr('se o banco pedir', 'if the database asks') : ''} />
+                  <input class="input mono" bind:value={form.user} autocomplete="off" placeholder={takesKerberos && kerberosOn ? tr('o mesmo do Kerberos', 'the same as in Kerberos') : jdbc ? tr('se o banco pedir', 'if the database asks') : ''} />
                 </label>
+                {#if !(takesKerberos && kerberosOn)}
                 <label class="full">
                   <span>{tr('Senha', 'Password')}</span>
                   <input class="input mono" type="password" bind:value={form.password} disabled={form.noPassword} autocomplete="new-password" placeholder={form.noPassword ? tr('Sem senha', 'No password') : hadPassword ? tr('Deixe em branco para manter a salva', 'Leave blank to keep the saved one') : ''} />
@@ -518,7 +540,7 @@
                   <span>{tr('Lembrar a senha neste computador', 'Remember the password on this computer')}<small>{form.savePassword ? (vault?.keychain ? tr('Fica no chaveiro do sistema, protegida pela sua sessão.', 'Stored in the system keychain, protected by your session.') : tr('Fica gravada no arquivo de conexões, visível só para o seu usuário.', 'Stored in the connections file, visible only to your user.') + (vault?.problem ? tr(' O chaveiro do sistema não respondeu.', " The system keychain didn't respond.") : '')) : tr('Você digita a senha a cada vez que abrir o programa.', 'You type the password each time you open the program.')}</small></span>
                 </label>
                 {/if}
-
+                {/if}
               {/if}
               {#if !jdbc && !isFile}
                 <label class="full">
@@ -526,8 +548,21 @@
                   <select class="input" value={form.sslMode} onchange={(e) => setSsl(e.currentTarget.value)}>
                     {#each sslOptions as [v, l] (v)}<option value={v}>{l}</option>{/each}
                   </select>
+                  {#if form.sslMode === 'verify-full' && (sshOn || proxyOn)}<small class="hint">{tr('Por um túnel ou proxy, só dá para verificar a autoridade.', 'Through a tunnel or proxy, only the authority can be verified.')}</small>{/if}
                 </label>
-
+                {#if useSsl}
+                  <details class="full" open={Object.values(initial?.ssl ?? {}).some(Boolean)}>
+                    <summary>{tr('Certificados próprios', 'Certificates of your own')}{#if ssl.ca || ssl.cert}<b>•</b>{/if}</summary>
+                    <AccessFields bind:ssl client={form.driver !== 'clickhouse' || form.sslMode !== 'disable'} />
+                  </details>
+                {/if}
+              {/if}
+              {#if takesKerberos}
+                <label class="check full">
+                  <input type="checkbox" bind:checked={kerberosOn} />
+                  <span>{tr('Entrar com Kerberos', 'Log in with Kerberos')}<small>{tr('A conta da empresa, sem senha do banco.', "The company's account, with no database password.")}</small></span>
+                </label>
+                {#if kerberosOn}<AccessFields bind:kerberos />{/if}
               {/if}
               {#if jdbc && driver && driver.kind !== 'url'}
                 <div class="full addr">
@@ -618,7 +653,11 @@
                 </div>
               </fieldset>
             {/if}
-
+            <label class="check full">
+              <input type="checkbox" bind:checked={proxyOn} />
+              <span>{tr('Sair por um proxy', 'Go out through a proxy')}<small>{sshOn ? tr('O servidor SSH é alcançado pelo proxy.', 'The SSH server is reached through the proxy.') : tr('Para redes em que só o proxy chega ao banco.', 'For networks where only the proxy reaches the database.')}</small></span>
+            </label>
+            {#if proxyOn}<AccessFields bind:proxy hadSecret={!!initial?.hasProxySecret} />{/if}
           </div>
         {:else if pane === 'driver' && jdbc}
           <div class="pbar">
@@ -650,6 +689,11 @@
           </div>
         {:else}
           <div class="grid">
+            <label>
+              <span>{tr('Projeto', 'Project')}</span>
+              <input class="input" list="cdprojects" bind:value={form.project} placeholder={tr('nenhum', 'none')} />
+              <datalist id="cdprojects">{#each app.projects as p (p)}<option value={p}></option>{/each}</datalist>
+            </label>
             <label>
               <span>{tr('Pasta', 'Folder')}</span>
               <input class="input" list="cdfolders" bind:value={form.folder} placeholder={tr('Cliente/Projeto', 'Client/Project')} />
@@ -816,6 +860,18 @@
     .ssh {
       animation: none;
     }
+  }
+  summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  summary b {
+    margin-left: 6px;
+    color: var(--accent);
+  }
+  details[open] summary {
+    margin-bottom: 14px;
   }
   .urlrow {
     display: flex;

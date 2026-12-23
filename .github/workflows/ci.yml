@@ -44,6 +44,7 @@ jobs:
       - run: cargo check --locked -p sonda
       - name: Testes com bancos de verdade
         run: |
+          sh dev/tls/make.sh
           docker compose -f dev/docker-compose.yml up -d --wait
           cargo test --locked -p sonda-core --test databases -- --test-threads=1
         env:
@@ -72,7 +73,7 @@ jobs:
           diff -r -x MANIFEST.MF /tmp/kept /tmp/built
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: docker compose -f dev/docker-compose.yml --profile jdbc up -d --wait oracle sqlserver
+      - run: docker compose -f dev/docker-compose.yml --profile jdbc up -d --wait oracle sqlserver company
       - run: cargo test --locked -p sonda-core --test jdbc -- --test-threads=1
         env:
           SONDA_TEST_JDBC: servers

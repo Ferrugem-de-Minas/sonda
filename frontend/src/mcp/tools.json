@@ -14,6 +14,53 @@
     }
   },
   {
+    "name": "list_projects",
+    "description": "Lists the projects, which group connections with their scripts, tabs, tasks and dashboards, and says which one is on screen.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_project",
+    "description": "Shows, creates, renames or removes a project. Removing it keeps its connections and scripts.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "open",
+            "create",
+            "rename",
+            "remove"
+          ]
+        },
+        "project": {
+          "type": "string",
+          "description": "Name of the project. With open, empty shows every project."
+        },
+        "new_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "create_connection",
     "description": "Creates a connection. The user types the passwords in the Sonda window: never ask for them.",
     "inputSchema": {
@@ -55,7 +102,7 @@
             "verify-ca",
             "verify-full"
           ],
-          "description": "ClickHouse uses disable, require or verify-full."
+          "description": "verify-ca checks the authority, and verify-full also the name of the server. ClickHouse uses disable or one from require on."
         },
         "file": {
           "type": "string",
@@ -124,6 +171,75 @@
           ],
           "additionalProperties": false,
           "description": "Reach the database through an SSH server. An empty host removes it."
+        },
+        "ssl": {
+          "type": "object",
+          "properties": {
+            "ca": {
+              "type": "string",
+              "description": "Authority that signed the server's certificate."
+            },
+            "cert": {
+              "type": "string",
+              "description": "The client's certificate."
+            },
+            "key": {
+              "type": "string",
+              "description": "Its private key."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Absolute paths of PEM files, for servers with certificates of their own. Empty removes one."
+        },
+        "proxy": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "socks5",
+                "http"
+              ]
+            },
+            "host": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "user": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host"
+          ],
+          "additionalProperties": false,
+          "description": "Go out through a proxy. An empty host removes it. The user types its password in the window."
+        },
+        "kerberos": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "principal": {
+              "type": "string",
+              "description": "Such as ana@COMPANY.COM; empty uses the ticket of kinit."
+            },
+            "keytab": {
+              "type": "string",
+              "description": "Absolute path of a keytab, instead of a ticket."
+            },
+            "conf": {
+              "type": "string",
+              "description": "Absolute path of krb5.conf; empty uses the system's."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Log in with Kerberos, with a JDBC driver; PostgreSQL uses jdbc_driver postgresql."
         },
         "ask_password": {
           "type": "boolean",
@@ -196,6 +312,10 @@
         "manual_commit": {
           "type": "boolean",
           "description": "New editors of this connection start in manual commit."
+        },
+        "project": {
+          "type": "string",
+          "description": "Name of the project it belongs to; empty for none. A new name creates the project."
         }
       },
       "required": [
@@ -245,7 +365,7 @@
             "verify-ca",
             "verify-full"
           ],
-          "description": "ClickHouse uses disable, require or verify-full."
+          "description": "verify-ca checks the authority, and verify-full also the name of the server. ClickHouse uses disable or one from require on."
         },
         "file": {
           "type": "string",
@@ -314,6 +434,75 @@
           ],
           "additionalProperties": false,
           "description": "Reach the database through an SSH server. An empty host removes it."
+        },
+        "ssl": {
+          "type": "object",
+          "properties": {
+            "ca": {
+              "type": "string",
+              "description": "Authority that signed the server's certificate."
+            },
+            "cert": {
+              "type": "string",
+              "description": "The client's certificate."
+            },
+            "key": {
+              "type": "string",
+              "description": "Its private key."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Absolute paths of PEM files, for servers with certificates of their own. Empty removes one."
+        },
+        "proxy": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "socks5",
+                "http"
+              ]
+            },
+            "host": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "user": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host"
+          ],
+          "additionalProperties": false,
+          "description": "Go out through a proxy. An empty host removes it. The user types its password in the window."
+        },
+        "kerberos": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "principal": {
+              "type": "string",
+              "description": "Such as ana@COMPANY.COM; empty uses the ticket of kinit."
+            },
+            "keytab": {
+              "type": "string",
+              "description": "Absolute path of a keytab, instead of a ticket."
+            },
+            "conf": {
+              "type": "string",
+              "description": "Absolute path of krb5.conf; empty uses the system's."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Log in with Kerberos, with a JDBC driver; PostgreSQL uses jdbc_driver postgresql."
         },
         "change_password": {
           "type": "boolean",
@@ -386,6 +575,10 @@
         "manual_commit": {
           "type": "boolean",
           "description": "New editors of this connection start in manual commit."
+        },
+        "project": {
+          "type": "string",
+          "description": "Name of the project it belongs to; empty for none. A new name creates the project."
         }
       },
       "required": [
@@ -1563,6 +1756,181 @@
     }
   },
   {
+    "name": "create_object",
+    "description": "Creates a view, materialized view, function, procedure, trigger, sequence, type, row policy, extension, event, synonym, schema or tablespace. Without \"kind\", lists what this database can create and the fields of each. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Such as view, function, trigger, sequence, policy or schema."
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object",
+          "description": "The other fields of that kind, such as {\"query\": \"SELECT …\"} or {\"table\": \"orders\", \"body\": \"BEGIN … END;\"}."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "view_row_security",
+    "description": "Shows whether a PostgreSQL table has row security on, and its policies.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "table"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "edit_row_security",
+    "description": "Turns the row security of a PostgreSQL table on or off, applies it to the owner, or deletes a policy; create policies with create_object. The user confirms in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "enable",
+            "disable",
+            "force",
+            "no_force",
+            "drop_policy"
+          ]
+        },
+        "policy": {
+          "type": "string",
+          "description": "For drop_policy."
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "table",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_tablespaces",
+    "description": "Lists where the server keeps its tables on disk (tablespaces, or filegroups in SQL Server), with their sizes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "edit_tablespace",
+    "description": "Deletes a tablespace, or moves a table to one; create them with create_object. The user confirms in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "name": {
+          "type": "string",
+          "description": "The tablespace."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "drop",
+            "move_table"
+          ]
+        },
+        "schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string",
+          "description": "For move_table."
+        }
+      },
+      "required": [
+        "connection",
+        "name",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "maintain_tables",
     "description": "Maintenance of tables or of a whole schema: statistics, compaction, indexes, integrity. Without \"action\", lists what the database offers. The user confirms in the Sonda window.",
     "inputSchema": {
@@ -2107,6 +2475,90 @@
     }
   },
   {
+    "name": "native_backup",
+    "description": "Saves or loads a backup with the programs of the database itself (pg_dump and pg_restore, or mysqldump and mysql), for big databases. They must be installed in this computer. Loading waits for the user to confirm in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "save",
+            "restore"
+          ],
+          "description": "save by default."
+        },
+        "path": {
+          "type": "string",
+          "description": "Absolute path of the file, or of the folder in the directory format. It must be new when saving."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "custom",
+            "directory",
+            "sql"
+          ],
+          "description": "custom by default in PostgreSQL; MySQL always writes sql."
+        },
+        "content": {
+          "type": "string",
+          "enum": [
+            "all",
+            "structure",
+            "data"
+          ]
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Schemas in PostgreSQL, databases in MySQL; without it, everything. When restoring in MySQL, the database to load into."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these tables, of the one schema given."
+        },
+        "drop_first": {
+          "type": "boolean",
+          "description": "Drop what exists with the same names before loading."
+        },
+        "no_owner": {
+          "type": "boolean",
+          "description": "PostgreSQL: leave out owners and permissions."
+        },
+        "all_or_nothing": {
+          "type": "boolean",
+          "description": "PostgreSQL: restore in one transaction, true by default."
+        },
+        "jobs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32,
+          "description": "PostgreSQL: tables at the same time, in the directory format or restoring without all_or_nothing."
+        }
+      },
+      "required": [
+        "connection",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "run_sql_file",
     "description": "Runs an SQL file, such as a backup. The user confirms in the Sonda window.",
     "inputSchema": {
@@ -2332,7 +2784,7 @@
         },
         "login": {
           "type": "boolean",
-          "description": "For create: the user can sign in (true by default)."
+          "description": "For create and drop: the user can sign in (true by default); false for a role."
         },
         "options": {
           "type": "array",
@@ -2512,6 +2964,98 @@
       "readOnlyHint": false,
       "destructiveHint": true,
       "openWorldHint": false
+    }
+  },
+  {
+    "name": "view_versions",
+    "description": "Shows the Git versions of the saved scripts: branch, server, what changed since the last version and the history. With \"path\", shows what changed in that file, now or in a version.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Name of the project; without it, the one on screen. Empty is the whole folder of scripts."
+        },
+        "path": {
+          "type": "string",
+          "description": "A path from the lists of this tool."
+        },
+        "version": {
+          "type": "string",
+          "description": "Id of a version, to see what it changed in \"path\"."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Versions to list; 20 by default."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_versions",
+    "description": "Works with the Git versions of the saved scripts: start keeps versions (or brings the repository of \"server\"), save records a version, undo goes back to the last one, server sets the address, branch changes to a branch or creates it, send and receive exchange with the server. Bringing, undoing, changing the server and sending wait for the user to confirm.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "start",
+            "save",
+            "undo",
+            "server",
+            "branch",
+            "send",
+            "receive"
+          ]
+        },
+        "project": {
+          "type": "string",
+          "description": "Name of the project; without it, the one on screen. Empty is the whole folder of scripts."
+        },
+        "message": {
+          "type": "string",
+          "description": "save: what changed."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "save and undo: only these files, with the paths of view_versions; without it, all that changed."
+        },
+        "server": {
+          "type": "string",
+          "description": "start and server: the address, like git@example.com:team/scripts.git. In server, empty takes it away."
+        },
+        "branch": {
+          "type": "string"
+        },
+        "prefer": {
+          "type": "string",
+          "enum": [
+            "mine",
+            "theirs"
+          ],
+          "description": "receive: whose lines stay where both sides changed the same ones."
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
     }
   },
   {
@@ -3146,6 +3690,7 @@
             "sessions",
             "locks",
             "users",
+            "storage",
             "backup",
             "tasks",
             "tree",
@@ -3153,6 +3698,7 @@
             "assistant",
             "script",
             "history",
+            "versions",
             "drivers",
             "builder"
           ],
@@ -3235,6 +3781,48 @@
       },
       "required": [
         "tab"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_calculated_columns",
+    "description": "Sets the calculated columns of the rows a tab shows, worked out in the app without changing the table. The list replaces the current one; an empty list removes them all. Formulas use column names (\"quoted\" when they have spaces), + - * / %, ||, comparisons, and/or/not, is null, and functions: if, coalesce, round, floor, ceil, abs, sqrt, power, least, greatest, upper, lower, trim, length, concat, substr, replace, contains, year, month, day, hour, days(start, end), today().",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tab": {
+          "type": "string",
+          "description": "Id or title of the tab; without it, the one on screen."
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "formula": {
+                "type": "string",
+                "description": "For example: round(price * quantity, 2)"
+              }
+            },
+            "required": [
+              "name",
+              "formula"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "columns"
       ],
       "additionalProperties": false
     },
@@ -3344,6 +3932,20 @@
         "manual_commit": {
           "type": "boolean",
           "description": "Start new editors in manual commit."
+        },
+        "tools_folder": {
+          "type": "string",
+          "description": "Absolute path of the folder with pg_dump, mysqldump and the others; empty looks in the usual places."
+        },
+        "shortcuts": {
+          "type": "object",
+          "description": "Keyboard shortcuts to change, by the ids view_settings shows: {\"run\": \"F5\"}. An empty text turns one off and null brings the default back.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       },
       "additionalProperties": false
@@ -3365,6 +3967,93 @@
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_extensions",
+    "description": "Lists the extensions installed in Sonda, made by other people: whether they are on, what they may do and their commands.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_extension",
+    "description": "Installs an extension from a folder or a Git repository, turns it on or off, or removes it. Install again to update. Installing, turning on and removing wait for the user to confirm.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "install",
+            "turn_on",
+            "turn_off",
+            "remove"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "description": "install: absolute path of the folder with extension.json, or address of the repository."
+        },
+        "extension": {
+          "type": "string",
+          "description": "Id or name, except in install."
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "run_extension",
+    "description": "Runs a command of an extension on a table, a connection or an SQL text, and returns what it says. What it wants to change in the database waits for the user.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "extension": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "sql": {
+          "type": "string",
+          "description": "Text for the commands of the editor."
+        }
+      },
+      "required": [
+        "extension",
+        "command",
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
       "openWorldHint": false
     }
   }

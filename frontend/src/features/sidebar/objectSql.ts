@@ -18,7 +18,8 @@ export function canDrop(driver: string, kind: string) {
 }
 
 const TABLES = ['table', 'partitioned'];
-export function canRename(driver: string, kind: string) {
+export function canRename(driver: string, kind: string, product?: string) {
+  if (product === 'firebird') return false;
   switch (driver) {
     case 'postgres':
       return [...TABLES, 'view', 'matview', 'foreign', 'sequence', 'type', 'function', 'procedure'].includes(kind);
@@ -58,7 +59,15 @@ export function emptySql(driver: string, schema: string, o: Target) {
   return `TRUNCATE TABLE ${full(driver, schema, o.name)};`;
 }
 
-export function renameSql(driver: string, schema: string, o: Target, to: string) {
+// Kept in step with `rename_table` in domain/flavor.rs.
+const RENAME_TABLE = ['db2', 'derby', 'derby-server', 'informix', 'hana', 'exasol'];
+const RENAME_WHOLE = ['teradata', 'cubrid'];
+const RENAME_TO_WHOLE = ['snowflake', 'trino', 'presto', 'databricks', 'spark'];
+export function renameSql(driver: string, schema: string, o: Target, to: string, product = '') {
+  const at = full(driver, schema, o.name);
+  if (RENAME_TABLE.includes(product)) return `RENAME TABLE ${at} TO ${quoteIdent(to, driver)};`;
+  if (RENAME_WHOLE.includes(product)) return `RENAME TABLE ${at} TO ${full(driver, schema, to)};`;
+  if (RENAME_TO_WHOLE.includes(product)) return `ALTER TABLE ${at} RENAME TO ${full(driver, schema, to)};`;
   if (driver === 'mysql' || driver === 'clickhouse') return `RENAME ${o.kind === 'dictionary' ? 'DICTIONARY' : 'TABLE'} ${full(driver, schema, o.name)} TO ${full(driver, schema, to)};`;
   if (driver === 'sqlserver') {
     const [db] = placeParts(schema).length > 1 ? placeParts(schema) : [''];

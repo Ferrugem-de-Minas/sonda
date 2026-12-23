@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 
-use super::{group_columns, Driver, DriverSession};
+use super::{group_columns, tls, Driver, DriverSession};
 use crate::application::ports::RowSink;
 use crate::domain::model::*;
 use crate::domain::sql::quote::quote_ident;
@@ -293,13 +293,27 @@ impl Client {
             };
             format!("{}://{host}:{port}/", if https { "https" } else { "http" })
         };
-        let http = reqwest::Client::builder()
+        let mut http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .pool_idle_timeout(Duration::from_secs(8))
             .danger_accept_invalid_certs(ssl == "require")
-            .user_agent("Sonda")
-            .build()
-            .map_err(|e| anyhow!("{e}"))?;
+            .user_agent("Sonda");
+        if let Some(files) = &cfg.ssl {
+            let pem = tls::read(files)?;
+            if let Some(ca) = pem.ca {
+                let list = reqwest::Certificate::from_pem_bundle(&ca)?;
+                // Another host name is only accepted from one's own authority;
+                // from the public ones, it would accept anybody's certificate.
+                http = http
+                    .tls_certs_only(list)
+                    .tls_danger_accept_invalid_hostnames(ssl == "verify-ca");
+            }
+            if let Some((cert, key)) = pem.identity {
+                let both = [cert, b"\n".to_vec(), key].concat();
+                http = http.identity(reqwest::Identity::from_pem(&both)?);
+            }
+        }
+        let http = http.build().map_err(|e| anyhow!("{e}"))?;
         Ok(Arc::new(Client {
             http,
             url,

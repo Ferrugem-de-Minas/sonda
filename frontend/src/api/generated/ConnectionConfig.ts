@@ -2,7 +2,9 @@
 import type { Dialect } from "./Dialect";
 import type { Environment } from "./Environment";
 import type { JdbcConfig } from "./JdbcConfig";
+import type { ProxyConfig } from "./ProxyConfig";
 import type { SshConfig } from "./SshConfig";
+import type { SslFiles } from "./SslFiles";
 
 /**
  * A saved connection profile.
@@ -27,6 +29,14 @@ noPassword?: boolean,
  */
 sslMode: string | null, 
 /**
+ * Certificates of its own for SSL.
+ */
+ssl?: SslFiles | null, 
+/**
+ * Go out through a SOCKS or HTTP proxy.
+ */
+proxy?: ProxyConfig | null, 
+/**
  * SQLite file path.
  */
 file: string | null, 
@@ -46,6 +56,10 @@ ssh: SshConfig | null,
  * Set when the database is reached through a JDBC driver.
  */
 jdbc?: JdbcConfig | null, 
+/**
+ * The project it belongs to; empty is none.
+ */
+project?: string, 
 /**
  * Folder of the connection list; `/` separates the levels.
  */

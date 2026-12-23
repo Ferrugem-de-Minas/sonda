@@ -1,0 +1,520 @@
+{
+  "postgres": {
+    "schema": "made",
+    "table": "CREATE TABLE base (id INTEGER PRIMARY KEY, name VARCHAR(40), total INTEGER)",
+    "made": [
+      {
+        "kind": "view",
+        "name": "big ones",
+        "sql": [
+          "CREATE VIEW made.\"big ones\" AS\nSELECT * FROM made.base WHERE total > 10\nWITH CHECK OPTION",
+          "COMMENT ON VIEW made.\"big ones\" IS 'it''s big'"
+        ]
+      },
+      {
+        "kind": "view",
+        "name": "big ones",
+        "sql": [
+          "CREATE OR REPLACE VIEW made.\"big ones\" AS\nSELECT * FROM made.base WHERE total > 20"
+        ]
+      },
+      {
+        "kind": "matview",
+        "name": "mv",
+        "sql": [
+          "CREATE MATERIALIZED VIEW made.mv AS\nSELECT count(*) AS n FROM made.base\nWITH NO DATA"
+        ]
+      },
+      {
+        "kind": "function",
+        "name": "plus",
+        "sql": [
+          "CREATE FUNCTION made.plus(a integer, b integer DEFAULT 1)\nRETURNS integer\nLANGUAGE plpgsql\nIMMUTABLE\nSECURITY DEFINER\nSET search_path = made, pg_temp\nAS $body1$\nBEGIN\n  -- $$ inside\n  RETURN a + b;\nEND;\n$body1$",
+          "COMMENT ON FUNCTION made.plus IS 'adds'"
+        ]
+      },
+      {
+        "kind": "function",
+        "name": "one",
+        "sql": [
+          "CREATE FUNCTION made.one()\nRETURNS integer\nLANGUAGE sql\nAS $$\nSELECT 1\n$$"
+        ]
+      },
+      {
+        "kind": "procedure",
+        "name": "wipe",
+        "sql": [
+          "CREATE PROCEDURE made.wipe(p_id integer)\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  DELETE FROM made.base WHERE id = p_id;\nEND;\n$$"
+        ]
+      },
+      {
+        "kind": "trigger",
+        "name": "tidy",
+        "sql": [
+          "CREATE FUNCTION made.tidy_fn()\nRETURNS trigger\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  NEW.name := trim(NEW.name);\n  RETURN NEW;\nEND;\n$$",
+          "CREATE TRIGGER tidy\nBEFORE INSERT OR UPDATE ON made.base\nFOR EACH ROW\nWHEN (NEW.total > 0)\nEXECUTE FUNCTION made.tidy_fn()"
+        ]
+      },
+      {
+        "kind": "trigger",
+        "name": "tidy2",
+        "sql": [
+          "CREATE TRIGGER tidy2\nAFTER DELETE ON made.base\nFOR EACH ROW\nEXECUTE FUNCTION made.tidy_fn()"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "name": "Counter",
+        "sql": [
+          "CREATE SEQUENCE made.\"Counter\" START WITH 10 INCREMENT BY 5 MINVALUE 1 MAXVALUE 1000 CACHE 3 CYCLE"
+        ]
+      },
+      {
+        "kind": "type",
+        "name": "mood",
+        "sql": [
+          "CREATE TYPE made.mood AS ENUM ('ok', 'it''s bad')"
+        ]
+      },
+      {
+        "kind": "type",
+        "name": "address",
+        "sql": [
+          "CREATE TYPE made.address AS (street text, number integer)"
+        ]
+      },
+      {
+        "kind": "type",
+        "name": "zip",
+        "sql": [
+          "CREATE DOMAIN made.zip AS text\nCHECK (VALUE ~ '^[0-9]{8}$')"
+        ]
+      },
+      {
+        "kind": "policy",
+        "name": "mine",
+        "sql": [
+          "CREATE POLICY mine ON made.base\nTO PUBLIC\nUSING (name = current_user)\nWITH CHECK (total > 0)",
+          "ALTER TABLE made.base ENABLE ROW LEVEL SECURITY"
+        ]
+      },
+      {
+        "kind": "policy",
+        "name": "only add",
+        "sql": [
+          "CREATE POLICY \"only add\" ON made.base\nAS RESTRICTIVE\nFOR INSERT\nTO CURRENT_USER\nWITH CHECK (total < 100)"
+        ]
+      },
+      {
+        "kind": "extension",
+        "name": "fuzzystrmatch",
+        "sql": [
+          "CREATE EXTENSION fuzzystrmatch SCHEMA made"
+        ]
+      },
+      {
+        "kind": "schema",
+        "name": "made_too",
+        "sql": [
+          "CREATE SCHEMA made_too"
+        ]
+      }
+    ]
+  },
+  "mysql": {
+    "schema": "loja",
+    "table": "CREATE TABLE base (id INTEGER PRIMARY KEY, name VARCHAR(40), total INTEGER)",
+    "made": [
+      {
+        "kind": "view",
+        "name": "made_view",
+        "sql": [
+          "CREATE OR REPLACE VIEW `loja`.`made_view` AS\nSELECT * FROM base WHERE total > 10\nWITH CHECK OPTION"
+        ]
+      },
+      {
+        "kind": "function",
+        "name": "made_plus",
+        "sql": [
+          "CREATE FUNCTION `loja`.`made_plus`(a INT)\nRETURNS INT\nDETERMINISTIC\nNO SQL\nBEGIN\n  RETURN a + 1;\nEND"
+        ]
+      },
+      {
+        "kind": "procedure",
+        "name": "made_wipe",
+        "sql": [
+          "CREATE PROCEDURE `loja`.`made_wipe`(IN p_id INT, OUT n INT)\nMODIFIES SQL DATA\nBEGIN\n  DELETE FROM base WHERE id = p_id;\n  SET n = ROW_COUNT();\nEND"
+        ]
+      },
+      {
+        "kind": "trigger",
+        "name": "made_tidy",
+        "sql": [
+          "CREATE TRIGGER `loja`.`made_tidy`\nBEFORE INSERT ON `loja`.`base`\nFOR EACH ROW\nBEGIN\n  SET NEW.name = TRIM(NEW.name);\nEND"
+        ]
+      },
+      {
+        "kind": "event",
+        "name": "made_event",
+        "sql": [
+          "CREATE EVENT `loja`.`made_event`\nON SCHEDULE EVERY 1 DAY\nON COMPLETION PRESERVE\nDO DELETE FROM base WHERE id < 0"
+        ]
+      },
+      {
+        "kind": "tablespace",
+        "name": "made_space",
+        "sql": [
+          "CREATE TABLESPACE `made_space` ADD DATAFILE 'made_space.ibd' ENGINE = InnoDB"
+        ]
+      },
+      {
+        "kind": "schema",
+        "name": "made_db",
+        "sql": [
+          "CREATE DATABASE `made_db` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+        ]
+      }
+    ]
+  },
+  "sqlite": {
+    "schema": "main",
+    "table": "CREATE TABLE base (id INTEGER PRIMARY KEY, name VARCHAR(40), total INTEGER)",
+    "made": [
+      {
+        "kind": "view",
+        "name": "big",
+        "sql": [
+          "CREATE VIEW main.big AS\nSELECT * FROM base WHERE total > 10"
+        ]
+      },
+      {
+        "kind": "trigger",
+        "name": "tidy",
+        "sql": [
+          "CREATE TRIGGER main.tidy\nAFTER INSERT ON base\nFOR EACH ROW\nWHEN NEW.total > 5\nBEGIN\n  UPDATE base SET name = trim(name) WHERE id = NEW.id;\nEND"
+        ]
+      }
+    ]
+  },
+  "clickhouse": {
+    "schema": "loja",
+    "table": "CREATE TABLE base (id Int32, name String, total Int32) ENGINE = MergeTree ORDER BY id",
+    "made": [
+      {
+        "kind": "view",
+        "name": "made_view",
+        "sql": [
+          "CREATE OR REPLACE VIEW loja.made_view AS\nSELECT * FROM loja.base WHERE total > 10"
+        ]
+      },
+      {
+        "kind": "matview",
+        "name": "made_mv",
+        "sql": [
+          "CREATE MATERIALIZED VIEW loja.made_mv TO loja.base AS\nSELECT id, name, total FROM loja.base WHERE id < 0"
+        ]
+      },
+      {
+        "kind": "function",
+        "name": "made_plus",
+        "sql": [
+          "CREATE OR REPLACE FUNCTION made_plus AS (x, y) -> x + y"
+        ]
+      },
+      {
+        "kind": "schema",
+        "name": "made_db",
+        "sql": [
+          "CREATE DATABASE made_db ENGINE = Atomic"
+        ]
+      }
+    ]
+  },
+  "oracle": {
+    "schema": "SONDA",
+    "table": "CREATE TABLE base (id NUMBER(10) PRIMARY KEY, name VARCHAR2(40), total NUMBER(10))",
+    "made": [
+      {
+        "kind": "view",
+        "name": "BIG",
+        "sql": [
+          "CREATE OR REPLACE VIEW SONDA.BIG AS\nSELECT * FROM base WHERE total > 10"
+        ]
+      },
+      {
+        "kind": "function",
+        "name": "PLUS",
+        "sql": [
+          "CREATE OR REPLACE FUNCTION SONDA.PLUS (a IN NUMBER)\nRETURN NUMBER\nAS\nBEGIN\n  RETURN a + 1;\nEND;"
+        ]
+      },
+      {
+        "kind": "procedure",
+        "name": "WIPE",
+        "sql": [
+          "CREATE OR REPLACE PROCEDURE SONDA.WIPE (p_id IN NUMBER)\nAS\nBEGIN\n  DELETE FROM base WHERE id = p_id;\nEND;"
+        ]
+      },
+      {
+        "kind": "trigger",
+        "name": "TIDY",
+        "sql": [
+          "CREATE OR REPLACE TRIGGER SONDA.TIDY\nBEFORE INSERT OR UPDATE ON SONDA.BASE\nFOR EACH ROW\nWHEN (NEW.total > 0)\nBEGIN\n  :NEW.name := TRIM(:NEW.name);\nEND;"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "name": "COUNTER",
+        "sql": [
+          "CREATE SEQUENCE SONDA.COUNTER START WITH 10 INCREMENT BY 5 MAXVALUE 1000 CACHE 20"
+        ]
+      }
+    ]
+  },
+  "sqlserver": {
+    "schema": "loja.dbo",
+    "table": "CREATE TABLE base (id INTEGER PRIMARY KEY, name VARCHAR(40), total INTEGER)",
+    "made": [
+      {
+        "kind": "view",
+        "name": "big",
+        "sql": [
+          "USE loja",
+          "CREATE OR ALTER VIEW dbo.big AS\nSELECT * FROM dbo.base WHERE total > 10"
+        ]
+      },
+      {
+        "kind": "function",
+        "name": "plus",
+        "sql": [
+          "USE loja",
+          "CREATE FUNCTION dbo.plus(@a int)\nRETURNS int\nAS\nBEGIN\n  RETURN @a + 1;\nEND"
+        ]
+      },
+      {
+        "kind": "procedure",
+        "name": "wipe",
+        "sql": [
+          "USE loja",
+          "CREATE PROCEDURE dbo.wipe @id int\nAS\nBEGIN\n  SET NOCOUNT ON;\n  DELETE FROM dbo.base WHERE id = @id;\nEND"
+        ]
+      },
+      {
+        "kind": "trigger",
+        "name": "tidy",
+        "sql": [
+          "USE loja",
+          "CREATE TRIGGER dbo.tidy\nON dbo.base\nAFTER INSERT, UPDATE\nAS\nBEGIN\n  SET NOCOUNT ON;\n  UPDATE b SET name = TRIM(b.name) FROM dbo.base b JOIN inserted i ON i.id = b.id;\nEND"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "name": "counter",
+        "sql": [
+          "USE loja",
+          "CREATE SEQUENCE dbo.counter START WITH 10 INCREMENT BY 5"
+        ]
+      },
+      {
+        "kind": "synonym",
+        "name": "other",
+        "sql": [
+          "USE loja",
+          "CREATE SYNONYM dbo.other FOR dbo.base"
+        ]
+      },
+      {
+        "kind": "schema",
+        "name": "extra",
+        "sql": [
+          "USE loja",
+          "CREATE SCHEMA extra"
+        ]
+      }
+    ]
+  },
+  "h2": {
+    "schema": "PUBLIC",
+    "table": "CREATE TABLE base (id INTEGER PRIMARY KEY, name VARCHAR(40), total INTEGER)",
+    "made": [
+      {
+        "kind": "view",
+        "name": "big",
+        "sql": [
+          "CREATE OR REPLACE VIEW \"PUBLIC\".\"big\" AS\nSELECT * FROM base WHERE total > 10"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "name": "counter",
+        "sql": [
+          "CREATE SEQUENCE \"PUBLIC\".\"counter\" START WITH 10 INCREMENT BY 5 MAXVALUE 1000 CACHE 3"
+        ]
+      },
+      {
+        "kind": "schema",
+        "name": "extra",
+        "sql": [
+          "CREATE SCHEMA \"extra\""
+        ]
+      }
+    ]
+  },
+  "hsqldb": {
+    "schema": "PUBLIC",
+    "table": "CREATE TABLE base (id INTEGER PRIMARY KEY, name VARCHAR(40), total INTEGER)",
+    "made": [
+      {
+        "kind": "view",
+        "name": "big",
+        "sql": [
+          "CREATE VIEW \"PUBLIC\".\"big\" AS\nSELECT * FROM base WHERE total > 10"
+        ]
+      },
+      {
+        "kind": "function",
+        "name": "plus",
+        "sql": [
+          "CREATE FUNCTION \"PUBLIC\".\"plus\"(a INTEGER)\nRETURNS INTEGER\nREADS SQL DATA\nRETURN a + 1"
+        ]
+      },
+      {
+        "kind": "procedure",
+        "name": "wipe",
+        "sql": [
+          "CREATE PROCEDURE \"PUBLIC\".\"wipe\"(IN p_id INTEGER)\nMODIFIES SQL DATA\nBEGIN ATOMIC\n  DELETE FROM base WHERE id = p_id;\nEND"
+        ]
+      },
+      {
+        "kind": "trigger",
+        "name": "tidy",
+        "sql": [
+          "CREATE TRIGGER \"PUBLIC\".\"tidy\"\nAFTER INSERT ON \"PUBLIC\".\"BASE\"\nREFERENCING NEW AS n\nFOR EACH ROW\nDELETE FROM base WHERE id = n.id AND n.total < 0"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "name": "counter",
+        "sql": [
+          "CREATE SEQUENCE \"PUBLIC\".\"counter\" START WITH 10 INCREMENT BY 5"
+        ]
+      },
+      {
+        "kind": "schema",
+        "name": "extra",
+        "sql": [
+          "CREATE SCHEMA \"extra\""
+        ]
+      }
+    ]
+  },
+  "derby": {
+    "schema": "APP",
+    "table": "CREATE TABLE base (id INTEGER NOT NULL PRIMARY KEY, name VARCHAR(40), total INTEGER)",
+    "made": [
+      {
+        "kind": "view",
+        "name": "big",
+        "sql": [
+          "CREATE VIEW \"APP\".\"big\" AS\nSELECT * FROM base WHERE total > 10"
+        ]
+      },
+      {
+        "kind": "trigger",
+        "name": "tidy",
+        "sql": [
+          "CREATE TRIGGER \"APP\".\"tidy\"\nAFTER INSERT ON \"APP\".\"BASE\"\nREFERENCING NEW AS n\nFOR EACH ROW\nDELETE FROM base WHERE id = n.id AND n.total < 0"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "name": "counter",
+        "sql": [
+          "CREATE SEQUENCE \"APP\".\"counter\" START WITH 10 INCREMENT BY 5"
+        ]
+      },
+      {
+        "kind": "schema",
+        "name": "extra",
+        "sql": [
+          "CREATE SCHEMA \"extra\""
+        ]
+      }
+    ]
+  },
+  "duckdb": {
+    "schema": "main",
+    "table": "CREATE TABLE base (id INTEGER PRIMARY KEY, name VARCHAR(40), total INTEGER)",
+    "made": [
+      {
+        "kind": "view",
+        "name": "big",
+        "sql": [
+          "CREATE OR REPLACE VIEW \"main\".\"big\" AS\nSELECT * FROM base WHERE total > 10"
+        ]
+      },
+      {
+        "kind": "function",
+        "name": "plus",
+        "sql": [
+          "CREATE OR REPLACE MACRO \"main\".\"plus\"(x, y) AS x + y"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "name": "counter",
+        "sql": [
+          "CREATE SEQUENCE \"main\".\"counter\" START WITH 10 INCREMENT BY 5"
+        ]
+      },
+      {
+        "kind": "schema",
+        "name": "extra",
+        "sql": [
+          "CREATE SCHEMA \"extra\""
+        ]
+      }
+    ]
+  },
+  "firebird": {
+    "schema": "",
+    "table": "CREATE TABLE base (id INTEGER NOT NULL PRIMARY KEY, name VARCHAR(40), total INTEGER)",
+    "made": [
+      {
+        "kind": "view",
+        "name": "BIG",
+        "sql": [
+          "CREATE VIEW \"BIG\" AS\nSELECT * FROM base WHERE total > 10"
+        ]
+      },
+      {
+        "kind": "function",
+        "name": "PLUS",
+        "sql": [
+          "CREATE FUNCTION \"PLUS\" (a INTEGER)\nRETURNS INTEGER\nAS\nBEGIN\n  RETURN a + 1;\nEND"
+        ]
+      },
+      {
+        "kind": "procedure",
+        "name": "WIPE",
+        "sql": [
+          "CREATE PROCEDURE \"WIPE\" (p_id INTEGER)\nAS\nBEGIN\n  DELETE FROM base WHERE id = :p_id;\nEND"
+        ]
+      },
+      {
+        "kind": "trigger",
+        "name": "TIDY",
+        "sql": [
+          "CREATE TRIGGER \"TIDY\" FOR \"BASE\"\nACTIVE BEFORE INSERT OR UPDATE\nAS\nBEGIN\n  NEW.name = TRIM(NEW.name);\nEND"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "name": "COUNTER",
+        "sql": [
+          "CREATE SEQUENCE \"COUNTER\" START WITH 10 INCREMENT BY 5"
+        ]
+      }
+    ]
+  }
+}

@@ -1,7 +1,9 @@
 //! Opening connections through JDBC drivers, and the list of drivers.
 
 use super::*;
-use crate::domain::jdbc::{fill_url, trevo_url, valid_alias, DriverKind, JdbcDriver};
+use crate::domain::jdbc::{
+    fill_url, kerberos_properties, trevo_url, valid_alias, DriverKind, JdbcDriver,
+};
 use crate::infrastructure::db::jdbc::{self, Launch};
 use crate::infrastructure::java::{JavaRuntime, DOWNLOAD};
 
@@ -141,6 +143,26 @@ impl Service {
             }
             address(&at, &driver)
         };
+        if driver.class == "org.postgresql.Driver" {
+            // The values come as the server writes them.
+            properties
+                .entry("binaryTransfer".into())
+                .or_insert("false".into());
+        }
+        if let Some(kerberos) = &config.kerberos {
+            // PostgreSQL's driver would send the name of the computer's user.
+            if let Some(user) = kerberos
+                .user()
+                .filter(|_| driver.dialect == Dialect::Postgres)
+            {
+                properties.entry("user".into()).or_insert(user.into());
+            }
+            for (name, value) in kerberos_properties(&driver.class) {
+                properties
+                    .entry(name.to_string())
+                    .or_insert(value.to_string());
+            }
+        }
         let launch = Launch {
             java: self.java().await?.path,
             folder: self.data.clone(),
@@ -148,7 +170,13 @@ impl Service {
             class: driver.class.clone(),
             url,
             properties,
+            kerberos: config.kerberos.clone().map(|k| KerberosConfig {
+                keytab: full_path(&k.keytab),
+                conf: full_path(&k.conf),
+                ..k
+            }),
             dialect: driver.dialect,
+            product: driver.id.clone(),
             read_only: cfg.read_only,
         };
         // The dialect follows the driver, even if the driver was edited later.
@@ -169,6 +197,7 @@ impl Service {
         let mut cfg = cfg.clone();
         if driver.kind == DriverKind::File {
             cfg.ssh = None;
+            cfg.proxy = None;
         }
         cfg.port = cfg.port.or(driver.port);
         let Some(tunnel) = self.tunnel(&cfg).await? else {
@@ -191,8 +220,8 @@ impl Service {
                 return Err(anyhow!(
                     "{}",
                     crate::trf!(
-                        "Para usar o túnel SSH com um endereço próprio, preencha o servidor e a porta e escreva {{host}}:{{port}} no endereço.",
-                        "To use the SSH tunnel with an address of your own, fill in the server and the port and write {{host}}:{{port}} in the address."
+                        "Para usar o túnel SSH ou o proxy com um endereço próprio, preencha o servidor e a porta e escreva {{host}}:{{port}} no endereço.",
+                        "To use the SSH tunnel or the proxy with an address of your own, fill in the server and the port and write {{host}}:{{port}} in the address."
                     )
                 ));
             }
@@ -327,4 +356,13 @@ fn address(cfg: &ConnectionConfig, driver: &JdbcDriver) -> String {
         .map(str::trim)
         .filter(|u| !u.is_empty());
     fill_url(own.unwrap_or(&driver.url), cfg)
+}
+
+fn full_path(path: &str) -> String {
+    let path = path.trim();
+    if path.is_empty() {
+        return String::new();
+    }
+    let path = crate::infrastructure::expand_home(path);
+    path.display().to_string()
 }

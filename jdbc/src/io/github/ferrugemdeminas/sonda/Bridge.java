@@ -99,6 +99,7 @@ public final class Bridge {
         synchronized (this) {
             if (driver == null) driver = Drivers.load((List<?>) r.get("jars"), (String) r.get("class"));
             d = driver;
+            if (r.get("kerberos") != null) Kerberos.use((Map<?, ?>) r.get("kerberos"));
         }
         Thread.currentThread().setContextClassLoader(d.getClass().getClassLoader());
         Properties properties = new Properties();

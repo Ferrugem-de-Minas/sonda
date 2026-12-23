@@ -6,7 +6,9 @@ mod args;
 mod assistant;
 mod connections;
 mod files;
+mod git;
 mod jdbc;
+mod native_backup;
 mod query;
 mod rpc;
 
@@ -35,6 +37,7 @@ use crate::infrastructure::claude_code as ai;
 use crate::infrastructure::db::{self, Connection, Pool};
 use crate::infrastructure::download::Progress;
 use crate::infrastructure::export;
+use crate::infrastructure::extensions::Extensions;
 use crate::infrastructure::java::Java;
 use crate::infrastructure::jdbc_drivers::JdbcDrivers;
 use crate::infrastructure::persistence::connections_file::ConnectionsFile;
@@ -66,11 +69,12 @@ pub struct SecretStorage {
     pub problem: Option<String>,
 }
 
-/// SSH secrets typed for this run only.
+/// SSH and proxy secrets typed for this run only.
 #[derive(Default, Clone)]
 struct SshSecrets {
     password: Option<String>,
     passphrase: Option<String>,
+    proxy: Option<String>,
 }
 
 pub struct Service {
@@ -93,6 +97,8 @@ pub struct Service {
     vault: Vault,
     /// Saved scripts and favourite objects.
     scripts: Scripts,
+    /// Made by other people.
+    extensions: Extensions,
     /// Assistant settings and each connection's knowledge.
     ai: ai::Store,
     /// Saved exports, backups and copies.
@@ -103,6 +109,9 @@ pub struct Service {
     in_transaction: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Every connection opens read-only (the assistant's database server).
     force_read_only: bool,
+    /// `pg_dump` and the like running now, by id.
+    native_jobs:
+        std::sync::Mutex<HashMap<String, Arc<crate::infrastructure::native_backup::NativeJob>>>,
     /// Assistant conversations running now, by id.
     ai_jobs: std::sync::Mutex<HashMap<String, Arc<std::sync::Mutex<ai::Job>>>>,
     /// How to start the database server the assistant uses: the program and
@@ -128,6 +137,7 @@ impl Service {
         });
         let dir = store.parent().unwrap_or(std::path::Path::new("."));
         let scripts = Scripts::new(dir);
+        let extensions = Extensions::new(dir);
         let tasks = Tasks::new(dir);
         let ai = ai::Store::new(dir);
         let progress = Progress::default();
@@ -141,6 +151,7 @@ impl Service {
             typed_jdbc: Default::default(),
             connections: ConnectionsFile::new(store),
             scripts,
+            extensions,
             tasks,
             ai,
             debuggers: Default::default(),
@@ -153,6 +164,7 @@ impl Service {
             vault: Vault::file(),
             in_transaction: Default::default(),
             force_read_only: false,
+            native_jobs: Default::default(),
             ai_jobs: Default::default(),
             mcp_command: None,
         }

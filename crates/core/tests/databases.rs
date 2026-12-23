@@ -1,6 +1,7 @@
 //! Tests against real databases. They need the containers from
 //! dev/docker-compose.yml and run only when SONDA_TEST_DATABASES is set:
 //!
+//!   sh dev/tls/make.sh
 //!   docker compose -f dev/docker-compose.yml up -d --wait
 //!   SONDA_TEST_DATABASES=1 cargo test -p sonda-core --test databases -- --test-threads=1
 
@@ -3186,4 +3187,340 @@ async fn assistant_database_server_only_reads() {
     );
 
     pg.exec(&id, "DROP SCHEMA mcp_teste CASCADE").await;
+}
+
+/// An authority the computer doesn't know, and an account that only gets in
+/// with a certificate.
+#[tokio::test]
+async fn certificates_of_ones_own() {
+    if !enabled() {
+        return;
+    }
+    let tls = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dev/tls/out");
+    let at = |f: &str| tls.join(f).display().to_string();
+    let svc = Service::new(Some(temp_dir().join("connections.json")));
+    let my = Db::open(json!({
+        "name": "root", "driver": "mysql", "host": "127.0.0.1", "port": 53306,
+        "user": "root", "password": "sonda", "sslMode": "disable"
+    }))
+    .await;
+    my.rows(
+        "CREATE USER IF NOT EXISTS tls_user REQUIRE X509; GRANT SELECT ON loja.* TO tls_user; SELECT 1",
+        json!({}),
+    )
+    .await;
+    for (driver, port, user, password) in [
+        ("postgres", 55432, "tls_user", Value::Null),
+        ("mysql", 53306, "tls_user", Value::Null),
+        ("clickhouse", 58443, "sonda", json!("sonda")),
+    ] {
+        let test = |mode: &str, host: &str, ssl: Value| {
+            let cfg = json!({
+                "name": "tls", "driver": driver, "host": host, "port": port, "database": "loja",
+                "user": user, "password": password, "noPassword": password.is_null(),
+                "sslMode": mode, "ssl": ssl
+            });
+            svc.call("testConnection", cfg)
+        };
+        let all = json!({ "ca": at("ca.pem"), "cert": at("client.pem"), "key": at("client.key") });
+        test("verify-full", "localhost", all.clone())
+            .await
+            .unwrap_or_else(|e| panic!("{driver}: {e:#}"));
+        // The certificate is of "localhost", which only the full check minds.
+        test("verify-ca", "127.0.0.1", all.clone())
+            .await
+            .unwrap_or_else(|e| panic!("{driver} verify-ca: {e:#}"));
+        assert!(
+            test("verify-full", "127.0.0.1", all.clone()).await.is_err(),
+            "{driver}"
+        );
+        assert!(
+            test("verify-full", "localhost", Value::Null).await.is_err(),
+            "{driver}: unknown authority"
+        );
+        if driver != "clickhouse" {
+            let only_ca = json!({ "ca": at("ca.pem"), "cert": "", "key": "" });
+            assert!(
+                test("verify-ca", "localhost", only_ca).await.is_err(),
+                "{driver}: no certificate"
+            );
+        }
+    }
+}
+
+/// Creates what the "create" window writes, the file being kept by its tests.
+async fn make_objects(db: &Db, engine: &str, before: &str) {
+    let all: Value =
+        serde_json::from_str(include_str!("../../../dev/fixtures/new_objects.json")).unwrap();
+    let case = &all[engine];
+    let how = json!({ "mode": "exact", "schema": case["schema"] });
+    for sql in before.split(";;").filter(|s| !s.trim().is_empty()) {
+        db.run(sql, how.clone()).await;
+    }
+    let r = db.run(case["table"].as_str().unwrap(), how.clone()).await;
+    assert!(r[0]["error"].is_null(), "{}", r[0]["error"]);
+    for m in case["made"].as_array().unwrap() {
+        for sql in m["sql"].as_array().unwrap() {
+            let r = db.run(sql.as_str().unwrap(), how.clone()).await;
+            assert!(
+                r[0]["error"].is_null(),
+                "{engine}: {sql}\n{}",
+                r[0]["error"]
+            );
+        }
+    }
+    let list = db
+        .call("objects", json!({ "schema": case["schema"] }))
+        .await;
+    for m in case["made"].as_array().unwrap() {
+        if matches!(
+            m["kind"].as_str().unwrap(),
+            "schema" | "tablespace" | "policy"
+        ) || (engine == "clickhouse" && m["kind"] == "function")
+        {
+            continue;
+        }
+        let found = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["name"] == m["name"]);
+        assert!(found, "{engine}: {} is not in {list}", m["name"]);
+    }
+}
+
+#[tokio::test]
+async fn the_create_window_works_on_every_database() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    let clean = "DROP SCHEMA IF EXISTS made CASCADE;;DROP SCHEMA IF EXISTS made_too;;DROP EXTENSION IF EXISTS fuzzystrmatch;;CREATE SCHEMA made";
+    make_objects(&pg, "postgres", clean).await;
+    let mood = pg
+        .call("table", json!({ "schema": "made", "name": "mood" }))
+        .await;
+    assert!(
+        mood["ddl"]
+            .as_str()
+            .unwrap()
+            .contains("ENUM ('ok', 'it''s bad')"),
+        "{mood}"
+    );
+    let address = pg
+        .call("table", json!({ "schema": "made", "name": "address" }))
+        .await;
+    assert!(
+        address["ddl"]
+            .as_str()
+            .unwrap()
+            .contains("(street text, number integer)"),
+        "{address}"
+    );
+    // The copy brings the types and the policies, and loads back.
+    let policies = "SELECT policyname, cmd, permissive, roles::text, qual, with_check FROM pg_policies WHERE schemaname = 'made' ORDER BY 1";
+    let before = pg.rows(policies, json!({})).await;
+    assert_eq!(before.len(), 2);
+    let req =
+        serde_json::from_value(json!({ "id": pg.id, "schema": "made", "drop": true })).unwrap();
+    let mut buf = Vec::new();
+    pg.svc.dump(&req, &mut buf).await.expect("dump");
+    pg.rows("DROP SCHEMA made CASCADE", json!({})).await;
+    pg.rows(&String::from_utf8(buf).unwrap(), json!({})).await;
+    assert_eq!(pg.rows(policies, json!({})).await, before);
+    let on = pg
+        .rows(
+            "SELECT relrowsecurity FROM pg_class WHERE oid = 'made.base'::regclass",
+            json!({}),
+        )
+        .await;
+    assert_eq!(on, vec![vec![json!(true)]]);
+    let types = pg
+        .rows(
+            "SELECT NULL::made.address, NULL::made.mood, NULL::made.zip",
+            json!({}),
+        )
+        .await;
+    assert_eq!(types.len(), 1);
+    pg.rows("DROP SCHEMA made CASCADE; DROP SCHEMA made_too", json!({}))
+        .await;
+
+    // A trigger needs an administrator while the binary log is on.
+    let my = Db::open(json!({ "name": "root", "driver": "mysql", "host": "127.0.0.1", "port": 53306, "database": "loja", "user": "root", "password": "sonda", "sslMode": "disable" })).await;
+    let clean = "DROP TABLE IF EXISTS base;;DROP VIEW IF EXISTS made_view;;DROP FUNCTION IF EXISTS made_plus;;DROP PROCEDURE IF EXISTS made_wipe;;DROP EVENT IF EXISTS made_event;;DROP TABLESPACE made_space;;DROP DATABASE IF EXISTS made_db";
+    make_objects(&my, "mysql", clean).await;
+    for sql in clean.split(";;") {
+        my.rows(sql, json!({ "schema": "loja" })).await;
+    }
+
+    let ch = Db::clickhouse(false).await;
+    let clean = "DROP TABLE IF EXISTS made_view;;DROP TABLE IF EXISTS made_mv;;DROP TABLE IF EXISTS base;;DROP FUNCTION IF EXISTS made_plus;;DROP DATABASE IF EXISTS made_db";
+    make_objects(&ch, "clickhouse", clean).await;
+    for sql in clean.split(";;") {
+        ch.rows(sql, json!({ "schema": "loja" })).await;
+    }
+
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("made.db");
+    std::fs::write(&file, "").unwrap();
+    let lite = Db::open(json!({ "name": "lite", "driver": "sqlite", "file": file })).await;
+    make_objects(&lite, "sqlite", "").await;
+}
+
+/// A SOCKS5 and an HTTP proxy that ask for a password and resolve the name of
+/// a database only they can reach.
+#[tokio::test]
+async fn proxies_reach_the_database() {
+    if !enabled() {
+        return;
+    }
+    for (kind, port) in [("socks5", 51080), ("http", 58080)] {
+        let cfg = |password: &str| {
+            json!({
+                "id": "", "name": kind, "driver": "postgres", "host": "company", "port": 5432, "database": "loja",
+                "user": "sonda", "password": "sonda", "sslMode": "disable", "savePassword": false,
+                "proxy": { "kind": kind, "host": "127.0.0.1", "port": port, "user": "sonda", "password": password }
+            })
+        };
+        let db = Db::open(cfg("sonda")).await;
+        assert_eq!(
+            db.rows("SELECT count(*) FROM people", json!({})).await,
+            vec![vec![json!(5)]]
+        );
+        let err = db
+            .svc
+            .call("testConnection", cfg("wrong"))
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").to_lowercase().contains("proxy"),
+            "{err:#}"
+        );
+    }
+}
+
+async fn native_job(db: &Db, method: &str, args: Value) -> Value {
+    let job = db.call(method, args).await["jobId"].clone();
+    for _ in 0..600 {
+        let p = db.call("nativeProgress", json!({ "jobId": job })).await;
+        if p["state"] != "running" {
+            return p;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("{method} takes too long");
+}
+
+/// The programs of PostgreSQL, from this computer.
+#[tokio::test]
+async fn pg_dump_backs_up_and_restores() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    let tools = pg.call("nativeTools", json!({})).await;
+    if tools["dump"].is_null() || !tools["serverNewer"].is_null() {
+        eprintln!("skipped: no pg_dump for this server");
+        return;
+    }
+    let dir = temp_dir().join("out");
+    std::fs::create_dir_all(&dir).unwrap();
+    pg.rows("DROP SCHEMA IF EXISTS \"Nat ive\" CASCADE; CREATE SCHEMA \"Nat ive\"; CREATE TABLE \"Nat ive\".\"T 1\" (id serial PRIMARY KEY, name text); INSERT INTO \"Nat ive\".\"T 1\" (name) SELECT 'ação ' || g FROM generate_series(1, 5000) g; CREATE TABLE \"Nat ive\".other (id int)", json!({})).await;
+    for (format, clean) in [("custom", true), ("directory", true), ("sql", true)] {
+        let path = dir.join(format);
+        let done = native_job(&pg, "nativeBackup", json!({ "path": path, "format": format, "schemas": ["Nat ive"], "clean": clean, "jobs": 2 })).await;
+        assert_eq!(done["state"], "done", "{done}");
+        assert!(done["bytes"].as_u64().unwrap() > 1000, "{done}");
+        pg.rows("DELETE FROM \"Nat ive\".\"T 1\"", json!({})).await;
+        let done = native_job(&pg, "nativeRestore", json!({ "path": path, "clean": clean, "oneTransaction": format != "directory", "jobs": 2 })).await;
+        assert_eq!(done["state"], "done", "{done}");
+        assert_eq!(count(&pg, "\"Nat ive\".\"T 1\"").await, 5000);
+    }
+    // One table alone, and what goes wrong.
+    let path = dir.join("one.sql");
+    let done = native_job(
+        &pg,
+        "nativeBackup",
+        json!({ "path": path, "format": "sql", "schemas": ["Nat ive"], "tables": ["T 1"] }),
+    )
+    .await;
+    assert_eq!(done["state"], "done", "{done}");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"T 1\"") && !text.contains("other"));
+    let again = pg
+        .svc
+        .call("nativeBackup", json!({ "id": pg.id, "path": path }))
+        .await;
+    assert!(again.is_err(), "a file that exists is not replaced");
+    let bad = native_job(&pg, "nativeRestore", json!({ "path": path })).await;
+    assert_eq!(bad["state"], "failed", "{bad}");
+    assert!(bad["log"].to_string().contains("already exists"), "{bad}");
+    let none = dir.join("none");
+    let bad = native_job(
+        &pg,
+        "nativeBackup",
+        json!({ "path": none, "schemas": ["nothing"] }),
+    )
+    .await;
+    assert_eq!(bad["state"], "failed", "{bad}");
+    assert!(!none.exists());
+    pg.rows("DROP SCHEMA \"Nat ive\" CASCADE", json!({})).await;
+}
+
+/// The programs of MySQL, that run in its container.
+#[cfg(unix)]
+#[tokio::test]
+async fn mysqldump_backs_up_and_restores() {
+    use std::os::unix::fs::PermissionsExt;
+    if !enabled() {
+        return;
+    }
+    let dir = temp_dir().join("out");
+    std::fs::create_dir_all(&dir).unwrap();
+    let shared = std::env::temp_dir().canonicalize().unwrap();
+    for name in ["mysqldump", "mysql"] {
+        let file = dir.join(name);
+        std::fs::write(&file, format!("#!/bin/sh\nexec docker run --rm -i --user $(id -u) --network host -v '{0}:{0}' -v '{1}:{1}' --entrypoint {name} mysql:8.4 \"$@\"\n", shared.display(), std::env::temp_dir().display())).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let my = Db::open(json!({ "name": "root", "driver": "mysql", "host": "127.0.0.1", "port": 53306, "database": "loja", "user": "root", "password": "sonda", "sslMode": "require" })).await;
+    my.rows("DROP DATABASE IF EXISTS native; CREATE DATABASE native; CREATE TABLE native.t (id int PRIMARY KEY, name varchar(20), bin blob); INSERT INTO native.t VALUES (1, 'ação', x'00ff'), (2, NULL, NULL); CREATE TABLE native.u (id int)", json!({})).await;
+    let path = dir.join("all.sql");
+    let done = native_job(
+        &my,
+        "nativeBackup",
+        json!({ "path": path, "schemas": ["native"], "clean": true, "tools": dir }),
+    )
+    .await;
+    assert_eq!(done["state"], "done", "{done}");
+    my.rows("DROP DATABASE native", json!({})).await;
+    let done = native_job(&my, "nativeRestore", json!({ "path": path, "tools": dir })).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(done["bytes"], done["total"]);
+    assert_eq!(
+        my.rows("SELECT name, hex(bin) FROM native.t ORDER BY id", json!({}))
+            .await,
+        vec![
+            vec![json!("ação"), json!("00FF")],
+            vec![Value::Null, Value::Null]
+        ]
+    );
+    let path = dir.join("one.sql");
+    let done = native_job(
+        &my,
+        "nativeBackup",
+        json!({ "path": path, "schemas": ["native"], "tables": ["t"], "tools": dir }),
+    )
+    .await;
+    assert_eq!(done["state"], "done", "{done}");
+    let bad = native_job(
+        &my,
+        "nativeRestore",
+        json!({ "path": path, "database": "native", "tools": dir }),
+    )
+    .await;
+    assert_eq!(bad["state"], "failed", "{bad}");
+    assert!(bad["log"].to_string().contains("already exists"), "{bad}");
+    my.rows("DROP DATABASE native", json!({})).await;
 }

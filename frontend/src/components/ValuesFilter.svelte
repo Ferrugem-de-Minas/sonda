@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focus } from '../lib/focus';
   import { locale, tr } from '../lib/i18n';
   import type { Cell } from '../api/types';
 
@@ -33,8 +34,7 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onClose()} />
 <div class="backdrop" role="presentation" onpointerdown={onClose}></div>
 <div class="pop" bind:this={el} style:left="{pos.x}px" style:top="{pos.y}px" role="dialog" aria-label={tr(`Filtrar ${name}`, `Filter ${name}`)}>
-  <!-- svelte-ignore a11y_autofocus -->
-  <input class="input sm" autofocus placeholder={tr(`Valor de ${name}`, `Value of ${name}`)} aria-label={tr('Procurar valor', 'Search for a value')} bind:value={find} onkeydown={(e) => e.key === 'Enter' && on.size && onPick([...on])} />
+  <input class="input sm" use:focus placeholder={tr(`Valor de ${name}`, `Value of ${name}`)} aria-label={tr('Procurar valor', 'Search for a value')} bind:value={find} onkeydown={(e) => e.key === 'Enter' && on.size && onPick([...on])} />
   {#if error}<p class="bad">{error}</p>
   {:else if !list}<p><span class="spin"></span> {tr('Contando os valores…', 'Counting the values…')}</p>
   {:else}

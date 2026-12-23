@@ -126,9 +126,9 @@ pub async fn design_table(
     let plan = match a.design.original.as_deref().filter(|o| !o.is_empty()) {
         Some(orig) => {
             let current = pool.table_details(&a.design.schema, orig).await?;
-            design::alter(&current, &a.design, d)
+            design::alter(&current, &a.design, pool.target())
         }
-        None => design::create(&a.design, d),
+        None => design::create(&a.design, pool.target()),
     };
     let transactional = matches!(d, Dialect::Postgres | Dialect::Sqlite | Dialect::Sqlserver);
     let mut result = design::DesignResult {

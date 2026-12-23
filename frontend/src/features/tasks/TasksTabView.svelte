@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focus } from '../../lib/focus';
   import { locale, tr } from '../../lib/i18n';
   import { app, type TasksTab } from '../../state/app.svelte';
   import { FORMATS, isTauri, pickFolder } from '../../api';
@@ -35,7 +36,7 @@
     }
   });
 
-  const firstConn = () => app.activeConnId ?? app.connections[0]?.id ?? '';
+  const firstConn = () => app.activeConnId ?? app.mine[0]?.id ?? '';
 
   function blank(kind: Kind): Task {
     const id = firstConn();
@@ -213,7 +214,7 @@
       <button class="btn sm primary" onclick={() => { editing = blank('export'); error = null; }}><Icon name="plus" size={14} />{tr('Nova tarefa', 'New task')}</button>
     </header>
 
-    {#if app.tasks.length === 0 && !editing}
+    {#if app.shownTasks.length === 0 && !editing}
       <div class="empty">
         <span class="big"><Icon name="event" size={22} /></span>
         <p>{tr('Nenhuma tarefa ainda.', 'No tasks yet.')}</p>
@@ -222,7 +223,7 @@
     {/if}
 
     <ul>
-      {#each app.tasks as t (t.id)}
+      {#each app.shownTasks as t (t.id)}
         {@const k = kindOf(t)}
         {@const last = t.runs[0]}
         {@const running = !!app.taskRunning[t.id]}
@@ -266,8 +267,7 @@
       <form class="edit" onsubmit={(e) => { e.preventDefault(); void save(); }}>
         <h3>{editing.id ? tr('Editar tarefa', 'Edit task') : tr('Nova tarefa', 'New task')}</h3>
         <label class="f">{tr('Nome', 'Name')}
-          <!-- svelte-ignore a11y_autofocus -->
-          <input class="input" bind:value={editing.name} placeholder={tr('Ex.: vendas do dia', "E.g. today's sales")} autofocus />
+          <input class="input" bind:value={editing.name} placeholder={tr('Ex.: vendas do dia', "E.g. today's sales")} use:focus />
         </label>
 
         <div class="kinds" role="radiogroup" aria-label={tr('O que a tarefa faz', 'What the task does')}>
@@ -282,7 +282,7 @@
           {@const ex = editing.job.export}
           <div class="row2">
             <label class="f">{tr('Conexão', 'Connection')}
-              <select class="input" bind:value={ex.id}>{#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select>
+              <select class="input" bind:value={ex.id}>{#each app.choices(ex.id) as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select>
             </label>
             <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" value={ex.schema ?? ''} onchange={(e) => (ex.schema = (e.target as HTMLSelectElement).value || null)}>
@@ -304,7 +304,7 @@
           {@const ts = tablesOf(b.id, b.schema)}
           <div class="row2">
             <label class="f">{tr('Conexão', 'Connection')}
-              <select class="input" bind:value={b.id} onchange={() => { b.schema = ''; b.tables = []; }}>{#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select>
+              <select class="input" bind:value={b.id} onchange={() => { b.schema = ''; b.tables = []; }}>{#each app.choices(b.id) as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select>
             </label>
             <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" bind:value={b.schema} onchange={() => (b.tables = [])}>{#each schemasOf(b.id) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}</select>
@@ -349,7 +349,7 @@
           </div>
           <div class="row2">
             <label class="f">{tr('Para', 'To')}
-              <select class="input" bind:value={c.targetId} onchange={() => (c.targetSchema = '')}>{#each app.connections as x (x.id)}<option value={x.id}>{x.name}</option>{/each}</select>
+              <select class="input" bind:value={c.targetId} onchange={() => (c.targetSchema = '')}>{#each app.choices(c.targetId) as x (x.id)}<option value={x.id}>{x.name}</option>{/each}</select>
             </label>
             <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" bind:value={c.targetSchema}>{#each schemasOf(c.targetId) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}</select>

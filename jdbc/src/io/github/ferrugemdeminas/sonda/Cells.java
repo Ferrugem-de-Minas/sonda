@@ -73,6 +73,40 @@ final class Cells {
         }
     }
 
+    /** The columns with the names that PostgreSQL's types have in Sonda. */
+    static List<Object> postgresColumns(ResultSetMetaData meta) throws SQLException {
+        List<Object> out = new ArrayList<>();
+        for (int i = 1; i <= meta.getColumnCount(); i++) {
+            String type = typeName(meta, i);
+            boolean list = type.startsWith("_");
+            if (list) type = type.substring(1);
+            switch (type) {
+                case "serial": type = "int4"; break;
+                case "bigserial": type = "int8"; break;
+                case "smallserial": type = "int2"; break;
+                case "bpchar": type = "char"; break;
+                default:
+            }
+            String shown = type.toUpperCase(java.util.Locale.ROOT) + (list ? "[]" : "");
+            out.add(List.of(meta.getColumnLabel(i), shown, list ? "array" : type.equals("interval") ? "date" : type.endsWith("bit") ? "binary" : kind(meta.getColumnType(i), type)));
+        }
+        return out;
+    }
+
+    /** The server's own text, except for what the grid shows as a number. */
+    static Object postgres(ResultSet rs, ResultSetMetaData meta, int i) throws SQLException {
+        switch (meta.getColumnType(i)) {
+            case Types.SMALLINT: case Types.INTEGER: case Types.BIGINT: case Types.REAL: case Types.DOUBLE:
+                if (!typeName(meta, i).equals("money")) return plain(rs.getObject(i), true);
+                break;
+            case Types.BIT: case Types.BOOLEAN:
+                if (typeName(meta, i).equals("bool")) return plain(rs.getObject(i), true);
+                break;
+            default:
+        }
+        return rs.getString(i);
+    }
+
     static Object cell(ResultSet rs, ResultSetMetaData meta, int i) throws SQLException {
         int type = meta.getColumnType(i);
         switch (type) {

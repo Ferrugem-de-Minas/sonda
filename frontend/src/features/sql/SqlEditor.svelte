@@ -9,7 +9,11 @@
   import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
   import { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput, codeFolding, foldGutter, foldKeymap, foldService } from '@codemirror/language';
   import { tags as t } from '@lezer/highlight';
+  import { app } from '../../state/app.svelte';
+  import { extensions } from '../../state/extensions.svelte';
+  import { keysOf } from '../../lib/shortcuts';
   import { rpc, isDemo } from '../../api';
+  import { blankCommands, commands } from '../../lib/script';
   import type { Dialect, Statement } from '../../api/types';
 
   let {
@@ -30,9 +34,9 @@
     error?: { from: number; to: number } | null;
     onChange: (v: string) => void;
     onRun: (mode: 'current' | 'all' | 'selection', cursor: number, selection?: { from: number; to: number; text: string }) => void;
-    /** Editor shortcuts handled by the tab: Ctrl+S, Ctrl+O, Ctrl+Shift+F, Ctrl+E. */
     /** Ctrl+click or F12 on a name: its parts, `schema.table`. */
     onDefinition?: (names: string[]) => void;
+    /** Shortcuts handled by the tab. */
     onCommand?: (c: 'save' | 'open' | 'format' | 'explain' | 'outline') => void;
   } = $props();
 
@@ -56,7 +60,7 @@
     // Only at the start of a statement, where a template makes sense.
     const before = ctx.state.sliceDoc(Math.max(0, w.from - 200), w.from);
     if (!/(^|;)\s*$/.test(before)) return null;
-    return { from: w.from, options: SNIPPETS, validFor: /^\w*$/ };
+    return { from: w.from, options: [...SNIPPETS, ...extensions.snippets.map((s) => snippetCompletion(s.body, { label: s.prefix, detail: s.label, type: 'text', boost: -1 }))], validFor: /^\w*$/ };
   }
 
   let host: HTMLDivElement;
@@ -107,6 +111,29 @@
     },
     { decorations: (p) => p.decorations },
   );
+
+  // ---- lines read by Sonda: @set, @include, @export
+  const COMMANDS = [
+    ['@set', tr('dá valor a uma variável', 'gives a variable a value'), '@set ${nome} = ${valor}'],
+    ['@unset', tr('esquece uma variável', 'forgets a variable'), '@unset ${nome}'],
+    ['@include', tr('roda outro script aqui', 'runs another script here'), '@include ${outro.sql}'],
+    ['@export', tr('salva a próxima consulta num arquivo', 'saves the next query to a file'), '@export ${arquivo.csv}'],
+    ['@echo', tr('escreve na saída', 'writes to the output'), '@echo ${texto}'],
+    ['@ai', tr('a IA escreve a consulta', 'the AI writes the query'), '@ai ${pedido}'],
+  ].map(([label, detail, body]) => snippetCompletion(body, { label, detail, type: 'keyword' }));
+  function commandSource(ctx: CompletionContext) {
+    const w = ctx.matchBefore(/^[ \t]*@\w*/);
+    return w ? { from: w.from + w.text.indexOf('@'), options: COMMANDS, validFor: /^@\w*$/ } : null;
+  }
+  const commandLines = StateField.define<DecorationSet>({
+    create: (state) => markCommands(state),
+    update: (deco, tr) => (tr.docChanged ? markCommands(tr.state) : deco),
+    provide: (f) => EditorView.decorations.from(f),
+  });
+  function markCommands(state: EditorState): DecorationSet {
+    const word = Decoration.mark({ class: 'cm-command' });
+    return Decoration.set(commands(state.doc.toString(), dialect).map((c) => word.range(c.from, c.from + c.name.length + 1)));
+  }
 
   // ---- what a name is: hover shows the columns, Ctrl+click and F12 open it
   const NAME = /(?:"(?:[^"]|"")+"|`[^`]+`|\[[^\]]+\]|[\p{L}_][\p{L}\p{N}_$#]*)(?:\s*\.\s*(?:"(?:[^"]|"")+"|`[^`]+`|\[[^\]]+\]|[\p{L}_][\p{L}\p{N}_$#]*))*/gu;
@@ -185,7 +212,7 @@
       const text = view.state.doc.toString();
       const my = ++splitSeq;
       try {
-        const list = await rpc('split', { sql: text, dialect });
+        const list = await rpc('split', { sql: blankCommands(text, dialect), dialect });
         if (my === splitSeq && view && view.state.doc.toString() === text) view.dispatch({ effects: setStatements.of(list) });
       } catch {
         /* keep previous */
@@ -267,6 +294,7 @@
     '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--ink)' },
     '.cm-line': { paddingLeft: '14px' },
     '.cm-stmt': { backgroundColor: 'var(--cm-stmt-bg)', boxShadow: 'inset 3px 0 0 var(--cm-stmt-edge)' },
+    '.cm-command, .cm-command *': { color: 'var(--accent) !important', fontWeight: '600' },
     '.cm-sql-error': { textDecoration: 'underline wavy var(--red)', textUnderlineOffset: '3px', backgroundColor: 'color-mix(in srgb, var(--red) 14%, transparent)' },
     '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'var(--cm-selection) !important' },
     '.cm-selectionMatch': { backgroundColor: 'var(--accent-soft)' },
@@ -314,26 +342,30 @@
     return sql({ dialect: d, schema: completion, defaultSchema, upperCaseKeywords: true });
   }
 
+  const keys = new Compartment();
+  function editorKeys() {
+    const does: Record<string, (v: EditorView) => boolean> = {
+      run: () => run('current'),
+      run_script: () => run('all'),
+      comment: toggleComment,
+      definition: (v) => define(v.state.selection.main.head),
+      ...Object.fromEntries((['outline', 'save', 'open', 'format', 'explain'] as const).map((c) => [c, () => (onCommand?.(c), true)])),
+    };
+    const custom = app.settings.shortcuts;
+    return keymap.of(Object.entries(does).flatMap(([id, f]) => (keysOf(id, custom) ? [{ key: keysOf(id, custom), run: f }] : [])));
+  }
+  $effect(() => {
+    void app.settings.shortcuts;
+    view?.dispatch({ effects: keys.reconfigure(Prec.highest(editorKeys())) });
+  });
+
   onMount(() => {
     view = new EditorView({
       parent: host,
       state: EditorState.create({
         doc: value,
         extensions: [
-          Prec.highest(
-            keymap.of([
-              { key: 'Mod-Enter', run: () => run('current') },
-              { key: 'Mod-Shift-Enter', run: () => run('all') },
-              { key: 'Alt-x', run: () => run('all') },
-              { key: 'Mod-/', run: toggleComment },
-              { key: 'F12', run: (v) => define(v.state.selection.main.head) },
-              { key: 'Mod-Shift-o', run: () => (onCommand?.('outline'), true) },
-              { key: 'Mod-s', run: () => (onCommand?.('save'), true) },
-              { key: 'Mod-o', run: () => (onCommand?.('open'), true) },
-              { key: 'Mod-Shift-f', run: () => (onCommand?.('format'), true) },
-              { key: 'Mod-e', run: () => (onCommand?.('explain'), true) },
-            ]),
-          ),
+          keys.of(Prec.highest(editorKeys())),
           lineNumbers(),
           highlightActiveLineGutter(),
           history(),
@@ -345,7 +377,8 @@
           highlightSelectionMatches(),
           syntaxHighlighting(highlight),
           lang.of(langExt()),
-          EditorState.languageData.of(() => [{ autocomplete: snippetSource }]),
+          EditorState.languageData.of(() => [{ autocomplete: snippetSource }, { autocomplete: commandSource }]),
+          commandLines,
           statementsField,
           band,
           folds,
@@ -362,7 +395,7 @@
             },
           }),
           errorField,
-          placeholder(tr('Escreva SQL aqui. Ctrl+Enter executa o comando sob o cursor.', 'Write SQL here. Ctrl+Enter runs the command under the cursor.')),
+          placeholder(app.keys('run') ? tr(`Escreva SQL aqui. ${app.keys('run')} executa o comando sob o cursor.`, `Write SQL here. ${app.keys('run')} runs the command under the cursor.`) : tr('Escreva SQL aqui.', 'Write SQL here.')),
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...foldKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) {

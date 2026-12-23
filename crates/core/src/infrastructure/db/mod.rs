@@ -25,9 +25,11 @@ pub mod clickhouse;
 pub mod jdbc;
 mod mysql;
 pub mod notices;
+mod pg_catalog;
 pub mod postgres;
 pub mod sqlite;
 mod sqlx_util;
+mod tls;
 
 // ---------------------------------------------------------------- interface
 
@@ -259,7 +261,7 @@ impl Connection {
     /// Runs one statement and collects at most `opts.limit` rows.
     pub async fn execute(&mut self, stmt: &split::Statement, opts: &ExecOptions) -> ResultSet {
         let dialect = self.dialect();
-        if dialect != Dialect::Postgres {
+        if !matches!(self, Connection::Postgres(_)) {
             return each_session!(self, s => execute_on(s, dialect, stmt, opts).await);
         }
         let (mut rs, notices) =
@@ -399,6 +401,12 @@ fn group_columns(pairs: impl IntoIterator<Item = (String, String)>) -> Vec<(Stri
 impl Database for Pool {
     fn dialect(&self) -> Dialect {
         Pool::dialect(self)
+    }
+    fn product(&self) -> &str {
+        match &self.kind {
+            Kind::Jdbc(p) => p.product(),
+            _ => "",
+        }
     }
     async fn acquire(&self) -> Result<crate::application::ports::Session> {
         Ok(Box::new(Pool::acquire(self).await?))

@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { focus } from '../../lib/focus';
+  import { untrack } from 'svelte';
   import { locale, tr } from '../../lib/i18n';
   import { app } from '../../state/app.svelte';
   import { rpc, isDemo } from '../../api';
   import type { ScriptInfo } from '../../api/generated/ScriptInfo';
+  import { git } from '../../state/git.svelte';
   import Icon from '../../components/Icon.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
 
@@ -16,11 +19,13 @@
 
   $effect(() => {
     void app.loadScripts();
+    const project = app.project;
+    untrack(() => void git.refresh(project).catch(() => {}));
     if (!isDemo) rpc('scriptsFolder', {}).then((f) => (folder = f), () => {});
   });
 
   const shown = $derived(
-    app.scripts.filter((s) => !filter || s.name.toLowerCase().includes(filter) || s.folder.toLowerCase().includes(filter)),
+    app.shownScripts.filter((s) => !filter || s.name.toLowerCase().includes(filter) || s.folder.toLowerCase().includes(filter)),
   );
   const favorites = $derived(shown.filter((s) => s.favorite));
   const groups = $derived.by(() => {
@@ -53,7 +58,7 @@
   }
 
   function newScript() {
-    const conn = app.activeConnId ?? app.connections[0]?.id;
+    const conn = app.activeConnId ?? app.mine[0]?.id;
     if (!conn) {
       app.dialog = { kind: 'connection', config: null };
       return;
@@ -92,8 +97,7 @@
   {@const c = connOf(s)}
   {#if renaming === s.path}
     <form class="rename" onsubmit={(e) => { e.preventDefault(); void commitRename(s); }}>
-      <!-- svelte-ignore a11y_autofocus -->
-      <input class="input sm" bind:value={renameText} autofocus onblur={() => void commitRename(s)} onkeydown={(e) => e.key === 'Escape' && (renaming = null)} aria-label={tr('Novo nome', 'New name')} />
+      <input class="input sm" bind:value={renameText} use:focus onblur={() => void commitRename(s)} onkeydown={(e) => e.key === 'Escape' && (renaming = null)} aria-label={tr('Novo nome', 'New name')} />
     </form>
   {:else}
     <div class="node" class:active={activePath === s.path} role="treeitem" aria-selected={activePath === s.path}>
@@ -118,11 +122,12 @@
 <div class="panel">
   <div class="bar">
     <button class="btn sm" onclick={newScript} title={tr('Novo editor SQL; vira script ao digitar', 'New SQL editor; becomes a script as you type')}><Icon name="plus" size={13} />{tr('Novo script', 'New script')}</button>
+    <button class="btn sm ghost" title={tr('Versões dos scripts, com o Git', 'Versions of the scripts, with Git')} onclick={() => app.openGit()}>{tr('Versões', 'Versions')}{#if git.status[app.project]?.files.length}<span class="n">{git.status[app.project]!.files.length}</span>{/if}</button>
     <button class="btn icon sm ghost" title={tr('Atualizar', 'Refresh')} aria-label={tr('Atualizar lista de scripts', 'Refresh script list')} onclick={() => app.loadScripts()}><Icon name="refresh" size={14} /></button>
   </div>
 
   <div class="list scroll-thin" role="tree">
-    {#if app.scripts.length === 0}
+    {#if app.shownScripts.length === 0}
       <div class="empty">
         <Icon name="script" size={22} />
         <p>{tr('Tudo o que você digita no editor SQL fica salvo aqui, numa pasta por conexão.', 'Everything you type in the SQL editor is saved here, in one folder per connection.')}</p>
@@ -168,6 +173,12 @@
   .bar .btn:first-child {
     flex: 1;
     justify-content: center;
+  }
+  .bar .n {
+    padding: 0 5px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    font: 11px var(--mono);
   }
   .list {
     flex: 1;

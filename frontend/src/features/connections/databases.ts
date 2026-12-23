@@ -64,13 +64,13 @@ const NATIVE: Choice[] = [
 ];
 
 const COLORS: Record<string, string> = {
-  oracle: '#e0563f', sqlserver: '#d3544f', db2: '#4fae72', snowflake: '#4fb9e6', bigquery: '#5d8ff0', redshift: '#5b7fd9', databricks: '#ef5f45', duckdb: '#e9d13b', h2: '#5f7de0', 'h2-server': '#5f7de0',
+  postgresql: '#5b8fd6', oracle: '#e0563f', sqlserver: '#d3544f', db2: '#4fae72', snowflake: '#4fb9e6', bigquery: '#5d8ff0', redshift: '#5b7fd9', databricks: '#ef5f45', duckdb: '#e9d13b', h2: '#5f7de0', 'h2-server': '#5f7de0',
   mongodb: '#57a85c', neo4j: '#4d95d8', elasticsearch: '#3fbdb0', opensearch: '#3d8fc4', firebird: '#ec7b32', hana: '#3f9ad8', teradata: '#ee7f3b', trino: '#d56fc0', presto: '#5a9ce0', hive: '#e4c33c', spark: '#ea7a35', trevo: '#5ccf8e', access: '#b8485a', csv: '#61b27a',
   spanner: '#5d8ff0', sybase: '#5a8bd0', vertica: '#8d99ad', yugabyte: '#ef7440', iris: '#4a90b8', exasol: '#62b45f', druid: '#46c1d9', pinot: '#d44f83',
 };
 const MAIN = ['oracle', 'sqlserver'];
 const WAREHOUSE = ['snowflake', 'bigquery', 'redshift', 'databricks', 'trino', 'presto', 'hive', 'spark', 'drill', 'pinot', 'druid', 'vertica', 'exasol', 'teradata', 'spanner', 'timestream', 'mongodb', 'elasticsearch', 'opensearch', 'neo4j', 'iotdb', 'tdengine'];
-const WORDS: Record<string, string> = { sqlserver: 'mssql microsoft azure synapse', oracle: 'ojdbc', hana: 'sap', db2: 'ibm', athena: 'aws', csv: 'planilha texto spreadsheet text', access: 'mdb accdb', duckdb: 'parquet' };
+const WORDS: Record<string, string> = { postgresql: 'pg gssapi sso active directory', sqlserver: 'mssql microsoft azure synapse', oracle: 'ojdbc', hana: 'sap', db2: 'ibm', athena: 'aws', csv: 'planilha texto spreadsheet text', access: 'mdb accdb', duckdb: 'parquet' };
 
 export const colorOf = (driver: string | undefined, dialect: Dialect) => COLORS[driver ?? ''] ?? NATIVE.find((c) => c.key === dialect)?.color ?? '#8691bd';
 
@@ -80,7 +80,7 @@ export function choices(list: DriverStatus[]): Choice[] {
     .map((d): Choice => ({
       key: `jdbc:${d.id}`,
       name: d.id === 'csv' ? tr('Arquivos CSV', 'CSV files') : d.name,
-      hint: d.installed ? tr('Driver pronto', 'Driver ready') : d.files.some((f) => f.path) ? tr('Faltam arquivos do driver', 'Driver files are missing') : tr('Driver baixado ao conectar', 'Driver downloaded when you connect'),
+      hint: d.id === 'postgresql' ? tr('Para entrar com a conta da empresa', 'To log in with the company account') : d.installed ? tr('Driver pronto', 'Driver ready') : d.files.some((f) => f.path) ? tr('Faltam arquivos do driver', 'Driver files are missing') : tr('Driver baixado ao conectar', 'Driver downloaded when you connect'),
       dialect: d.dialect,
       driver: d.id,
       port: d.port,

@@ -301,7 +301,7 @@ pub async fn schemas(src: &dyn Database, a: &CompareArg, dst: &dyn Database) -> 
                     }
                 }
                 let statements = if same_dialect {
-                    design::create(&create, dd)
+                    design::create(&create, dst.target())
                         .map(|p| p.all())
                         .unwrap_or_default()
                 } else {
@@ -330,7 +330,7 @@ pub async fn schemas(src: &dyn Database, a: &CompareArg, dst: &dyn Database) -> 
                     match design::alter(
                         rt,
                         &desired(&sd, &rd, &a.source_schema, &a.target_schema),
-                        dd,
+                        dst.target(),
                     ) {
                         Ok(p) => p.all(),
                         Err(e) => vec![format!("-- {e}")],

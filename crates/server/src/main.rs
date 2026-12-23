@@ -180,6 +180,14 @@ async fn main() {
         // CSV imports arrive in the request body.
         .layer(DefaultBodyLimit::max(256 << 20))
         .fallback_service(static_files)
+        // The same limits as the desktop window: nothing from other sites, except the maps.
+        .layer(axum::middleware::map_response(|mut r: Response| async move {
+            r.headers_mut().insert(
+                header::CONTENT_SECURITY_POLICY,
+                axum::http::HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self' data:; worker-src 'self' blob:; frame-ancestors 'none'"),
+            );
+            r
+        }))
         .with_state(app);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));

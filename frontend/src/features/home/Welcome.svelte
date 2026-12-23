@@ -5,15 +5,16 @@
   import { colorOf } from '../connections/databases';
   import { environmentOf } from '../connections/environments';
   import { dashboards } from '../../state/dashboards.svelte';
+  import Keys from '../../components/Keys.svelte';
   import Icon from '../../components/Icon.svelte';
 
   // The connections used last come first.
   const recent = $derived.by(() => {
     const last = new Map<string, number>();
     for (const h of app.history) if (!last.has(h.connId)) last.set(h.connId, h.at);
-    return [...app.connections].sort((a, b) => (last.get(b.id) ?? 0) - (last.get(a.id) ?? 0)).slice(0, 9);
+    return [...app.mine].sort((a, b) => (last.get(b.id) ?? 0) - (last.get(a.id) ?? 0)).slice(0, 9);
   });
-  const scripts = $derived([...app.scripts].sort((a, b) => Number(b.favorite) - Number(a.favorite)).slice(0, 6));
+  const scripts = $derived([...app.shownScripts].sort((a, b) => Number(b.favorite) - Number(a.favorite)).slice(0, 6));
   void app.loadScripts();
 
   async function open(id: string) {
@@ -24,7 +25,13 @@
 </script>
 
 <div class="home scroll-thin">
-  {#if !app.connections.length}
+  {#if !app.mine.length && app.project}
+    <section class="first">
+      <h1>{app.project}</h1>
+      <p>{tr('Este projeto ainda não tem conexões. Crie uma, ou traga outra com o botão direito em “Mover para o projeto”.', 'This project has no connections yet. Create one, or bring another with a right-click on “Move to project”.')}</p>
+      <div class="go"><button class="btn primary lg" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" />{tr('Nova conexão', 'New connection')}</button></div>
+    </section>
+  {:else if !app.connections.length}
     <section class="first">
       <h1>{tr('Conecte seu primeiro banco', 'Connect your first database')}</h1>
       <p>{tr('PostgreSQL, MySQL, SQLite e ClickHouse sem instalar nada. Oracle, SQL Server, DuckDB, Snowflake e outros 40 com o driver baixado na hora.', 'PostgreSQL, MySQL, SQLite and ClickHouse with nothing to install. Oracle, SQL Server, DuckDB, Snowflake and 40 others with the driver downloaded on the spot.')}</p>
@@ -52,10 +59,10 @@
         {/each}
       </div>
     </section>
-    {#if dashboards.list.length}
+    {#if dashboards.list.filter((x) => app.showsDashboard(x)).length}
       <section>
         <h2>{tr('Painéis', 'Dashboards')}</h2>
-        {#each dashboards.list as d (d.id)}<button class="line" onclick={() => app.openDashboard(d.id)}><Icon name="chart" size={14} /><span>{d.name}</span></button>{/each}
+        {#each dashboards.list.filter((x) => app.showsDashboard(x)) as d (d.id)}<button class="line" onclick={() => app.openDashboard(d.id)}><Icon name="chart" size={14} /><span>{d.name}</span></button>{/each}
       </section>
     {/if}
     {#if scripts.length}
@@ -68,9 +75,9 @@
     {/if}
   {/if}
   <div class="hints">
-    <span><kbd>Ctrl</kbd> <kbd>K</kbd> {tr('ir para tabela, script ou ação', 'go to a table, script or action')}</span>
-    <span><kbd>Ctrl</kbd> <kbd>T</kbd> {tr('novo editor', 'new editor')}</span>
-    <span><kbd>Ctrl</kbd> <kbd>H</kbd> {tr('histórico', 'history')}</span>
+    <span><Keys id="palette" /> {tr('ir para tabela, script ou ação', 'go to a table, script or action')}</span>
+    <span><Keys id="new_editor" /> {tr('novo editor', 'new editor')}</span>
+    <span><Keys id="history" /> {tr('histórico', 'history')}</span>
   </div>
 </div>
 

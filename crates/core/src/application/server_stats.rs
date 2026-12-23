@@ -7,6 +7,7 @@ use ts_rs::TS;
 
 use crate::application::ports::Database;
 use crate::application::rows::{rows, text};
+use crate::application::server_facts;
 use crate::domain::sql::split::Dialect;
 
 // ================================================================= server panel
@@ -55,7 +56,7 @@ pub fn num(v: Option<&Value>) -> Option<f64> {
     }
 }
 
-fn metric(key: &str, label: &str, value: f64, unit: &str, counter: bool) -> Metric {
+pub fn metric(key: &str, label: &str, value: f64, unit: &str, counter: bool) -> Metric {
     Metric {
         key: key.into(),
         label: label.into(),
@@ -524,6 +525,7 @@ pub async fn server_stats(pool: &dyn Database) -> Result<ServerStats> {
         Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
             let info = pool.server_info().await?;
             st.version = info.version;
+            server_facts::read(pool, &mut conn, &mut st).await;
         }
         Dialect::Sqlite => {
             let r = rows(

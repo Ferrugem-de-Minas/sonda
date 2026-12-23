@@ -73,7 +73,7 @@
         <li class:off={!!c.problem}>
           <label>
             <input type="checkbox" disabled={!!c.problem} checked={chosen.has(c.id)} onchange={() => toggle(c.id)} />
-            <span class="n">{#if c.folder}<i>{c.folder} / </i>{/if}{c.name}<small>{c.problem ?? `${c.database} · ${c.address}`}</small></span>
+            <span class="n">{#if c.project}<i>{c.project}: </i>{/if}{#if c.folder}<i>{c.folder} / </i>{/if}{c.name}<small>{c.problem ?? `${c.database} · ${c.address}`}</small></span>
             {#if c.hasPassword}<span title={tr('Tem senha salva', 'Has a saved password')}><Icon name="lock" size={13} /></span>{/if}
           </label>
         </li>

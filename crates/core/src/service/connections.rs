@@ -37,9 +37,14 @@ impl Service {
             .ssh
             .as_ref()
             .is_some_and(|s| filled(&s.password) || filled(&s.passphrase));
+        let has_proxy_secret = c.proxy.as_ref().is_some_and(|p| filled(&p.password));
         SavedConnection {
             config: ConnectionConfig {
                 password: None,
+                proxy: c.proxy.clone().map(|p| ProxyConfig {
+                    password: None,
+                    ..p
+                }),
                 ssh: c.ssh.clone().map(|s| SshConfig {
                     password: None,
                     passphrase: None,
@@ -58,16 +63,16 @@ impl Service {
             },
             has_password,
             has_ssh_secret,
+            has_proxy_secret,
         }
     }
 
-    /// Fills in the SSH secrets saved or typed earlier when these are empty.
+    /// Fills in the SSH and proxy secrets saved or typed earlier when these are empty.
     pub(super) fn fill_ssh_secrets(
         &self,
         cfg: &mut ConnectionConfig,
         saved: Option<&ConnectionConfig>,
     ) {
-        let Some(ssh) = cfg.ssh.as_mut() else { return };
         let typed = self
             .typed_ssh
             .lock()
@@ -75,8 +80,13 @@ impl Service {
             .get(&cfg.id)
             .cloned()
             .unwrap_or_default();
-        let saved = saved.and_then(|c| c.ssh.clone()).unwrap_or_default();
         let empty = |p: &Option<String>| p.as_deref().unwrap_or("").is_empty();
+        if let Some(proxy) = cfg.proxy.as_mut().filter(|p| empty(&p.password)) {
+            let saved = saved.and_then(|c| c.proxy.as_ref()?.password.clone());
+            proxy.password = saved.filter(|p| !p.is_empty()).or(typed.proxy);
+        }
+        let Some(ssh) = cfg.ssh.as_mut() else { return };
+        let saved = saved.and_then(|c| c.ssh.clone()).unwrap_or_default();
         if empty(&ssh.password) {
             ssh.password = saved.password.filter(|p| !p.is_empty()).or(typed.password);
         }
@@ -129,20 +139,34 @@ impl Service {
         }
         let tunnel = self.tunnel(cfg).await?;
         let pool = match &tunnel {
-            Some(t) => db::connect(&tunnel::through(cfg, t.local_port)).await?,
+            Some(t) => {
+                if cfg.ssl_mode.as_deref() == Some("verify-full") {
+                    return Err(anyhow!(
+                        "{}",
+                        crate::trf!(
+                            "Por um túnel ou proxy, o nome no certificado não pode ser conferido. Escolha \"Exigir e verificar a autoridade\" no SSL.",
+                            "Through a tunnel or proxy, the name in the certificate can't be checked. Choose \"Require and verify the authority\" under SSL."
+                        )
+                    ));
+                }
+                db::connect(&tunnel::through(cfg, t.local_port)).await?
+            }
             None => db::connect(cfg).await?,
         };
         Ok((pool, tunnel.into_iter().collect()))
     }
 
-    /// Opens the SSH tunnel of a connection that has one.
+    /// Opens the SSH tunnel or the proxy of a connection that has one.
     pub(super) async fn tunnel(&self, cfg: &ConnectionConfig) -> Result<Option<tunnel::Tunnel>> {
         let ssh = cfg
             .ssh
             .as_ref()
             .filter(|s| !s.host.trim().is_empty() && cfg.driver != Dialect::Sqlite);
         let Some(ssh) = ssh else {
-            return Ok(None);
+            return match cfg.active_proxy() {
+                Some(p) => Ok(Some(tunnel::open_proxy(p, cfg).await?)),
+                None => Ok(None),
+            };
         };
         let tunnel = tunnel::open(ssh, cfg).await?;
         let unknown = |k: &Option<String>| k.as_deref().unwrap_or("").is_empty();
@@ -169,7 +193,12 @@ impl Service {
         let drivers = self.drivers.all()?;
         let mut out: Vec<FoundConnection> = vec![];
         for w in crate::infrastructure::dbeaver::workspaces(folder)? {
-            for f in crate::domain::dbeaver::read(&w.sources, w.credentials.as_ref(), &drivers)? {
+            for mut f in crate::domain::dbeaver::read(&w.sources, w.credentials.as_ref(), &drivers)?
+            {
+                f.project = w.project.clone();
+                if let Some(cfg) = f.config.as_mut() {
+                    cfg.project = w.project.clone();
+                }
                 if !out.iter().any(|o| o.id == f.id) {
                     out.push(f);
                 }
@@ -189,6 +218,9 @@ impl Service {
                 if let Some(ssh) = cfg.ssh.as_mut() {
                     ssh.password = None;
                     ssh.passphrase = None;
+                }
+                if let Some(proxy) = cfg.proxy.as_mut() {
+                    proxy.password = None;
                 }
                 if let Some(jdbc) = cfg.jdbc.as_mut() {
                     jdbc.properties
@@ -346,10 +378,14 @@ impl Service {
                     .unwrap()
                     .insert(cfg.id.clone(), secrets);
             }
-            if let Some(ssh) = cfg.ssh.as_mut() {
+            if cfg.ssh.is_some() || cfg.proxy.is_some() {
+                let ssh = cfg.ssh.as_mut();
+                let (password, passphrase) =
+                    ssh.map_or((None, None), |s| (s.password.take(), s.passphrase.take()));
                 let secrets = SshSecrets {
-                    password: ssh.password.take(),
-                    passphrase: ssh.passphrase.take(),
+                    password,
+                    passphrase,
+                    proxy: cfg.proxy.as_mut().and_then(|p| p.password.take()),
                 };
                 self.typed_ssh
                     .lock()

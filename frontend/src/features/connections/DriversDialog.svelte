@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focus } from '../../lib/focus';
   import { tr } from '../../lib/i18n';
   import { isTauri, rpc } from '../../api';
   import type { Dialect } from '../../api/types';
@@ -159,8 +160,7 @@
         void save(true);
       }}
     >
-      <!-- svelte-ignore a11y_autofocus -->
-      <label class="full"><span>{tr('Nome', 'Name')}</span><input class="input" autofocus bind:value={form.name} required placeholder={tr('Banco da empresa', 'Company database')} /></label>
+      <label class="full"><span>{tr('Nome', 'Name')}</span><input class="input" use:focus bind:value={form.name} required placeholder={tr('Banco da empresa', 'Company database')} /></label>
       <div class="full files">
         <span class="lbl">{tr('Arquivos do driver', 'Driver files')}</span>
         {#each form.files as f, i (i)}

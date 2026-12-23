@@ -11,7 +11,11 @@ id: string, name: string,
 /**
  * The database, as DBeaver calls it.
  */
-database: string, address: string, folder: string, hasPassword: boolean, 
+database: string, address: string, 
+/**
+ * The project it is in, except DBeaver's first one.
+ */
+project: string, folder: string, hasPassword: boolean, 
 /**
  * Why it can't be brought.
  */

@@ -2,7 +2,9 @@
 import type { Dialect } from "./Dialect";
 import type { Environment } from "./Environment";
 import type { JdbcConfig } from "./JdbcConfig";
+import type { ProxyConfig } from "./ProxyConfig";
 import type { SshConfig } from "./SshConfig";
+import type { SslFiles } from "./SslFiles";
 
 /**
  * A saved connection as the connection list shows it: the password is
@@ -12,7 +14,7 @@ export type SavedConnection = { hasPassword: boolean,
 /**
  * An SSH password or key passphrase is saved.
  */
-hasSshSecret: boolean, id: string, name: string, 
+hasSshSecret: boolean, hasProxySecret: boolean, id: string, name: string, 
 /**
  * Older files may hold `null` here, which meant PostgreSQL;
  * [`ConnectionConfig::parse_saved`] reads those.
@@ -31,6 +33,14 @@ noPassword?: boolean,
  * disable | prefer | require | verify-ca | verify-full
  */
 sslMode: string | null, 
+/**
+ * Certificates of its own for SSL.
+ */
+ssl?: SslFiles | null, 
+/**
+ * Go out through a SOCKS or HTTP proxy.
+ */
+proxy?: ProxyConfig | null, 
 /**
  * SQLite file path.
  */
@@ -51,6 +61,10 @@ ssh: SshConfig | null,
  * Set when the database is reached through a JDBC driver.
  */
 jdbc?: JdbcConfig | null, 
+/**
+ * The project it belongs to; empty is none.
+ */
+project?: string, 
 /**
  * Folder of the connection list; `/` separates the levels.
  */

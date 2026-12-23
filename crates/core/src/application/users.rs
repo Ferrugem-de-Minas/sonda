@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::application::accounts;
 use crate::application::backup::{split_top, yes};
 use crate::application::ports::Database;
 use crate::application::rows::{rows, text};
@@ -56,7 +57,7 @@ pub struct Privilege {
 }
 
 /// Accounts are managed in SQL in the databases reached through JDBC.
-fn unsupported() -> anyhow::Error {
+pub fn unsupported() -> anyhow::Error {
     anyhow!(
         "{}",
         crate::trf!(
@@ -271,7 +272,7 @@ pub async fn users(pool: &dyn Database) -> Result<UserList> {
             }
         }
         Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
-            return Err(unsupported())
+            return accounts::users(pool).await
         }
         Dialect::Sqlite => {
             out.note = Some(
@@ -427,7 +428,7 @@ pub async fn privileges(
         }
         Dialect::Sqlite => {}
         Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
-            return Err(unsupported())
+            return accounts::privileges(pool, name).await
         }
     }
     Ok(out)
@@ -510,6 +511,10 @@ pub enum UserChange {
         name: String,
         #[serde(default)]
         host: Option<String>,
+        /// It is a role; some databases drop them with other words.
+        #[serde(default)]
+        #[ts(optional)]
+        role: Option<bool>,
     },
     Grant {
         name: String,
@@ -536,6 +541,9 @@ pub enum UserChange {
     },
 }
 
+/// What is shown in the place of a password.
+pub const HIDDEN: &str = "'••••••'";
+
 /// The statements for a change, and the same ones with the password hidden.
 pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>)> {
     let ident = |s: &str| quote_ident(s, d);
@@ -548,7 +556,6 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
         _ => ident(name),
     };
     let pw = |p: &str| string_literal(p, d);
-    const HIDDEN: &str = "'••••••'";
     let need_name = |n: &str| {
         if n.trim().is_empty() {
             Err(anyhow!(
@@ -690,7 +697,7 @@ pub fn user_plan(c: &UserChange, d: Dialect) -> Result<(Vec<String>, Vec<String>
             real.push(r);
             shown.push(s);
         }
-        UserChange::Drop { name, host } => {
+        UserChange::Drop { name, host, .. } => {
             need_name(name)?;
             let w = who(name, host);
             let s = match d {
@@ -830,7 +837,10 @@ pub async fn change_user(
     c: &UserChange,
     dry_run: bool,
 ) -> Result<UserChangeResult> {
-    let (real, shown) = user_plan(c, pool.dialect())?;
+    let (real, shown) = match accounts::of(pool) {
+        Some(_) => accounts::plan(c, pool)?,
+        None => user_plan(c, pool.dialect())?,
+    };
     if !dry_run {
         let mut conn = pool.acquire().await?;
         for (i, s) in real.iter().enumerate() {

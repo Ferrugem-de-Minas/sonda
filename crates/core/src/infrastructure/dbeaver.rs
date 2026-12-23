@@ -56,6 +56,8 @@ fn folders(at: &Path) -> Vec<PathBuf> {
 /// `data-sources.json` and the passwords beside it.
 pub struct Workspace {
     pub folder: String,
+    /// Its name, unless it is the project that DBeaver creates by itself.
+    pub project: String,
     pub sources: String,
     pub credentials: Option<Value>,
 }
@@ -96,6 +98,12 @@ pub fn workspaces(given: Option<&str>) -> Result<Vec<Workspace>> {
                 credentials: std::fs::read(place.join("credentials-config.json"))
                     .ok()
                     .and_then(|b| open(&b)),
+                project: place
+                    .parent()
+                    .and_then(Path::file_name)
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|n| place.ends_with(".dbeaver") && n != "General")
+                    .unwrap_or_default(),
                 folder: place.display().to_string(),
             })
         })

@@ -1,5 +1,8 @@
 // In-browser stand-in for the backend, used by the published prototype.
 // It holds a small sample store and understands simple SELECTs on its tables.
+import type { GitCommit } from './generated/GitCommit';
+import type { GitStatus } from './generated/GitStatus';
+import { tr } from '../lib/i18n';
 import type { Cell, ColumnInfo, ConstraintMeta, IndexMeta, ObjectInfo, ResultSet, TableDetails, ValueKind } from './types';
 
 type Table = { schema: string; name: string; kind: string; comment: string | null; cols: [string, string, ValueKind][]; rows: Cell[][]; pk: string[] };
@@ -300,6 +303,18 @@ function demoAnswer(prompt: string, sqlOnly: boolean) {
     },
   ];
 }
+
+const demoGit: GitStatus = {
+  version: '2.47.0', folder: '', branch: 'main', hasCommits: true, upstream: 'origin/main', ahead: 1, behind: 2, remote: 'git@example.com:loja/scripts.git', author: 'Ana <ana@example.com>',
+  files: [
+    { path: 'Loja demo/Vendas por status.sql', change: 'changed', oldPath: null },
+    { path: 'Loja demo/Clientes sem pedido.sql', change: 'added', oldPath: null },
+  ],
+};
+const demoLog: GitCommit[] = [
+  { id: 'c3f1a2', message: 'Vendas por status', author: 'Ana', at: Date.now() - 7.2e6, files: ['Loja demo/Vendas por status.sql'] },
+  { id: 'a81b09', message: 'Primeiros scripts', author: 'Ana', at: Date.now() - 1.9e8, files: ['Loja demo/Estoque baixo.sql', 'Loja demo/Vendas por status.sql'] },
+];
 
 export async function demoRpc(method: string, p: Record<string, any>): Promise<unknown> {
   switch (method) {
@@ -637,6 +652,43 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
       t?.runs.unshift(run);
       return run;
     }
+    case 'nativeTools':
+      return { program: 'pg_dump', dump: null, restore: null, script: null, serverNewer: null };
+    case 'nativeProgress':
+      return null;
+    case 'gitStatus':
+      return structuredClone(demoGit);
+    case 'gitBranches':
+      return ['main', 'relatorios'];
+    case 'gitLog':
+      return demoLog.slice(0, p.limit);
+    case 'gitDiff': {
+      const now = "SELECT status, count(*) AS pedidos, sum(total) AS valor\nFROM loja.pedidos\nWHERE criado_em >= now() - interval '30 days'\nGROUP BY status\nORDER BY valor DESC;\n";
+      const before = 'SELECT status, count(*) AS pedidos\nFROM loja.pedidos\nGROUP BY status\nORDER BY pedidos DESC;\n';
+      return p.commit ? { before: '', after: before } : { before, after: now };
+    }
+    case 'gitCommit':
+      demoLog.unshift({ id: `demo${Date.now()}`, message: p.message, author: 'Ana', at: Date.now(), files: [...p.paths] });
+      demoGit.files = demoGit.files.filter((f) => !p.paths.includes(f.path));
+      demoGit.ahead++;
+      return null;
+    case 'gitDiscard':
+      demoGit.files = demoGit.files.filter((f) => !p.paths.includes(f.path));
+      return null;
+    case 'gitSync':
+      if (p.what === 'push') demoGit.ahead = 0;
+      if (p.what === 'pull') demoGit.behind = 0;
+      return null;
+    case 'gitSwitch':
+      demoGit.branch = p.name;
+      return null;
+    case 'gitStart':
+    case 'gitSetup':
+      return null;
+    case 'listExtensions':
+      return [];
+    case 'installExtension':
+      throw new Error(tr('A demonstração não instala extensões.', "The demo doesn't install extensions."));
     case 'secretStorage':
       return { keychain: true, problem: null };
     case 'searchNames': {

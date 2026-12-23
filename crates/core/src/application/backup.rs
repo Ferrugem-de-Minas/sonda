@@ -418,6 +418,12 @@ pub async fn dump<W: Write + Send>(
     }
     let order = by_dependency(&tables);
     let mut conn = pool.acquire().await?;
+    if d == Dialect::Postgres {
+        // A row policy would quietly leave rows out; this way the server
+        // refuses to read the table, and the copy says so.
+        conn.run_simple("SET row_security = off").await?;
+        conn.close_on_drop();
+    }
 
     // PostgreSQL partitions are loaded through their parent.
     let mut partitions: BTreeMap<String, (String, String)> = BTreeMap::new();
@@ -537,6 +543,37 @@ pub async fn dump<W: Write + Send>(
 
     // ---- what the tables need first (PostgreSQL)
     let mut sequences: Vec<(String, Option<i64>)> = vec![];
+    // ---- drop, in reverse order; first, because a table takes its
+    // sequences with it
+    if o.drop && o.structure {
+        writeln!(
+            w,
+            "{}",
+            crate::trf!(
+                "-- Apaga o que já existir com esses nomes.",
+                "-- Drops whatever already exists with these names."
+            )
+        )?;
+        for (name, kind) in code_objects.iter().rev() {
+            let kw = match kind.as_str() {
+                "view" => "VIEW",
+                "matview" if d == Dialect::Postgres => "MATERIALIZED VIEW",
+                "matview" if d == Dialect::Oracle => "MATERIALIZED VIEW",
+                "matview" => "VIEW",
+                _ => continue,
+            };
+            writeln!(w, "{}", drop_if_exists(kw, &target(schema, name, d), d))?;
+        }
+        for &i in order.iter().rev() {
+            if partitions.contains_key(&tables[i].name) {
+                continue;
+            }
+            let name = target(schema, &tables[i].name, d);
+            writeln!(w, "{}", drop_if_exists("TABLE", &name, d))?;
+        }
+        writeln!(w)?;
+    }
+
     if d == Dialect::Postgres && o.structure {
         let ext = rows(
             &mut conn,
@@ -569,15 +606,19 @@ pub async fn dump<W: Write + Send>(
                    CASE t.typtype
                      WHEN 'e' THEN (SELECT string_agg(quote_literal(e.enumlabel), ', ' ORDER BY e.enumsortorder)
                                     FROM pg_catalog.pg_enum e WHERE e.enumtypid = t.oid)
+                     WHEN 'c' THEN (SELECT string_agg(quote_ident(a.attname) || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ', ' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = t.typrelid AND a.attnum > 0 AND NOT a.attisdropped)
                      ELSE pg_catalog.format_type(t.typbasetype, t.typtypmod)
                        || COALESCE(' DEFAULT ' || t.typdefault, '')
                        || CASE WHEN t.typnotnull THEN ' NOT NULL' ELSE '' END
                        || COALESCE((SELECT ' ' || string_agg(pg_catalog.pg_get_constraintdef(c.oid), ' ')
-                                    FROM pg_catalog.pg_constraint c WHERE c.contypid = t.oid), '')
+                                    FROM pg_catalog.pg_constraint c WHERE c.contypid = t.oid AND c.contype = 'c'), '')
                    END
                  FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-                 WHERE n.nspname = {lit} AND t.typtype IN ('e', 'd')
-                 ORDER BY t.typtype DESC, t.typname"
+                 LEFT JOIN pg_catalog.pg_class k ON k.oid = t.typrelid
+                 WHERE n.nspname = {lit} AND (t.typtype IN ('e', 'd') OR (t.typtype = 'c' AND k.relkind = 'c'))
+                   AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend dep WHERE dep.objid = t.oid AND dep.deptype = 'e')
+                 ORDER BY t.typtype DESC, t.oid"
             ),
         )
         .await;
@@ -592,10 +633,11 @@ pub async fn dump<W: Write + Send>(
                 if o.drop {
                     writeln!(w, "DROP TYPE IF EXISTS {name} CASCADE;")?;
                 }
-                let body = if text(r.get(1)) == "e" {
-                    format!("CREATE TYPE {name} AS ENUM ({})", text(r.get(2)))
-                } else {
-                    format!("CREATE DOMAIN {name} AS {}", text(r.get(2)))
+                let made = text(r.get(2));
+                let body = match text(r.get(1)).as_str() {
+                    "e" => format!("CREATE TYPE {name} AS ENUM ({made})"),
+                    "c" => format!("CREATE TYPE {name} AS ({made})"),
+                    _ => format!("CREATE DOMAIN {name} AS {made}"),
                 };
                 // Loading twice must not stop at a type that is already there.
                 writeln!(
@@ -741,36 +783,6 @@ pub async fn dump<W: Write + Send>(
             writeln!(w)?;
             sum.other += 1;
         }
-    }
-
-    // ---- drop, in reverse order
-    if o.drop && o.structure {
-        writeln!(
-            w,
-            "{}",
-            crate::trf!(
-                "-- Apaga o que já existir com esses nomes.",
-                "-- Drops whatever already exists with these names."
-            )
-        )?;
-        for (name, kind, _) in code_ddl.iter().rev() {
-            let kw = match kind.as_str() {
-                "view" => "VIEW",
-                "matview" if d == Dialect::Postgres => "MATERIALIZED VIEW",
-                "matview" if d == Dialect::Oracle => "MATERIALIZED VIEW",
-                "matview" => "VIEW",
-                _ => continue,
-            };
-            writeln!(w, "{}", drop_if_exists(kw, &target(schema, name, d), d))?;
-        }
-        for &i in order.iter().rev() {
-            if partitions.contains_key(&tables[i].name) {
-                continue;
-            }
-            let name = target(schema, &tables[i].name, d);
-            writeln!(w, "{}", drop_if_exists("TABLE", &name, d))?;
-        }
-        writeln!(w)?;
     }
 
     // ---- tables
@@ -1050,6 +1062,9 @@ pub async fn dump<W: Write + Send>(
             }
         }
     }
+    if d == Dialect::Postgres && o.structure {
+        write_policies(&mut conn, schema, &tables, &mut w, &mut sum).await?;
+    }
     if !triggers.is_empty() {
         writeln!(
             w,
@@ -1241,6 +1256,85 @@ pub struct DumpArg {
     pub id: String,
     #[serde(flatten)]
     pub options: crate::application::backup::DumpOptions,
+}
+
+/// Row security comes after the data, or the policies would stop it.
+async fn write_policies<W: Write + Send>(
+    conn: &mut crate::application::ports::Session,
+    schema: &str,
+    tables: &[TableDetails],
+    w: &mut W,
+    sum: &mut DumpSummary,
+) -> Result<()> {
+    let d = Dialect::Postgres;
+    let names: Vec<String> = tables.iter().map(|t| string_literal(&t.name, d)).collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let list = names.join(", ");
+    let owner = string_literal(schema, d);
+    let mut out = vec![];
+    for r in rows(
+        conn,
+        &format!(
+            "SELECT c.relname::text, c.relrowsecurity, c.relforcerowsecurity
+             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = {owner} AND c.relname IN ({list}) AND (c.relrowsecurity OR c.relforcerowsecurity)
+             ORDER BY 1"
+        ),
+    )
+    .await
+    {
+        let table = qualified(schema, &text(r.first()), d);
+        for (i, word) in [(1, "ENABLE"), (2, "FORCE")] {
+            if r.get(i).and_then(Value::as_bool) == Some(true) {
+                out.push(format!("ALTER TABLE {table} {word} ROW LEVEL SECURITY;"));
+            }
+        }
+    }
+    for r in rows(
+        conn,
+        &format!(
+            "SELECT tablename::text, policyname::text, permissive, cmd, qual, with_check,
+                    (SELECT string_agg(CASE x WHEN 'public' THEN 'PUBLIC' ELSE quote_ident(x) END, ', ') FROM unnest(roles) x)
+             FROM pg_catalog.pg_policies WHERE schemaname = {owner} AND tablename IN ({list}) ORDER BY 1, 2"
+        ),
+    )
+    .await
+    {
+        let mut sql = format!(
+            "CREATE POLICY {} ON {} AS {} FOR {} TO {}",
+            q(&text(r.get(1)), d),
+            qualified(schema, &text(r.first()), d),
+            text(r.get(2)),
+            text(r.get(3)),
+            text(r.get(6)),
+        );
+        for (i, word) in [(4, "USING"), (5, "WITH CHECK")] {
+            let rule = text(r.get(i));
+            if !rule.is_empty() {
+                sql.push_str(&format!(" {word} ({rule})"));
+            }
+        }
+        out.push(format!("{sql};"));
+    }
+    if out.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        w,
+        "{}",
+        crate::trf!(
+            "-- Segurança por linha. Os papéis citados precisam existir.",
+            "-- Row security. The roles named must exist."
+        )
+    )?;
+    for sql in &out {
+        writeln!(w, "{sql}")?;
+        sum.other += 1;
+    }
+    writeln!(w)?;
+    Ok(())
 }
 
 #[cfg(test)]

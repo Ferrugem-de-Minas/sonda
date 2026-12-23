@@ -217,6 +217,29 @@ pub fn fill_url(format: &str, cfg: &ConnectionConfig) -> String {
     out
 }
 
+/// What each driver needs to hear to log in with Kerberos. PostgreSQL and
+/// those that came from it find out from the server.
+pub fn kerberos_properties(class: &str) -> &'static [(&'static str, &'static str)] {
+    match class {
+        "com.microsoft.sqlserver.jdbc.SQLServerDriver" => &[
+            ("integratedSecurity", "true"),
+            ("authenticationScheme", "JavaKerberos"),
+        ],
+        "oracle.jdbc.OracleDriver" => &[
+            ("oracle.net.authentication_services", "(KERBEROS5)"),
+            ("oracle.net.kerberos5_mutual_authentication", "true"),
+        ],
+        "com.ibm.db2.jcc.DB2Driver" => &[("securityMechanism", "11")],
+        "org.apache.hive.jdbc.HiveDriver" | "org.apache.kyuubi.jdbc.KyuubiHiveDriver" => {
+            &[("auth", "KERBEROS")]
+        }
+        "io.trino.jdbc.TrinoDriver" | "com.facebook.presto.jdbc.PrestoDriver" => {
+            &[("SSL", "true"), ("KerberosRemoteServiceName", "HTTP")]
+        }
+        _ => &[],
+    }
+}
+
 /// Whether a property's value should be kept with the passwords.
 pub fn secret_property(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
@@ -279,15 +302,25 @@ pub fn trevo_url(cfg: &ConnectionConfig) -> Option<String> {
         host.to_string()
     };
     let database = cfg.database.trim();
+    let certificates = |names: [&str; 3]| -> String {
+        let f = cfg.ssl.clone().unwrap_or_default();
+        names
+            .iter()
+            .zip([f.ca, f.cert, f.key])
+            .filter(|(_, path)| !path.trim().is_empty())
+            .map(|(name, path)| format!("&{name}={}", escape(path.trim())))
+            .collect()
+    };
     Some(match cfg.driver {
         Dialect::Postgres => format!(
-            "postgres://{account}{host}:{}/{}?sslmode={mode}",
+            "postgres://{account}{host}:{}/{}?sslmode={mode}{}",
             port(5432),
             escape(if database.is_empty() {
                 "postgres"
             } else {
                 database
-            })
+            }),
+            certificates(["sslrootcert", "sslcert", "sslkey"])
         ),
         Dialect::Mysql => {
             let mode = match mode {
@@ -298,9 +331,10 @@ pub fn trevo_url(cfg: &ConnectionConfig) -> Option<String> {
                 _ => "PREFERRED",
             };
             format!(
-                "mysql://{account}{host}:{}/{}?ssl-mode={mode}",
+                "mysql://{account}{host}:{}/{}?ssl-mode={mode}{}",
                 port(3306),
-                escape(database)
+                escape(database),
+                certificates(["ssl-ca", "ssl-cert", "ssl-key"])
             )
         }
         Dialect::Clickhouse => {
@@ -363,7 +397,7 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), count);
         for d in &list {
-            assert!(d.dialect.over_jdbc(), "{}", d.id);
+            assert!(d.dialect.over_jdbc() || d.id == "postgresql", "{}", d.id);
             assert!(d.url.starts_with("jdbc:"), "{}", d.id);
             assert!(!d.class.is_empty() && !d.files.is_empty(), "{}", d.id);
             for f in &d.files {

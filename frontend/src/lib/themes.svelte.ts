@@ -11,7 +11,7 @@ export interface Theme {
   vars: Record<string, string>;
 }
 
-type Base = {
+export type Base = {
   bg: string;
   panel: string;
   panel2: string;
@@ -37,7 +37,7 @@ function hexA(hex: string, a: number) {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }
 
-function make(b: Base, scheme: 'dark' | 'light'): Record<string, string> {
+export function make(b: Base, scheme: 'dark' | 'light'): Record<string, string> {
   const dark = scheme === 'dark';
   return {
     '--bg': b.bg,
@@ -143,10 +143,14 @@ export const THEMES: Theme[] = [
   },
 ];
 
+/** Themes that extensions bring. */
+export const added = $state<{ list: Theme[] }>({ list: [] });
+export const allThemes = () => [...THEMES, ...added.list];
+
 export const DEFAULT_THEME = 'noite';
 
 export function themeById(id: string): Theme {
-  return THEMES.find((t) => t.id === id) ?? THEMES[0];
+  return allThemes().find((t) => t.id === id) ?? THEMES[0];
 }
 
 /** The colours shown in a theme's sample card. */

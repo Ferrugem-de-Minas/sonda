@@ -205,6 +205,11 @@ kbd {
   outline: none;
   transition: border-color 0.12s, box-shadow 0.12s;
 }
+textarea.input {
+  height: auto;
+  min-height: 32px;
+  padding: 7px 10px;
+}
 .input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);

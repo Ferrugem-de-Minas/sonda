@@ -43,6 +43,74 @@ LEFT JOIN sys.dm_exec_connections c ON c.session_id = s.session_id
 OUTER APPLY sys.dm_exec_sql_text(COALESCE(r.sql_handle, c.most_recent_sql_handle)) q
 WHERE s.is_user_process = 1 AND s.session_id <> @@SPID
 ORDER BY CASE WHEN r.session_id IS NULL THEN 1 ELSE 0 END, s.last_request_start_time DESC`,
+  sybase: `SELECT p.spid AS id, SUSER_NAME(p.suid) AS usuario, DB_NAME(p.dbid) AS banco, p.program_name AS aplicacao, p.hostname AS cliente,
+  CASE WHEN p.cmd = 'AWAITING COMMAND' THEN CASE WHEN p.tran_name <> '' THEN 'idle in transaction' ELSE 'idle' END ELSE 'active' END AS estado,
+  CASE WHEN p.blocked > 0 THEN 'lock' END AS espera, p.time_blocked AS segundos, NULL AS transacao, p.cmd AS consulta
+FROM master..sysprocesses p WHERE p.suid > 0 AND p.spid <> @@spid`,
+  dameng: `SELECT SESS_ID AS id, USER_NAME AS usuario, CURR_SCH AS banco, APPNAME AS aplicacao, CLNT_IP AS cliente,
+  CASE STATE WHEN 'ACTIVE' THEN 'active' ELSE 'idle' END AS estado, NULL AS espera,
+  DATEDIFF(SECOND, LAST_RECV_TIME, SYSDATE) AS segundos, NULL AS transacao, SQL_TEXT AS consulta
+FROM V$SESSIONS WHERE SESS_ID <> SESSID() ORDER BY STATE`,
+  h2: `SELECT session_id AS id, user_name AS usuario, NULL AS banco, client_info AS aplicacao, client_addr AS cliente,
+  CASE WHEN executing_statement IS NOT NULL THEN 'active' WHEN contains_uncommitted THEN 'idle in transaction' ELSE 'idle' END AS estado,
+  CASE WHEN blocker_id IS NOT NULL THEN 'lock: ' || blocker_id END AS espera,
+  DATEDIFF('SECOND', COALESCE(executing_statement_start, sleep_since, session_start), CURRENT_TIMESTAMP) AS segundos, NULL AS transacao, executing_statement AS consulta
+FROM information_schema.sessions WHERE session_id <> SESSION_ID() ORDER BY executing_statement IS NULL, session_id`,
+  hsqldb: `SELECT session_id AS id, user_name AS usuario, schema AS banco, CAST(NULL AS VARCHAR(10)) AS aplicacao, CAST(NULL AS VARCHAR(10)) AS cliente,
+  CASE WHEN current_statement <> '' THEN 'active' WHEN transaction THEN 'idle in transaction' ELSE 'idle' END AS estado,
+  this_waiting_for AS espera, CAST(NULL AS INTEGER) AS segundos, CAST(NULL AS INTEGER) AS transacao, current_statement AS consulta
+FROM information_schema.system_sessions WHERE session_id <> SESSION_ID() ORDER BY session_id`,
+  firebird: `SELECT a.mon$attachment_id AS id, TRIM(a.mon$user) AS usuario, NULL AS banco, a.mon$remote_process AS aplicacao, a.mon$remote_address AS cliente,
+  CASE WHEN a.mon$state = 1 THEN 'active' ELSE 'idle' END AS estado, NULL AS espera,
+  DATEDIFF(SECOND FROM COALESCE(s.mon$timestamp, a.mon$timestamp) TO CURRENT_TIMESTAMP) AS segundos,
+  (SELECT MAX(DATEDIFF(SECOND FROM t.mon$timestamp TO CURRENT_TIMESTAMP)) FROM mon$transactions t WHERE t.mon$attachment_id = a.mon$attachment_id AND t.mon$state = 1) AS transacao,
+  s.mon$sql_text AS consulta
+FROM mon$attachments a
+LEFT JOIN mon$statements s ON s.mon$attachment_id = a.mon$attachment_id AND s.mon$state = 1
+WHERE a.mon$system_flag = 0 AND a.mon$attachment_id <> CURRENT_CONNECTION
+ORDER BY a.mon$state DESC`,
+  db2: `SELECT c.application_handle AS id, c.session_auth_id AS usuario, CURRENT SERVER AS banco, c.application_name AS aplicacao, c.client_ipaddr AS cliente,
+  CASE c.workload_occurrence_state WHEN 'UOWEXEC' THEN 'active' WHEN 'UOWWAIT' THEN 'idle in transaction' ELSE 'idle' END AS estado,
+  CASE WHEN c.num_locks_waiting > 0 THEN 'lock' END AS espera, a.elapsed_time_sec AS segundos,
+  CASE WHEN c.uow_start_time IS NOT NULL AND c.uow_stop_time IS NULL THEN TIMESTAMPDIFF(2, CHAR(CURRENT TIMESTAMP - c.uow_start_time)) END AS transacao, a.stmt_text AS consulta
+FROM TABLE(MON_GET_CONNECTION(CAST(NULL AS BIGINT), -1)) c
+LEFT JOIN sysibmadm.mon_current_sql a ON a.application_handle = c.application_handle
+WHERE c.application_handle <> MON_GET_APPLICATION_HANDLE()`,
+  informix: `SELECT s.sid AS id, s.username AS usuario, '' AS banco, s.progname AS aplicacao, s.hostname AS cliente,
+  CASE WHEN q.sqs_statement IS NOT NULL THEN 'active' ELSE 'idle' END AS estado, '' AS espera,
+  CAST(CURRENT YEAR TO SECOND - DBINFO('utc_to_datetime', s.connected) AS INTERVAL SECOND(9) TO SECOND)::CHAR(20)::INT AS segundos, NULL::INT AS transacao, q.sqs_statement AS consulta
+FROM sysmaster:syssessions s LEFT JOIN sysmaster:syssqlstat q ON q.sqs_sessionid = s.sid
+WHERE s.sid <> DBINFO('sessionid')`,
+  hana: `SELECT c.connection_id AS id, c.user_name AS usuario, c.current_schema_name AS banco, a.value AS aplicacao, c.client_host AS cliente,
+  CASE c.connection_status WHEN 'RUNNING' THEN 'active' ELSE 'idle' END AS estado,
+  CASE WHEN EXISTS (SELECT 1 FROM m_blocked_transactions b WHERE b.blocked_connection_id = c.connection_id) THEN 'lock' END AS espera,
+  SECONDS_BETWEEN(COALESCE(s.last_executed_time, c.start_time), CURRENT_TIMESTAMP) AS segundos, NULL AS transacao, s.statement_string AS consulta
+FROM m_connections c
+LEFT JOIN m_active_statements s ON s.connection_id = c.connection_id AND s.host = c.host AND s.port = c.port
+LEFT JOIN m_session_context a ON a.connection_id = c.connection_id AND a.host = c.host AND a.port = c.port AND a.key = 'APPLICATION'
+WHERE c.connection_id > 0 AND c.connection_id <> CURRENT_CONNECTION`,
+  redshift: `SELECT s.process AS id, TRIM(s.user_name) AS usuario, TRIM(s.db_name) AS banco, NULL AS aplicacao, NULL AS cliente,
+  CASE WHEN q.pid IS NOT NULL THEN 'active' ELSE 'idle' END AS estado, NULL AS espera,
+  DATEDIFF(second, COALESCE(q.starttime, s.starttime), GETDATE()) AS segundos, NULL AS transacao, TRIM(q.text) AS consulta
+FROM stv_sessions s LEFT JOIN stv_inflight q ON q.pid = s.process AND q.slice = 0
+WHERE s.process <> pg_backend_pid() ORDER BY q.pid IS NULL`,
+  vertica: `SELECT session_id AS id, user_name AS usuario, NULL AS banco, client_type AS aplicacao, client_hostname AS cliente,
+  CASE WHEN current_statement <> '' THEN 'active' WHEN transaction_id > 0 THEN 'idle in transaction' ELSE 'idle' END AS estado, NULL AS espera,
+  DATEDIFF('second', COALESCE(statement_start, login_timestamp), SYSDATE()) AS segundos, DATEDIFF('second', transaction_start, SYSDATE()) AS transacao, current_statement AS consulta
+FROM v_monitor.sessions WHERE session_id <> CURRENT_SESSION()`,
+  exasol: `SELECT TO_CHAR(session_id) AS id, user_name AS usuario, scope_schema AS banco, client AS aplicacao, host AS cliente,
+  CASE WHEN status = 'IDLE' THEN 'idle' ELSE 'active' END AS estado, activity AS espera, NULL AS segundos, NULL AS transacao, sql_text AS consulta
+FROM exa_dba_sessions WHERE session_id <> CURRENT_SESSION`,
+  snowflake: `SELECT query_id AS id, user_name AS usuario, database_name AS banco, warehouse_name AS aplicacao, NULL AS cliente, 'active' AS estado,
+  execution_status AS espera, DATEDIFF('second', start_time, CURRENT_TIMESTAMP()) AS segundos, NULL AS transacao, query_text AS consulta
+FROM TABLE(information_schema.query_history(RESULT_LIMIT => 1000))
+WHERE execution_status IN ('RUNNING', 'QUEUED', 'BLOCKED') AND session_id <> CURRENT_SESSION()`,
+  trino: `SELECT query_id AS id, "user" AS usuario, NULL AS banco, source AS aplicacao, NULL AS cliente, 'active' AS estado, state AS espera,
+  date_diff('second', created, now()) AS segundos, NULL AS transacao, query AS consulta
+FROM system.runtime.queries WHERE state NOT IN ('FINISHED', 'FAILED') AND query NOT LIKE '%system.runtime.queries%'`,
+  crate: `SELECT id, username AS usuario, NULL AS banco, NULL AS aplicacao, node['name'] AS cliente, 'active' AS estado, NULL AS espera,
+  (extract(epoch from now()) - extract(epoch from started)) AS segundos, NULL AS transacao, stmt AS consulta
+FROM sys.jobs WHERE stmt NOT LIKE '%sys.jobs%'`,
 };
 
 // Who waits for whom. Every dialect answers with the same column names.
@@ -104,6 +172,21 @@ OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) wq
 OUTER APPLY sys.dm_exec_sql_text(c.most_recent_sql_handle) bq
 WHERE r.blocking_session_id > 0
 ORDER BY r.wait_time DESC`,
+  sybase: `SELECT w.spid AS w_id, SUSER_NAME(w.suid) AS w_user, w.cmd AS w_query, w.time_blocked AS w_secs,
+  b.spid AS b_id, SUSER_NAME(b.suid) AS b_user, b.status AS b_state, b.cmd AS b_query, NULL AS b_xact, NULL AS object, NULL AS mode
+FROM master..sysprocesses w JOIN master..sysprocesses b ON b.spid = w.blocked`,
+  h2: `SELECT w.session_id AS w_id, w.user_name AS w_user, w.executing_statement AS w_query, DATEDIFF('SECOND', w.executing_statement_start, CURRENT_TIMESTAMP) AS w_secs,
+  b.session_id AS b_id, b.user_name AS b_user, b.session_state AS b_state, b.executing_statement AS b_query, NULL AS b_xact, NULL AS object, NULL AS "mode"
+FROM information_schema.sessions w JOIN information_schema.sessions b ON b.session_id = w.blocker_id`,
+  db2: `SELECT w.req_application_handle AS w_id, w.req_userid AS w_user, w.req_stmt_text AS w_query, w.lock_wait_elapsed_time AS w_secs,
+  w.hld_application_handle AS b_id, w.hld_userid AS b_user, NULL AS b_state, w.hld_current_stmt_text AS b_query, NULL AS b_xact,
+  RTRIM(w.tabschema) || '.' || w.tabname AS object, w.lock_mode_requested AS mode
+FROM sysibmadm.mon_lockwaits w`,
+  hana: `SELECT w.blocked_connection_id AS w_id, c.user_name AS w_user, NULL AS w_query, SECONDS_BETWEEN(w.blocked_time, CURRENT_TIMESTAMP) AS w_secs,
+  w.lock_owner_connection_id AS b_id, o.user_name AS b_user, o.connection_status AS b_state, NULL AS b_query, NULL AS b_xact,
+  w.waiting_schema_name || '.' || w.waiting_object_name AS object, w.lock_mode AS "MODE"
+FROM m_blocked_transactions w
+LEFT JOIN m_connections c ON c.connection_id = w.blocked_connection_id LEFT JOIN m_connections o ON o.connection_id = w.lock_owner_connection_id`,
 };
 
 // Locks other connections hold on tables, rows and advisory keys.
@@ -161,18 +244,63 @@ WHERE l.request_session_id <> @@SPID AND l.resource_type <> 'DATABASE'
 GROUP BY l.request_session_id, s.login_name, l.resource_database_id, l.resource_type,
   CASE WHEN l.resource_type = 'OBJECT' THEN l.resource_associated_entity_id END, l.resource_associated_entity_id, l.request_mode, l.request_status, s.status
 ORDER BY concedida`,
+  h2: `SELECT l.session_id AS id, s.user_name AS usuario, l.table_schema || '.' || l.table_name AS objeto, l.lock_type AS modo, 1 AS concedida, 1 AS quantas,
+  s.session_state AS estado, NULL AS transacao, s.executing_statement AS consulta
+FROM information_schema.locks l JOIN information_schema.sessions s ON s.session_id = l.session_id WHERE l.session_id <> SESSION_ID()`,
+  db2: `SELECT l.application_handle AS id, c.session_auth_id AS usuario, COALESCE(RTRIM(t.tabschema) || '.' || t.tabname, l.lock_object_type) AS objeto, l.lock_mode AS modo,
+  CASE l.lock_status WHEN 'G' THEN 1 ELSE 0 END AS concedida, COUNT(*) AS quantas, NULL AS estado, NULL AS transacao, NULL AS consulta
+FROM TABLE(MON_GET_LOCKS(NULL, -2)) l
+LEFT JOIN syscat.tables t ON t.tableid = l.tab_file_id AND t.tbspaceid = l.tbsp_id
+LEFT JOIN TABLE(MON_GET_CONNECTION(CAST(NULL AS BIGINT), -1)) c ON c.application_handle = l.application_handle
+WHERE l.application_handle <> MON_GET_APPLICATION_HANDLE()
+GROUP BY l.application_handle, c.session_auth_id, t.tabschema, t.tabname, l.lock_object_type, l.lock_mode, l.lock_status`,
 };
 
-/** Stops a session's query, or the whole session. */
-export function endSessionSql(dialect: string, id: string, whole: boolean): string {
-  if (dialect === 'postgres') return `SELECT ${whole ? 'pg_terminate_backend' : 'pg_cancel_backend'}(${Number(id)})`;
-  if (dialect === 'mysql') return `KILL ${whole ? '' : 'QUERY '}${Number(id)}`;
-  if (dialect === 'sqlserver') return `KILL ${Number(id)}`;
-  if (dialect === 'oracle') return whole ? `ALTER SYSTEM KILL SESSION '${id.replace(/[^\d,]/g, '')}' IMMEDIATE` : `ALTER SYSTEM CANCEL SQL '${id.replace(/[^\d,]/g, '')}'`;
-  return `KILL QUERY WHERE query_id = '${id.replace(/'/g, "''")}' ASYNC`;
+/** How each server stops a query, or drops the whole session; what is missing, it can't do. */
+const END: Record<string, { query?: (id: string) => string; whole?: (id: string) => string }> = {
+  postgres: { query: (id) => `SELECT pg_cancel_backend(${+id})`, whole: (id) => `SELECT pg_terminate_backend(${+id})` },
+  redshift: { query: (id) => `SELECT pg_cancel_backend(${+id})`, whole: (id) => `SELECT pg_terminate_backend(${+id})` },
+  mysql: { query: (id) => `KILL QUERY ${+id}`, whole: (id) => `KILL ${+id}` },
+  clickhouse: { query: (id) => `KILL QUERY WHERE query_id = '${id.replace(/'/g, "''")}' ASYNC` },
+  sqlserver: { whole: (id) => `KILL ${+id}` },
+  sybase: { whole: (id) => `KILL ${+id}` },
+  oracle: { query: (id) => `ALTER SYSTEM CANCEL SQL '${id.replace(/[^\d,]/g, '')}'`, whole: (id) => `ALTER SYSTEM KILL SESSION '${id.replace(/[^\d,]/g, '')}' IMMEDIATE` },
+  dameng: { whole: (id) => `CALL SP_CLOSE_SESSION(${digits(id)})` },
+  h2: { query: (id) => `SELECT CANCEL_SESSION(${+id})`, whole: (id) => `SELECT ABORT_SESSION(${+id})` },
+  hsqldb: { query: (id) => `ALTER SESSION ${+id} END STATEMENT`, whole: (id) => `ALTER SESSION ${+id} CLOSE` },
+  firebird: { query: (id) => `DELETE FROM mon$statements WHERE mon$attachment_id = ${+id}`, whole: (id) => `DELETE FROM mon$attachments WHERE mon$attachment_id = ${+id}` },
+  db2: { whole: (id) => `CALL SYSPROC.ADMIN_CMD('FORCE APPLICATION (${+id})')` },
+  informix: { whole: (id) => `EXECUTE FUNCTION sysadmin:task('onmode', 'z', '${+id}')` },
+  hana: { query: (id) => `ALTER SYSTEM CANCEL WORK IN SESSION '${+id}'`, whole: (id) => `ALTER SYSTEM DISCONNECT SESSION '${+id}'` },
+  vertica: { whole: (id) => `SELECT CLOSE_SESSION('${id.replace(/'/g, "''")}')` },
+  exasol: { query: (id) => `KILL STATEMENT IN SESSION ${digits(id)}`, whole: (id) => `KILL SESSION ${digits(id)}` },
+  snowflake: { query: (id) => `SELECT SYSTEM$CANCEL_QUERY('${id.replace(/'/g, "''")}')` },
+  trino: { query: (id) => `CALL system.runtime.kill_query(query_id => '${id.replace(/'/g, "''")}', message => 'Canceled in Sonda')` },
+  crate: { query: (id) => `KILL '${id.replace(/'/g, "''")}'` },
+};
+/** Ids larger than a JavaScript number can hold. */
+function digits(id: string) {
+  return id.replace(/\D/g, '') || '0';
 }
 
-/** Databases whose sessions and locks Sonda knows how to read. */
-export const hasSessions = (dialect: string) => dialect in SESSIONS;
-/** SQL Server ends the whole session; it can't cancel only the query. */
-export const canCancelQuery = (dialect: string) => dialect !== 'sqlserver';
+/** Stops a session's query, or the whole session. */
+export const endSessionSql = (engine: string, id: string, whole: boolean): string => END[engine]?.[whole ? 'whole' : 'query']?.(id) ?? '';
+export const canCancelQuery = (engine: string) => !!END[engine]?.query;
+export const canEndSession = (engine: string) => !!END[engine]?.whole;
+/** Servers that only list what is running: there is no idle session to see. */
+export const onlyRunning = (engine: string) => ['clickhouse', 'snowflake', 'trino', 'crate'].includes(engine);
+
+/** Which entry of these lists speaks to a connection: databases with the same dialect may be quite different. */
+export function engineOf(c: { driver: string; jdbc?: { driver: string } | null } | null | undefined): string {
+  const id = c?.jdbc?.driver ?? c?.driver ?? '';
+  const same: Record<string, string> = { postgresql: 'postgres', yugabyte: 'postgres', opengauss: 'postgres', kingbase: 'postgres', 'h2-server': 'h2', presto: 'trino' };
+  return same[id] ?? id;
+}
+/** Databases whose sessions, or locks, Sonda knows how to read. */
+export const hasSessions = (engine: string) => engine in SESSIONS;
+export const hasLocks = (engine: string) => engine in WAITS || engine in HELD;
+
+// Kept equal to application/accounts.rs, by a test there.
+const ACCOUNTS = ['postgres', 'mysql', 'clickhouse', 'postgresql', 'oracle', 'sqlserver', 'h2', 'h2-server', 'hsqldb', 'firebird', 'yugabyte', 'opengauss', 'kingbase', 'redshift', 'hana', 'vertica', 'exasol', 'snowflake', 'db2'];
+/** Databases whose accounts Sonda knows how to manage. */
+export const hasAccounts = (c: { driver: string; jdbc?: { driver: string } | null } | null | undefined) => !!c && ACCOUNTS.includes(c.jdbc?.driver ?? c.driver);

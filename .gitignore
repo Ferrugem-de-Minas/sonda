@@ -6,3 +6,5 @@ src-tauri/gen/
 *.sqlite-journal
 dev/loja.sqlite
 instaladores/
+dev/tls/out/
+dev/company/out/

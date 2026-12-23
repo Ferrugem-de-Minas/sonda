@@ -1,30 +1,33 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
   import { app, type AdminView, type SessionsTab } from '../../state/app.svelte';
-  import { databaseLabel, overJdbc } from '../../lib/dialects.svelte';
-  import { hasSessions } from './serverSql';
+  import { databaseLabel } from '../../lib/dialects.svelte';
+  import { engineOf, hasAccounts, hasLocks, hasSessions } from './serverSql';
   import Icon from '../../components/Icon.svelte';
   import SessionsTabView from './SessionsTabView.svelte';
   import AdminPanel from './AdminPanel.svelte';
   import AdminLocks from './AdminLocks.svelte';
   import AdminUsers from './AdminUsers.svelte';
+  import AdminSpaces from './AdminSpaces.svelte';
+  import { hasSpaces } from './spaces';
   import AdminBackup from './AdminBackup.svelte';
 
   let { tab }: { tab: SessionsTab } = $props();
 
   const conn = $derived(app.conn(tab.connId));
-  const driver = $derived(conn?.driver ?? 'postgres');
+  const engine = $derived(engineOf(conn));
 
   const SECTIONS: { id: AdminView; label: string; icon: string; hint: string }[] = [
     { id: 'painel', label: tr('Painel', 'Dashboard'), icon: 'gauge', hint: tr('Conexões, cache, volume de trabalho e tamanhos', 'Connections, cache, workload and sizes') },
     { id: 'sessoes', label: tr('Sessões', 'Sessions'), icon: 'activity', hint: tr('Quem está conectado e o que está rodando', 'Who is connected and what is running') },
     { id: 'travas', label: tr('Travas', 'Locks'), icon: 'lock', hint: tr('Quem espera por quem', 'Who is waiting for whom') },
     { id: 'usuarios', label: tr('Usuários', 'Users'), icon: 'users', hint: tr('Contas, papéis e permissões', 'Accounts, roles and permissions') },
+    { id: 'espaco', label: tr('Espaço', 'Storage'), icon: 'db', hint: tr('Tablespaces e arquivos no disco do servidor', "Tablespaces and files on the server's disk") },
     { id: 'backup', label: 'Backup', icon: 'save', hint: tr('Salvar um esquema em SQL e carregar de volta', 'Save a schema as SQL and load it back') },
   ];
   // SQLite is a file, and other databases don't tell their sessions in a way Sonda knows.
   const sections = $derived(
-    SECTIONS.filter((s) => (s.id === 'sessoes' || s.id === 'travas' ? hasSessions(driver) : s.id === 'usuarios' ? driver !== 'sqlite' && !overJdbc(driver) : true)),
+    SECTIONS.filter((s) => (s.id === 'sessoes' ? hasSessions(engine) : s.id === 'travas' ? hasLocks(engine) : s.id === 'usuarios' ? hasAccounts(conn) : s.id === 'espaco' ? hasSpaces(engine) : true)),
   );
   $effect(() => {
     if (!sections.some((s) => s.id === tab.view)) tab.view = 'painel';
@@ -75,6 +78,8 @@
       <AdminLocks {tab} />
     {:else if tab.view === 'usuarios'}
       <AdminUsers {tab} />
+    {:else if tab.view === 'espaco'}
+      <AdminSpaces {tab} />
     {:else}
       <AdminBackup {tab} />
     {/if}
