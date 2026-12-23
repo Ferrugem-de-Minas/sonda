@@ -63,7 +63,16 @@
     if (app.expanded[key]) void app.loadObjects(connId, schema);
   }
 
+  /** The object marked in the tree: the last one clicked, or the one of the open tab. */
+  let picked = $state('');
+  const idOf = (connId: string, schema: string, kind: string, name: string) => JSON.stringify([connId, schema, kind, name]);
+  const openTab = $derived(app.activeTab?.kind === 'table' ? idOf(app.activeTab.connId, app.activeTab.schema, app.activeTab.objKind, app.activeTab.name) : '');
+  $effect(() => {
+    if (openTab) picked = openTab;
+  });
+
   function clickObject(connId: string, schema: string, o: ObjectInfo) {
+    picked = idOf(connId, schema, o.kind, o.name);
     const key = `o:${connId}|${schema}|${o.kind}|${o.name}`;
     toggle(key);
     if (app.expanded[key] && hasColumns(o.kind)) void app.tableDetails(connId, schema, o.name).catch(() => {});
@@ -363,6 +372,7 @@
   }
 
   function objectMenu(e: MouseEvent, c: SavedConnection, schema: string, o: ObjectInfo) {
+    picked = idOf(c.id, schema, o.kind, o.name);
     e.preventDefault();
     const q = qualified(schema, o.name, c.driver);
     const items: (MenuItem | '-')[] = [];
@@ -577,7 +587,8 @@
                     {#each items as o (o.kind + o.name + (o.detail ?? ''))}
                       {@const ok = `o:${c.id}|${s.name}|${o.kind}|${o.name}`}
                       {@const oOpen = app.expanded[ok]}
-                      <div class="node lvl3" role="treeitem" aria-selected="false" aria-expanded={hasColumns(o.kind) ? !!oOpen : undefined}>
+                      {@const on = picked === idOf(c.id, s.name, o.kind, o.name)}
+                      <div class="node lvl3" class:picked={on} role="treeitem" aria-selected={on} aria-expanded={hasColumns(o.kind) ? !!oOpen : undefined}>
                         <button
                           class="row"
                           onclick={() => clickObject(c.id, s.name, o)}
@@ -676,7 +687,8 @@
     {#if open}
       {#each list as f (f.schema + '.' + f.name)}
         {@const o = objectsOf(c.id, f.schema)?.find((x) => x.name === f.name)}
-        <div class="node lvl2" role="treeitem" aria-selected="false">
+        {@const on = picked === idOf(c.id, f.schema, f.kind, f.name)}
+        <div class="node lvl2" class:picked={on} role="treeitem" aria-selected={on}>
           <button class="row" onclick={() => app.openTable(c.id, f.schema, f.name, f.kind)} oncontextmenu={(e) => objectMenu(e, c, f.schema, o ?? { name: f.name, kind: f.kind, comment: null, rowEstimate: null, detail: null })} title="{f.schema}.{f.name}">
             <span class="chev hide"><Icon name="chevron" size={12} /></span>
             <span class="ico k-{f.kind}"><Icon name={f.kind === 'system' ? 'table' : f.kind} size={14} /></span>
@@ -890,6 +902,16 @@
     color: var(--ink);
     font-weight: 500;
     padding-left: 2px;
+  }
+  .node.picked {
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  .picked .row,
+  .picked .row:hover {
+    background: none;
+    color: var(--ink);
+    font-weight: 500;
   }
   .lvl0.active .row {
     background: var(--accent-soft);
