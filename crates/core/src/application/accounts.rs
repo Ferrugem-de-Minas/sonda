@@ -89,7 +89,7 @@ const BOOK: &[Accounts] = &[
                UNION ALL SELECT r.name, 0, 0, NULL, NULL FROM sys.database_principals r WHERE r.type = 'R' AND r.name <> 'public' ORDER BY 2 DESC, 1",
         me: "SELECT SUSER_SNAME()",
         grants: "SELECT CASE d.class WHEN 0 THEN 'database' WHEN 3 THEN 'schema' ELSE 'table' END, \
-                 CASE d.class WHEN 0 THEN DB_NAME() WHEN 3 THEN SCHEMA_NAME(d.major_id) ELSE OBJECT_SCHEMA_NAME(d.major_id) + '.' + OBJECT_NAME(d.major_id) END, \
+                 DB_NAME() + CASE d.class WHEN 0 THEN '' WHEN 3 THEN '.' + SCHEMA_NAME(d.major_id) ELSE '.' + OBJECT_SCHEMA_NAME(d.major_id) + '.' + OBJECT_NAME(d.major_id) END, \
                  CASE WHEN d.state = 'D' THEN 'DENY ' ELSE '' END + d.permission_name, CASE WHEN d.state = 'W' THEN 1 ELSE 0 END \
                  FROM sys.database_permissions d JOIN sys.database_principals u ON u.principal_id = d.grantee_principal_id \
                  WHERE d.class IN (0, 1, 3) AND (u.name = {n} OR u.sid = SUSER_SID({n})) \
@@ -226,6 +226,19 @@ const BOOK: &[Accounts] = &[
     },
 ];
 
+/// In SQL Server each database keeps its own permissions, and `grants` only
+/// sees the one of the connection up to here.
+const ELSEWHERE: &str = " UNION ALL SELECT 'role'";
+
+/// Runs a statement of SQL Server inside another of its databases.
+fn inside(db: &str, sql: &str) -> String {
+    format!(
+        "EXEC {}.sys.sp_executesql N'{}'",
+        quote_ident(db, Dialect::Sqlserver),
+        sql.replace('\'', "''")
+    )
+}
+
 /// The page of the book for this database.
 pub fn of(pool: &dyn Database) -> Option<&'static Accounts> {
     let (product, d) = (pool.product(), pool.dialect());
@@ -304,10 +317,25 @@ pub async fn privileges(pool: &dyn Database, name: &str) -> Result<Vec<Privilege
     let a = of(pool).ok_or_else(unsupported)?;
     let mut conn = pool.acquire().await?;
     let sql = a.grants.replace("{n}", &string_literal(name, a.dialect));
-    let rows = conn
+    let mut rows = conn
         .fetch(&sql, 50_000)
         .await
         .map_err(|e| anyhow!("{}", e.message))?;
+    if a.dialect == Dialect::Sqlserver {
+        let others = conn
+            .fetch(
+                "SELECT name FROM sys.databases WHERE HAS_DBACCESS(name) = 1 AND name <> DB_NAME() AND name NOT IN ('tempdb', 'model') ORDER BY name",
+                1000,
+            )
+            .await
+            .unwrap_or_default();
+        let one = sql.split(ELSEWHERE).next().unwrap_or_default();
+        for db in &others {
+            // A database that went offline meanwhile doesn't hide the others.
+            let more = conn.fetch(&inside(&text(db.first()), one), 50_000).await;
+            rows.extend(more.unwrap_or_default());
+        }
+    }
     let mut out: Vec<Privilege> = vec![];
     for r in &rows {
         let (scope, object, grantable) = (text(r.first()), text(r.get(1)), on(text(r.get(3))));
@@ -489,7 +517,27 @@ fn write(c: &UserChange, a: &Accounts) -> Result<(Vec<String>, Vec<String>)> {
                 .map(|p| p.strip_prefix("DENY ").unwrap_or(p))
                 .collect();
             let (w, privs) = (ident(name), names.join(", "));
-            real.push(match (*revoke, *grantable) {
+            // `loja.dbo.pedidos`: the permission lives in the database `loja`.
+            let parts = place_parts(object);
+            let database = match scope.as_str() {
+                _ if d != Dialect::Sqlserver || object.trim().is_empty() => None,
+                "database" => parts.first(),
+                "schema" | "schema_tables" if parts.len() > 1 => parts.first(),
+                "table" if parts.len() > 2 => parts.first(),
+                _ => None,
+            };
+            let target = match database {
+                Some(_) if scope == "table" => format!(
+                    " ON {}",
+                    parts[1..]
+                        .iter()
+                        .map(|p| ident(p))
+                        .collect::<Vec<_>>()
+                        .join(".")
+                ),
+                _ => target,
+            };
+            let sql = match (*revoke, *grantable) {
                 // SQL Server only takes it all back with CASCADE.
                 (true, true) if d == Dialect::Sqlserver => {
                     format!("REVOKE {privs}{target} FROM {w} CASCADE")
@@ -500,6 +548,18 @@ fn write(c: &UserChange, a: &Accounts) -> Result<(Vec<String>, Vec<String>)> {
                 }
                 (false, true) => format!("GRANT {privs}{target} TO {w} WITH GRANT OPTION"),
                 (false, false) => format!("GRANT {privs}{target} TO {w}"),
+            };
+            real.push(match database {
+                None => sql,
+                Some(db) if *revoke => inside(db, &sql),
+                // The login may not have entered that database yet.
+                Some(db) => {
+                    let n = string_literal(name, d);
+                    inside(
+                        db,
+                        &format!("IF DATABASE_PRINCIPAL_ID({n}) IS NULL AND SUSER_ID({n}) IS NOT NULL CREATE USER {w} FOR LOGIN {w}; {sql}"),
+                    )
+                }
             });
         }
         UserChange::Role {
@@ -585,8 +645,18 @@ mod tests {
         let one = |c: &UserChange, driver: &str| write(c, page(driver)).map(|p| p.0[0].clone());
         assert_eq!(
             one(&grant("schema", "loja.dbo", "SELECT"), "sqlserver").unwrap(),
-            "GRANT SELECT ON SCHEMA::[dbo] TO [ana]"
+            "EXEC [loja].sys.sp_executesql N'IF DATABASE_PRINCIPAL_ID(''ana'') IS NULL AND SUSER_ID(''ana'') IS NOT NULL CREATE USER [ana] FOR LOGIN [ana]; GRANT SELECT ON SCHEMA::[dbo] TO [ana]'"
         );
+        assert!(
+            one(&grant("table", "loja.dbo.pedidos", "SELECT"), "sqlserver")
+                .unwrap()
+                .ends_with("GRANT SELECT ON [dbo].[pedidos] TO [ana]'")
+        );
+        assert_eq!(
+            one(&grant("table", "dbo.pedidos", "SELECT"), "sqlserver").unwrap(),
+            "GRANT SELECT ON [dbo].[pedidos] TO [ana]"
+        );
+        assert_eq!(page("sqlserver").grants.matches(ELSEWHERE).count(), 1);
         assert_eq!(
             one(&grant("table", "LOJA.PEDIDOS", "SELECT"), "oracle").unwrap(),
             r#"GRANT SELECT ON "LOJA"."PEDIDOS" TO "ANA""#
