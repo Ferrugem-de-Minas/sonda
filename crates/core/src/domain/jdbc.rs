@@ -108,10 +108,19 @@ pub struct JdbcDriver {
     pub custom: bool,
 }
 
-/// The drivers Sonda downloads by itself.
+/// The version of Trevo that Sonda uses. The installer's build reads the same file.
+#[derive(Deserialize)]
+struct TrevoRelease {
+    version: String,
+    sha256: String,
+    size: u64,
+}
+
+/// The drivers Sonda brings or downloads by itself.
 pub fn catalogue() -> Vec<JdbcDriver> {
     let mut list: Vec<JdbcDriver> =
         serde_json::from_str(include_str!("jdbc_drivers.json")).expect("jdbc_drivers.json");
+    let trevo: TrevoRelease = serde_json::from_str(include_str!("trevo.json")).expect("trevo.json");
     list.push(JdbcDriver {
         id: TREVO.into(),
         name: "Trevo".into(),
@@ -120,9 +129,12 @@ pub fn catalogue() -> Vec<JdbcDriver> {
         class: "io.github.ferrugemdeminas.trevo.TrevoDriver".into(),
         url: "jdbc:trevo:".into(),
         files: vec![DriverFile {
-            link: Some("https://github.com/Ferrugem-de-Minas/trevo/releases/download/v0.4.0/trevo-jdbc-0.4.0.jar".into()),
-            sha256: "a87342402c59a9707a0d92a83bfa6cf2f79ff87536783da46eea11ce49cd65da".into(),
-            size: 113_081_391,
+            link: Some(format!(
+                "https://github.com/Ferrugem-de-Minas/trevo/releases/download/v{0}/trevo-jdbc-{0}.jar",
+                trevo.version
+            )),
+            sha256: trevo.sha256,
+            size: trevo.size,
             ..Default::default()
         }],
         ..Default::default()

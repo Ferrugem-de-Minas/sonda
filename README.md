@@ -5,7 +5,8 @@
 A free, open source and lightweight database client. PostgreSQL, MySQL/MariaDB, ClickHouse and SQLite connect
 directly; Oracle, SQL Server and over 40 others through JDBC drivers that Sonda downloads by itself, plus any driver of
 your own. And one SELECT can join tables of different databases.
-Desktop app built with Tauri (Rust + Svelte), about 7 MB installed on Linux.
+Desktop app built with Tauri (Rust + Svelte), a 40 MB download on Linux (`.deb`), more than half of it
+the engine that joins databases.
 
 > **Light on memory: Sonda uses about 225 MB of RAM.**
 > No Electron and no bundled Chromium: the window uses the WebKit that Linux already has, and the rest runs in Rust.
@@ -18,7 +19,8 @@ The interface follows the system language: Portuguese or English.
 
 - **Joins between databases.** "Join different databases" turns connections you already have into one: a table of
   PostgreSQL, another of Oracle and a folder of CSV files in the same SELECT. It uses
-  [Trevo](https://github.com/Ferrugem-de-Minas/trevo), our federated driver; the data is crossed on your computer.
+  [Trevo](https://github.com/Ferrugem-de-Minas/trevo), our federated driver, which
+  comes with Sonda; the data is crossed on your computer.
 - **Any JDBC driver.** Give the `.jar`, the Maven coordinates or an address, and Sonda finds the driver class.
 - **Coming from DBeaver?** Sonda reads your connections, folders and saved passwords from it, on your computer.
 - **Production is protected.** Mark a connection as production and every change shows its SQL and asks first.
@@ -251,7 +253,8 @@ for pagination; in ClickHouse, `UInt64` and `Int128` at their limits, `nan`, `Ma
 database with a space in its name. The SQLite test always runs, because it doesn't need a
 server.
 
-The JDBC tests need Java 17 and the internet the first time. With `servers` they also use Oracle and SQL Server,
+The JDBC tests need Java 17 and the internet the first time. After `node src-tauri/bundle-trevo.mjs`, which every
+`tauri build` runs, they use the same Trevo as the installer. With `servers` they also use Oracle and SQL Server,
 whose images are large:
 
 ```sh

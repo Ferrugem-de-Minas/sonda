@@ -46,6 +46,12 @@ impl McpDb {
         }
     }
 
+    /// The folder of what came in Sonda's installer.
+    pub fn with_bundled(mut self, folder: &std::path::Path) -> Self {
+        self.svc = self.svc.with_bundled(folder);
+        self
+    }
+
     /// Reads requests from stdin and answers on stdout until stdin closes.
     pub async fn serve_stdio(mut self) -> Result<()> {
         let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -428,7 +434,7 @@ fn describe(d: &Value) -> String {
 /// What the binaries do with `--mcp-db <id>`: serve until stdin closes.
 /// The password, when the connection doesn't save one, comes in a file the
 /// app wrote for this run (`SONDA_MCP_SECRET_FILE`), deleted once read.
-pub async fn run_from_env(store: PathBuf, id: String) -> Result<()> {
+pub async fn run_from_env(store: PathBuf, bundled: Option<PathBuf>, id: String) -> Result<()> {
     let keychain = std::env::var("SONDA_MCP_KEYCHAIN").is_ok_and(|v| v == "1");
     let password = match std::env::var("SONDA_MCP_SECRET_FILE") {
         Ok(path) if !path.is_empty() => {
@@ -438,7 +444,9 @@ pub async fn run_from_env(store: PathBuf, id: String) -> Result<()> {
         }
         _ => None,
     };
-    McpDb::new(store, keychain, id, password)
-        .serve_stdio()
-        .await
+    let mut server = McpDb::new(store, keychain, id, password);
+    if let Some(folder) = bundled {
+        server = server.with_bundled(&folder);
+    }
+    server.serve_stdio().await
 }

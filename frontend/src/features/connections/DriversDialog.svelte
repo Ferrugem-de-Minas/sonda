@@ -211,7 +211,7 @@
           <span class="who">{d.name}{#if d.custom}<em>{tr('seu', 'yours')}</em>{/if}
             <small>
               {#if down}{tr('Baixando…', 'Downloading…')} {#if down.total}{megabytes(down.done)} / {megabytes(down.total)}{/if}
-              {:else if d.installed}<b><Icon name="check" size={11} />{tr('Pronto', 'Ready')}</b>
+              {:else if d.installed}<b><Icon name="check" size={11} />{d.bundled ? tr('Já vem com o Sonda', 'Comes with Sonda') : tr('Pronto', 'Ready')}</b>
               {:else if d.files.some((f) => f.path)}{tr('Faltam arquivos', 'Files are missing')}
               {:else}{tr('Não baixado', 'Not downloaded')}{#if size(d)} · {megabytes(size(d))}{/if}{/if}
               {#if n} · {n} {n === 1 ? tr('conexão', 'connection') : tr('conexões', 'connections')}{/if}
@@ -223,7 +223,7 @@
           {:else if d.id !== 'trevo'}
             <button class="btn sm ghost" title={tr('Criar um driver seu a partir deste, com outra versão ou endereço', 'Create a driver of your own from this one, with another version or address')} onclick={() => copy(d)}>{tr('Personalizar', 'Customize')}</button>
           {/if}
-          {#if d.custom || d.installed}<button class="btn sm ghost danger" onclick={() => remove(d)}>{d.custom ? tr('Excluir', 'Delete') : tr('Apagar', 'Remove')}</button>{/if}
+          {#if d.custom || (d.installed && !d.bundled)}<button class="btn sm ghost danger" onclick={() => remove(d)}>{d.custom ? tr('Excluir', 'Delete') : tr('Apagar', 'Remove')}</button>{/if}
           {#if !d.installed && !d.files.some((f) => f.path)}<button class="btn sm" disabled={!!down} onclick={() => drivers.install(d.id).catch(fail)}><Icon name="download" size={13} />{tr('Baixar', 'Download')}</button>{/if}
           <button class="btn sm" onclick={() => use(d)}>{tr('Conectar', 'Connect')}</button>
         </li>

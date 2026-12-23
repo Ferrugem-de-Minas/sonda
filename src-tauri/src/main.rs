@@ -149,17 +149,17 @@ fn mcp_mode() -> bool {
     if args.get(1).map(String::as_str) != Some("--mcp-db") {
         return false;
     }
-    let store = args
-        .iter()
-        .position(|a| a == "--store")
-        .and_then(|i| args.get(i + 1))
-        .map(PathBuf::from);
+    let value = |name: &str| {
+        let i = args.iter().position(|a| a == name)?;
+        args.get(i + 1).map(PathBuf::from)
+    };
+    let (store, bundled) = (value("--store"), value("--bundled"));
     let (Some(store), Some(id)) = (store, args.last().cloned()) else {
         eprintln!("uso: sonda --mcp-db --store <arquivo> <id>");
         std::process::exit(2);
     };
     let rt = tokio::runtime::Runtime::new().expect("tokio");
-    if let Err(e) = rt.block_on(sonda_core::mcp::run_from_env(store, id)) {
+    if let Err(e) = rt.block_on(sonda_core::mcp::run_from_env(store, bundled, id)) {
         eprintln!("{e:#}");
         std::process::exit(1);
     }
@@ -184,6 +184,13 @@ fn main() {
             let store = dir.join("connections.json");
             let mut service = Service::new(Some(store.clone()))
                 .with_vault(sonda_core::infrastructure::vault::Vault::system());
+            // What the installer brought.
+            let bundled = app
+                .path()
+                .resource_dir()
+                .unwrap_or_default()
+                .join("bundled");
+            service = service.with_bundled(&bundled);
             // The assistant starts this same program as its database server.
             if let Ok(exe) = std::env::current_exe() {
                 service = service.with_mcp_command(
@@ -192,6 +199,8 @@ fn main() {
                         "--mcp-db".into(),
                         "--store".into(),
                         store.display().to_string(),
+                        "--bundled".into(),
+                        bundled.display().to_string(),
                     ],
                 );
             }

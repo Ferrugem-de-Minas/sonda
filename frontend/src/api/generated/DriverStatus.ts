@@ -7,7 +7,11 @@ export type DriverStatus = {
 /**
  * Its files are on this computer.
  */
-installed: boolean, id: string, name: string, dialect: Dialect, kind: DriverKind, 
+installed: boolean, 
+/**
+ * It came with Sonda: there is nothing to download or remove.
+ */
+bundled: boolean, id: string, name: string, dialect: Dialect, kind: DriverKind, 
 /**
  * Empty when the JAR itself says which one it is.
  */

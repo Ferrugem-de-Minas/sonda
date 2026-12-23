@@ -49,7 +49,9 @@ struct Db {
 impl Db {
     async fn open(mut cfg: Value) -> Db {
         let dir = temp_dir();
-        let svc = Service::new(Some(dir.join("connections.json")));
+        // The Trevo of the installer, when src-tauri/bundle-trevo.mjs ran.
+        let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/bundled");
+        let svc = Service::new(Some(dir.join("connections.json"))).with_bundled(&bundled);
         if let Some(f) = cfg["file"].as_str() {
             cfg["file"] = json!(dir.join(f).display().to_string());
         }

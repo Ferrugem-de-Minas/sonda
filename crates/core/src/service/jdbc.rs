@@ -25,6 +25,8 @@ pub struct DriverStatus {
     pub driver: JdbcDriver,
     /// Its files are on this computer.
     pub installed: bool,
+    /// It came with Sonda: there is nothing to download or remove.
+    pub bundled: bool,
 }
 
 /// How much of a download arrived, in bytes.
@@ -56,6 +58,7 @@ impl Service {
             .into_iter()
             .map(|driver| DriverStatus {
                 installed: self.drivers.installed(&driver),
+                bundled: self.drivers.comes_with_sonda(&driver),
                 driver,
             })
             .collect();
@@ -129,6 +132,11 @@ impl Service {
                 .await?
             {
                 properties.insert(name, value);
+            }
+            if let Some(engine) = self.drivers.engine(&driver) {
+                properties
+                    .entry("engine".into())
+                    .or_insert(engine.display().to_string());
             }
             driver.url.clone()
         } else {

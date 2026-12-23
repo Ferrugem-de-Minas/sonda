@@ -73,6 +73,8 @@ jobs:
           diff -r -x MANIFEST.MF /tmp/kept /tmp/built
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: O Trevo que vai no instalador
+        run: node src-tauri/bundle-trevo.mjs
       - run: docker compose -f dev/docker-compose.yml --profile jdbc up -d --wait oracle sqlserver company
       - run: cargo test --locked -p sonda-core --test jdbc -- --test-threads=1
         env:

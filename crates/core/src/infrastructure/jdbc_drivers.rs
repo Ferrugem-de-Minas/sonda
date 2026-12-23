@@ -6,7 +6,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 
 use super::download::{fetch, Progress};
-use crate::domain::jdbc::{catalogue, check, JdbcDriver};
+use crate::domain::jdbc::{catalogue, check, JdbcDriver, TREVO};
+
+/// Trevo as it comes in Sonda's installer.
+struct Bundled {
+    jar: PathBuf,
+    engine: PathBuf,
+}
 
 pub struct JdbcDrivers {
     /// The list of drivers the user added.
@@ -14,6 +20,7 @@ pub struct JdbcDrivers {
     /// The downloaded JARs.
     folder: PathBuf,
     progress: Progress,
+    bundled: Option<Bundled>,
     /// One download at a time, so two tabs don't fetch the same file.
     busy: tokio::sync::Mutex<()>,
 }
@@ -24,8 +31,50 @@ impl JdbcDrivers {
             list: config.join("drivers.json"),
             folder: data.join("drivers"),
             progress,
+            bundled: None,
             busy: Default::default(),
         }
+    }
+
+    /// Uses the Trevo in `folder` when it is whole; otherwise it is downloaded
+    /// like the other drivers.
+    pub fn with_bundled(&mut self, folder: &Path) {
+        let bundled = Bundled {
+            jar: folder.join("trevo.jar"),
+            engine: folder.join(if cfg!(windows) { "trevo.exe" } else { "trevo" }),
+        };
+        // A relative folder would run a program of wherever Sonda was opened.
+        let whole = bundled.jar.is_file() && bundled.engine.is_file();
+        if !folder.is_absolute() || !whole {
+            return;
+        }
+        self.bundled = Some(bundled);
+        // What older versions of Sonda downloaded is no longer used.
+        for old in std::fs::read_dir(&self.folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = old.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("trevo-jdbc-") && name.ends_with(".jar") {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+    }
+
+    fn bundled(&self, d: &JdbcDriver) -> Option<&Bundled> {
+        self.bundled.as_ref().filter(|_| d.id == TREVO)
+    }
+
+    /// It came with Sonda: there is nothing to download or remove.
+    pub fn comes_with_sonda(&self, d: &JdbcDriver) -> bool {
+        self.bundled(d).is_some()
+    }
+
+    /// The engine that is already out of the driver's JAR.
+    pub fn engine(&self, d: &JdbcDriver) -> Option<&Path> {
+        self.bundled(d).map(|b| b.engine.as_path())
     }
 
     fn added(&self) -> Result<Vec<JdbcDriver>> {
@@ -120,6 +169,9 @@ impl JdbcDrivers {
     }
 
     fn paths(&self, d: &JdbcDriver) -> Vec<PathBuf> {
+        if let Some(b) = self.bundled(d) {
+            return vec![b.jar.clone()];
+        }
         d.files
             .iter()
             .map(|f| match &f.path {
@@ -168,6 +220,9 @@ impl JdbcDrivers {
 
     /// Removes the downloaded JARs of a driver.
     pub fn remove_files(&self, d: &JdbcDriver) -> Result<()> {
+        if self.comes_with_sonda(d) {
+            return Ok(());
+        }
         for (f, p) in d.files.iter().zip(self.paths(d)) {
             if f.path.is_none() && p.is_file() {
                 std::fs::remove_file(p)?;
@@ -181,6 +236,35 @@ impl JdbcDrivers {
 mod tests {
     use super::*;
     use crate::domain::jdbc::DriverFile;
+
+    #[test]
+    fn the_trevo_of_the_installer_is_used_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("sonda-bundled-{}", uuid::Uuid::new_v4()));
+        let (data, bundled) = (dir.join("data"), dir.join("bundled"));
+        std::fs::create_dir_all(data.join("drivers")).unwrap();
+        std::fs::create_dir_all(&bundled).unwrap();
+        let old = data.join("drivers/trevo-jdbc-0.4.0.jar");
+        let other = data.join("drivers/h2.jar");
+        std::fs::write(&old, "x").unwrap();
+        std::fs::write(&other, "x").unwrap();
+        let mut store = JdbcDrivers::new(&dir, &data, Progress::default());
+        let trevo = store.get(TREVO).unwrap();
+        // Without the engine it isn't whole, and the download stays the way.
+        std::fs::write(bundled.join("trevo.jar"), "x").unwrap();
+        store.with_bundled(&bundled);
+        assert!(!store.comes_with_sonda(&trevo) && !store.installed(&trevo) && old.is_file());
+
+        let engine = bundled.join(if cfg!(windows) { "trevo.exe" } else { "trevo" });
+        std::fs::write(&engine, "x").unwrap();
+        store.with_bundled(&bundled);
+        assert!(store.comes_with_sonda(&trevo) && store.installed(&trevo));
+        assert_eq!(store.engine(&trevo), Some(engine.as_path()));
+        assert!(!old.exists() && other.is_file());
+        store.remove_files(&trevo).unwrap();
+        assert!(store.installed(&trevo));
+        assert!(!store.comes_with_sonda(&store.get("oracle").unwrap()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn added_drivers_are_kept_and_the_catalogue_is_not_touched() {
