@@ -69,6 +69,8 @@ The interface follows the system language: Portuguese or English.
   DDL; rename, empty and delete, always showing the SQL first.
 - Table tab: data with `WHERE` filter, where each condition can be removed by itself, and `ORDER BY`, and the whole structure in
   one page: columns, indexes, constraints, relations and DDL.
+- With tabs of more than one database open, a bar shows which are in use, each tab says which is its own, and
+  **Query together** joins them.
 - Details panel (Ctrl+Shift+D): follows the selected row and shows all its values,
   to read and edit, with the old value and the SQL that will run, or the columns of the open table.
 - Grid editing: edit cells, paste blocks from a spreadsheet, add,

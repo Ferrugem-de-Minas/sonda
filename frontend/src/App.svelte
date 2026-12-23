@@ -39,6 +39,9 @@
   import DetailsPanel from './features/details/DetailsPanel.svelte';
   import AiPanel from './features/assistant/AiPanel.svelte';
   import { added, applyTheme } from './lib/themes.svelte';
+  import InUseBar from './features/workspace/InUseBar.svelte';
+  import { badge } from './lib/dialects.svelte';
+  import { colorOf } from './features/connections/databases';
   import Icon from './components/Icon.svelte';
   import McpButton from './mcp/McpButton.svelte';
   import McpHost from './mcp/McpHost.svelte';
@@ -72,6 +75,9 @@
   const active = $derived(app.activeTab);
   const activeConn = $derived(app.conn(active?.connId ?? app.activeConnId));
   const env = $derived(environmentOf(activeConn?.environment));
+  /** The connections with open tabs. With more than one, each tab says which is its own. */
+  const inUse = $derived([...new Set(app.shownTabs.map((t) => t.connId))].flatMap((id) => app.conn(id) ?? []));
+  const several = $derived(inUse.length > 1);
   const schemaHere = $derived(active && 'schema' in active && active.schema ? active.schema : active?.kind === 'sql' ? app.sqlSchema(active) : null);
 
   // Rows changed in any tab that aren't in the database yet.
@@ -258,7 +264,8 @@
 
   <main class="main">
     {#if app.shownTabs.length > 0}
-      <div class="tabs scroll-thin" role="tablist">
+      {#if several}<InUseBar list={inUse} />{/if}
+      <div class="tabs scroll-thin" class:several role="tablist">
         {#each app.shownTabs as t (t.id)}
           {@const c = app.conn(t.connId)}
           <div
@@ -278,7 +285,9 @@
             title={c ? `${c.name}${t.kind === 'table' ? ' · ' + t.schema + '.' + t.name : t.kind === 'sql' && t.filePath ? ' · ' + t.filePath : ''}` : ''}
           >
             <span class="ticon"><Icon name={tabIcon(t)} size={14} /></span>
+            {#if several && c}<span class="tdb" style:--b={colorOf(c.jdbc?.driver, c.driver)}>{badge(c)}</span>{/if}
             <span class="tname">{t.title}</span>
+            {#if several && c}<span class="tconn" class:prod={c.environment === 'production'}>{c.name}</span>{/if}
             {#if t.kind === 'sql' && t.running}<span class="spin"></span>{/if}
             {#if (t.kind === 'sql' && t.inTransaction) || (t.kind === 'table' && (Object.keys(t.edits.changed).length || t.edits.deleted.length || t.edits.added.length)) || (t.kind === 'design' && !!t.design && JSON.stringify(t.design) !== t.saved)}<span class="unsaved" title={tr('Alterações pendentes', 'Pending changes')}></span>{:else if t.kind === 'sql' && t.dirty && t.filePath}<span class="unsaved file" title={tr('Arquivo não salvo', 'Unsaved file')}></span>{/if}
             <button class="x" aria-label={tr('Fechar aba', 'Close tab')} onclick={(e) => (e.stopPropagation(), app.requestClose(t.id))}><Icon name="close" size={12} /></button>
@@ -674,6 +683,35 @@
     color: var(--c);
     display: flex;
     flex: none;
+  }
+  .several .tab {
+    max-width: 290px;
+  }
+  .several .tname {
+    flex: 0 1 auto;
+  }
+  .tdb {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 22px;
+    height: 16px;
+    border-radius: 4px;
+    font: 600 9px/1 var(--mono);
+    color: color-mix(in srgb, var(--b) 70%, var(--ink));
+    background: color-mix(in srgb, var(--b) 24%, var(--panel));
+  }
+  .tconn {
+    flex: 0 2 auto;
+    min-width: 30px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .tconn.prod {
+    color: var(--red);
   }
   .tname {
     overflow: hidden;

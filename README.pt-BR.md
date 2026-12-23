@@ -69,6 +69,8 @@ A interface segue o idioma do sistema: português ou inglês.
   DDL; renomear, esvaziar e excluir, sempre mostrando o SQL antes.
 - Aba de tabela: dados com filtro `WHERE`, em que cada condição sai sozinha, e `ORDER BY`, e a estrutura inteira em
   uma página: colunas, índices, restrições, relações e DDL.
+- Com abas de mais de um banco abertas, uma barra mostra quais estão em uso, cada aba diz de qual é, e
+  **Consultar juntos** cruza os dados deles.
 - Painel de detalhes (Ctrl+Shift+D): acompanha a linha selecionada e mostra todos
   os valores dela, para ler e editar, com o valor de antes e o SQL que vai rodar, ou as colunas da tabela aberta.
 - Edição na grade: editar células, colar blocos de uma planilha, incluir,
