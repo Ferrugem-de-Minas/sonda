@@ -848,7 +848,7 @@ GO").await;
     let script = db.dump("loja.dbo", true).await;
     db.rows(&script).await;
     assert_eq!(db.rows("EXEC totals").await, json!([[2]]));
-    administration(&db, "sqlserver", "dbo.customers", true).await;
+    administration(&db, "sqlserver", "loja.dbo.customers", true).await;
     make_objects(&db, "sqlserver").await;
     db.done();
 }

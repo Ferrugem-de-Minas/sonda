@@ -5078,6 +5078,8 @@ dependencies = [
  "generic-array",
  "log",
  "percent-encoding",
+ "rand 0.10.5",
+ "rsa",
  "serde",
  "sha1 0.11.0",
  "sha2 0.11.3",
