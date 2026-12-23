@@ -53,4 +53,12 @@ folder?: string, environment?: Environment,
 /**
  * Statements that run at the start of every connection.
  */
-initSql?: string, };
+initSql?: string, 
+/**
+ * Speak to the server every minute, for networks that cut quiet connections.
+ */
+keepAlive?: boolean, 
+/**
+ * New editors wait for a commit; the preference of the app when absent.
+ */
+manualCommit?: boolean | null, };

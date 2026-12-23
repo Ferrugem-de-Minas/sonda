@@ -3,6 +3,9 @@
   import { app, formatMs, type SqlTab } from '../../state/app.svelte';
   import { FORMATS } from '../../api';
   import type { SelectionStats } from '../../lib/format';
+  import type { ShownResult } from '../../state/app.svelte';
+  import ChartView from './ChartView.svelte';
+  import TextView from './TextView.svelte';
   import type { ResultSet } from '../../api/types';
   import { canAnalyze, FORMATTER } from '../../lib/dialects.svelte';
   import SqlEditor from './SqlEditor.svelte';
@@ -24,7 +27,7 @@
   const dialect = $derived(conn?.driver ?? 'postgres');
   const schemaName = $derived(app.sqlSchema(tab));
   const completion = $derived(schemaName ? (app.completion[`${tab.connId}|${schemaName}`] ?? {}) : {});
-  const rs = $derived<ResultSet | undefined>(tab.results[tab.activeResult]);
+  const rs = $derived<ShownResult | undefined>(tab.results[tab.activeResult]);
 
   $effect(() => {
     const s = schemaName;
@@ -89,7 +92,7 @@
   }
 
   function errorRange(r: ResultSet | undefined) {
-    if (!r?.error) return null;
+    if (!r?.error || (r as ShownResult).pinned) return null;
     if (r.error.position) {
       const chars = [...r.statement];
       const before = chars.slice(0, r.error.position - 1).join('');
@@ -115,7 +118,25 @@
     window.addEventListener('pointerup', up);
   }
 
-  function resultLabel(r: ResultSet, i: number) {
+  const fresh = $derived(tab.results.filter((r) => !r.pinned));
+  const said = $derived(fresh.reduce((n, r) => n + r.messages.length, 0));
+
+  function pin(r: ShownResult) {
+    if (r.pinned) {
+      const i = tab.results.indexOf(r);
+      r.pinned = undefined;
+      // Only what the last run brought stays without a pin.
+      if (r.start < 0) tab.results.splice(i, 1);
+      tab.activeResult = Math.max(0, Math.min(tab.activeResult, tab.results.length - 1));
+      return;
+    }
+    r.pinned = new Date().toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  }
+  const VIEWS = [['grid', 'table', tr('Grade', 'Grid')], ['chart', 'chart', tr('Gráfico', 'Chart')], ['text', 'script', tr('Texto', 'Text')]] as const;
+
+  function resultLabel(r: ShownResult, i: number) {
+    if (r.pinned) return `${r.pinned} · ${r.rows.length}${r.truncated ? '+' : ''}`;
+    i = fresh.indexOf(r);
     const kw = r.statement.replace(/^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*/, '').split(/\s+/)[0]?.toUpperCase() ?? '';
     if (r.error) return tr(`${i + 1} · erro`, `${i + 1} · error`);
     if (r.isQuery) return `${i + 1} · ${kw} ${r.rows.length}${r.truncated ? '+' : ''}`;
@@ -187,9 +208,17 @@
     void app.explain(tab, cur.text, analyze);
   }
 
-  function command(c: 'save' | 'open' | 'format' | 'explain') {
+  function outline() {
+    const list = editor?.outline() ?? [];
+    if (!list.length || !box) return;
+    const r = box.getBoundingClientRect();
+    menu = { x: r.left + 60, y: r.top + 12, items: list.slice(0, 200).map((s) => ({ label: s.text.length > 70 ? s.text.slice(0, 69) + '…' : s.text, hint: String(s.line), action: () => editor?.goTo(s.at) })) };
+  }
+
+  function command(c: 'save' | 'open' | 'format' | 'explain' | 'outline') {
     if (c === 'save') void app.saveFile(tab);
     else if (c === 'open') void app.openFile(tab);
+    else if (c === 'outline') outline();
     else if (c === 'format') void format();
     else explain();
   }
@@ -200,7 +229,8 @@
       { label: tab.filePath ? tr('Salvar', 'Save') : tr('Salvar como arquivo', 'Save as file'), icon: 'save', hint: 'Ctrl+S', action: () => app.saveFile(tab) },
     ];
     if (tab.filePath) items.push({ label: tr('Salvar como…', 'Save as…'), action: () => app.saveFile(tab, true) });
-    items.push('-', { label: tr('Formatar SQL', 'Format SQL'), icon: 'wand', hint: 'Ctrl+Shift+F', action: format });
+    items.push('-', { label: tr('Ir para um comando…', 'Go to a statement…'), icon: 'script', hint: 'Ctrl+Shift+O', action: () => setTimeout(outline) });
+    items.push({ label: tr('Formatar SQL', 'Format SQL'), icon: 'wand', hint: 'Ctrl+Shift+F', action: format });
     items.push({ label: tr('Plano de execução', 'Execution plan'), icon: 'plan', hint: 'Ctrl+E', action: () => explain() });
     if (canAnalyze(dialect)) items.push({ label: dialect === 'clickhouse' ? tr('Plano do pipeline', 'Pipeline plan') : tr('Plano com execução real', 'Plan with actual execution'), icon: 'activity', action: () => explain(true) });
     menu = { ...below(e), items };
@@ -286,6 +316,7 @@
             app.scriptEdited(tab);
           }}
           onCommand={command}
+          onDefinition={(names) => void app.openDefinition(tab.connId, schemaName ?? undefined, names)}
           onRun={(mode, cursor, sel) => {
             const ai = mode !== 'all' ? aiRequest() : null;
             if (ai) void aiWrite(ai);
@@ -310,17 +341,28 @@
     <div class="splitter" role="separator" aria-orientation="horizontal" onpointerdown={startDrag}><span></span></div>
 
     <div class="results">
-      {#if tab.results.length > 1}
+      {#if tab.results.length > 1 || said || tab.activeResult < 0}
         <div class="rtabs scroll-thin">
           {#each tab.results as r, i (i)}
-            <button class="rtab" class:active={i === tab.activeResult} class:err={!!r.error} onclick={() => (tab.activeResult = i)}>{resultLabel(r, i)}</button>
+            <button class="rtab" class:active={i === tab.activeResult} class:err={!!r.error} title={r.statement.slice(0, 400)} onclick={() => (tab.activeResult = i)}>{#if r.pinned}<Icon name="pin" size={11} />{/if}{resultLabel(r, i)}</button>
           {/each}
+          {#if fresh.length}<button class="rtab" class:active={tab.activeResult < 0} onclick={() => (tab.activeResult = -1)}>{tr('Saída', 'Output')}{#if said}<em>{said}</em>{/if}</button>{/if}
         </div>
       {/if}
 
       <div class="rbody">
         {#if tab.plan}
           <PlanView plan={tab.plan} onClose={() => (tab.plan = null)} />
+        {:else if tab.activeResult < 0 && fresh.length}
+          <div class="output scroll-thin">
+            {#each fresh as r, i (i)}
+              <div class="oline" class:bad={!!r.error}>
+                <button onclick={() => (tab.activeResult = tab.results.indexOf(r))}><code>{r.statement.replace(/\s+/g, ' ').slice(0, 160)}</code></button>
+                <span>{r.error ? r.error.message : r.isQuery ? `${r.rows.length.toLocaleString(locale)}${r.truncated ? '+' : ''} ${tr('linhas', 'rows')}` : r.rowsAffected === null ? 'ok' : `${r.rowsAffected.toLocaleString(locale)} ${tr('afetadas', 'affected')}`} · {formatMs(r.durationMs)}</span>
+                {#each r.messages as m, k (k)}<pre>{m}</pre>{/each}
+              </div>
+            {/each}
+          </div>
         {:else if tab.running && !rs}
           <div class="state"><span class="pulse"></span>{tr('Executando…', 'Running…')} {formatMs(now - tab.startedAt)}</div>
         {:else if !rs}
@@ -340,6 +382,10 @@
             <button class="btn sm explain" onclick={() => app.explainError(tab.connId, rs.statement, errorText(rs))}><Icon name="sparkle" size={13} />{tr('Explicar com a IA', 'Explain with AI')}</button>
             <pre>{rs.statement}</pre>
           </div>
+        {:else if rs.isQuery && rs.view === 'chart'}
+          {#key rs.statement}<ChartView columns={rs.columns} rows={rs.rows} truncated={rs.truncated} bind:spec={() => rs.chart ?? null, (v) => (rs.chart = v)} />{/key}
+        {:else if rs.isQuery && rs.view === 'text'}
+          <TextView columns={rs.columns} rows={rs.rows} />
         {:else if rs.isQuery}
           <Grid columns={rs.columns} rows={rs.rows} truncated={rs.truncated} loading={tab.running} onLoadMore={() => app.loadMore(tab)} emptyText={tr('A consulta não retornou linhas', 'The query returned no rows')} {dialect} bind:stats bind:recordView />
         {:else}
@@ -347,6 +393,7 @@
             <Icon name="info" size={16} />
             {rs.rowsAffected === null ? tr('Comando executado', 'Command executed') : `${rs.rowsAffected.toLocaleString(locale)} ${rs.rowsAffected === 1 ? tr('linha afetada', 'row affected') : tr('linhas afetadas', 'rows affected')}`}
             <span class="muted">· {formatMs(rs.durationMs)}</span>
+            {#if rs.messages.length}<pre class="msgs scroll-thin">{rs.messages.join('\n')}</pre>{/if}
           </div>
         {/if}
         {#if tab.running && rs}<div class="busy"></div>{/if}
@@ -359,6 +406,10 @@
           {#if rs.truncated}<button class="btn sm ghost" disabled={tab.running} onclick={() => app.loadMore(tab)}>{tr('Carregar mais', 'Load more')} {app.rowLimit.toLocaleString(locale)}</button>{/if}
           <span class="grow"></span>
           {#if stats}<StatsBar {stats} />{:else}<span class="muted tip">{tr('Clique duplo abre o valor · botão direito copia como JSON, INSERT e mais', 'Double-click opens the value · right-click copies as JSON, INSERT and more')}</span>{/if}
+          <span class="rviews" role="group" aria-label={tr('Como ver', 'View as')}>
+            {#each VIEWS as [v, icon, label] (v)}<button class:on={(rs.view ?? 'grid') === v} title={label} aria-label={label} aria-pressed={(rs.view ?? 'grid') === v} onclick={() => (rs.view = v)}><Icon name={icon} size={14} /></button>{/each}
+          </span>
+          <button class="btn sm ghost" class:on={!!rs.pinned} onclick={() => pin(rs)} title={tr('Guarda este resultado quando você rodar outra consulta', 'Keeps this result when you run another query')}><Icon name="pin" size={13} />{rs.pinned ? tr('Soltar', 'Unpin') : tr('Fixar', 'Pin')}</button>
           <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title={tr('Ver uma linha por vez', 'View one row at a time')}><Icon name="record" size={13} />{tr('Registro', 'Record')}</button>
           <button class="btn sm" onclick={(e) => exportMenu(e, rs)} title={tr('Exporta o resultado completo, não só as linhas carregadas', 'Exports the complete result, not just the loaded rows')}><Icon name="download" size={14} />{tr('Exportar', 'Export')}</button>
         </footer>
@@ -507,6 +558,77 @@
     flex: 1;
     min-width: 0;
   }
+  .rtab em {
+    margin-left: 6px;
+    font-style: normal;
+    color: var(--teal);
+  }
+  .rviews {
+    display: flex;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .rviews button {
+    all: unset;
+    display: grid;
+    place-items: center;
+    width: 29px;
+    height: 24px;
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .rviews .on {
+    background: var(--accent-soft);
+    color: var(--ink);
+  }
+  .rviews button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .output {
+    height: 100%;
+    overflow: auto;
+    padding: 8px 14px;
+    font-size: 12.5px;
+  }
+  .oline {
+    padding: 5px 0;
+    border-bottom: 1px solid var(--line-soft);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 16px;
+  }
+  .oline button {
+    all: unset;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .oline button:focus-visible {
+    outline: 2px solid var(--accent);
+  }
+  .oline > span {
+    color: var(--muted);
+  }
+  .oline.bad > span {
+    color: var(--red);
+  }
+  .oline pre,
+  .msgs {
+    grid-column: 1 / -1;
+    margin: 2px 0;
+    font: 12.5px/1.5 var(--mono);
+    color: var(--ink-2);
+    white-space: pre-wrap;
+  }
+  .msgs {
+    flex-basis: 100%;
+    max-height: 60%;
+    overflow: auto;
+    text-align: left;
+  }
   .history {
     width: 300px;
     border-left: 1px solid var(--line);
@@ -634,6 +756,8 @@
     color: var(--muted);
   }
   .state.done {
+    flex-wrap: wrap;
+    align-content: center;
     color: var(--ink);
   }
   .keys {

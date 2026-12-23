@@ -16,6 +16,11 @@
     } else first?.focus();
   });
 
+  function close() {
+    app.dialog = null;
+    d.cancel?.();
+  }
+
   async function act(i: number) {
     if (busy) return;
     if (d.input && !value.trim()) return;
@@ -32,9 +37,9 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (app.dialog = null)} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && close()} />
 
-<div class="modal-backdrop" role="presentation" onclick={() => (app.dialog = null)}></div>
+<div class="modal-backdrop" role="presentation" onclick={() => close()}></div>
 <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="cftitle" style:--w={d.sql ? '560px' : '440px'}>
   <form
     onsubmit={(e) => {
@@ -52,7 +57,7 @@
     {/if}
     {#if d.sql}<pre class="sql">{d.sql}</pre>{/if}
     <div class="actions">
-      <button type="button" class="btn ghost" onclick={() => (app.dialog = null)}>{tr('Cancelar', 'Cancel')}</button>
+      <button type="button" class="btn ghost" onclick={() => close()}>{tr('Cancelar', 'Cancel')}</button>
       {#each d.buttons as b, i (i)}
         {#if i === 0}
           <button type="submit" class="btn {b.tone ?? 'primary'}" bind:this={first} disabled={busy || (!!d.input && !value.trim())}>{b.label}</button>

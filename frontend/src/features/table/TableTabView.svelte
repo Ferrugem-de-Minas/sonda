@@ -7,7 +7,9 @@
   import type { Cell } from '../../api/types';
   import type { RowChange } from '../../api/generated/RowChange';
   import type { CellValue } from '../../api/generated/CellValue';
-  import Grid, { type FilterOp } from '../../components/Grid.svelte';
+  import Relations from './Relations.svelte';
+  import { incoming, type Incoming } from './relations';
+  import Grid, { type FilterOp, type Sort } from '../../components/Grid.svelte';
   import Icon from '../../components/Icon.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
   import StatsBar from '../../components/StatsBar.svelte';
@@ -44,6 +46,7 @@
           ['columns', tr(`Colunas ${d ? d.columns.length : ''}`, `Columns ${d ? d.columns.length : ''}`)],
           ['indexes', tr(`Índices ${d ? d.indexes.length : ''}`, `Indexes ${d ? d.indexes.length : ''}`)],
           ['constraints', tr(`Restrições ${d ? d.constraints.length : ''}`, `Constraints ${d ? d.constraints.length : ''}`)],
+          ...(['table', 'partitioned'].includes(tab.objKind) && conn?.driver !== 'clickhouse' ? [['relations', tr('Relações', 'Relations')] as const] : []),
           ['ddl', 'DDL'],
         ] as const),
   );
@@ -57,7 +60,7 @@
 
   async function applyFilter() {
     if (blockedByEdits()) return;
-    tab.sort = null;
+    tab.sort = [];
     tab.where = whereDraft;
     tab.orderBy = orderDraft;
     tab.loading = true;
@@ -240,8 +243,10 @@
     return out;
   }
 
-  async function save(dryRun = false) {
+  async function save(dryRun = false, sure = dryRun) {
     if (!pending || saving) return;
+    // In production the SQL is always shown first.
+    if (!sure && app.conn(tab.connId)?.environment === 'production') return save(true);
     saving = true;
     try {
       const r = await rpc('saveChanges', { id: tab.connId, schema: tab.schema, table: tab.name, columns: cols, changes: changes(), dryRun });
@@ -252,7 +257,7 @@
             ? tr(`${tab.name} não tem chave primária, então cada linha é achada por todas as colunas. Se houver linhas iguais, o salvamento para sem mudar nada.`, `${tab.name} has no primary key, so each row is matched by all its columns. If there are identical rows, saving stops without changing anything.`)
             : tr('Tudo roda numa transação: se um comando falhar ou mudar mais de uma linha, nada é salvo.', 'Everything runs in one transaction: if a command fails or changes more than one row, nothing is saved.'),
           sql: r.statements.join(';\n') + ';',
-          buttons: [{ label: tr('Salvar', 'Save'), tone: 'primary', action: () => save() }],
+          buttons: [{ label: tr('Salvar', 'Save'), tone: 'primary', action: () => save(false, true) }],
         });
         return;
       }
@@ -275,16 +280,16 @@
     return true;
   }
 
-  function onSort(col: number, dir: 1 | -1 | null) {
+  function onSort(sort: Sort[]) {
     if (blockedByEdits()) return;
-    tab.sort = dir ? { col: cols[col].name, dir } : null;
+    tab.sort = sort.map((s) => ({ col: cols[s.col].name, dir: s.dir }));
     void app.reloadTableData(tab);
   }
   const sortState = $derived.by(() => {
-    const s = tab.sort;
-    if (!s) return null;
-    const i = cols.findIndex((c) => c.name === s.col);
-    return i >= 0 ? { col: i, dir: s.dir } : null;
+    return tab.sort.flatMap((s) => {
+      const i = cols.findIndex((c) => c.name === s.col);
+      return i >= 0 ? [{ col: i, dir: s.dir }] : [];
+    });
   });
 
   function onFilter(col: number, op: FilterOp, value: Cell) {
@@ -295,6 +300,60 @@
     tab.where = tab.where.trim() ? `(${tab.where.trim()}) AND ${cond}` : cond;
     whereDraft = tab.where;
     void app.reloadTableData(tab);
+  }
+
+  /** Asks the database, which knows the rows that aren't loaded; what is filtered now stays filtered. */
+  async function onValues(col: number) {
+    const name = quoteIdent(cols[col].name, dialect);
+    const where = tab.where.trim() ? `\nWHERE ${tab.where.trim()}` : '';
+    const sql = `SELECT ${name}, COUNT(*) AS n\nFROM ${quoted}${where}\nGROUP BY ${name}\nORDER BY 2 DESC`;
+    const [rs] = (await rpc('query', { id: tab.connId, session: `values-${tab.id}`, sql, mode: 'exact', limit: 1000 })).results;
+    if (rs.error) throw new Error(rs.error.message);
+    return rs.rows.map((r) => ({ value: r[0], count: Number(r[1]) }));
+  }
+  function onFilterIn(col: number, values: Cell[]) {
+    if (blockedByEdits()) return;
+    const name = quoteIdent(cols[col].name, dialect);
+    const real = values.filter((v) => v !== null).map((v) => sqlLiteral(v, cols[col], dialect));
+    // Oracle takes at most 1000 values in one list.
+    const lists = Array.from({ length: Math.ceil(real.length / 1000) }, (_, i) => real.slice(i * 1000, i * 1000 + 1000));
+    const parts = [...lists.map((l) => (l.length === 1 ? `${name} = ${l[0]}` : `${name} IN (${l.join(', ')})`)), ...(values.includes(null) ? [`${name} IS NULL`] : [])];
+    const cond = parts.length > 1 ? `(${parts.join(' OR ')})` : parts[0];
+    tab.where = whereDraft = tab.where.trim() ? `(${tab.where.trim()}) AND ${cond}` : cond;
+    void app.reloadTableData(tab);
+  }
+  function appendRows(n: number) {
+    const first = shown.length;
+    for (let i = 0; i < n; i++) tab.edits.added.push({ values: cols.map(() => null), set: [] });
+    return first;
+  }
+
+  /** The rows of other tables that point to this one. */
+  function rowActions(row: number): (MenuItem | '-')[] {
+    if (!['table', 'partitioned'].includes(tab.objKind) || dialect === 'clickhouse' || row >= base.length) return [];
+    const at = { x: innerWidth / 2 - 130, y: innerHeight / 3 };
+    return [{ label: tr('Linhas que usam esta…', 'Rows that use this one…'), icon: 'link', action: () => void showUses(row, at) }];
+  }
+  async function showUses(row: number, at: { x: number; y: number }) {
+    try {
+      const links = await incoming(tab.connId, tab.schema, tab.name);
+      const items = links.flatMap((l) => {
+        const where = whereOf(l, row);
+        return where ? [{ label: l.from, icon: 'table', hint: l.fromColumns.join(', '), action: () => app.openTable(tab.connId, tab.schema, l.from, 'table', where) }] : [];
+      });
+      if (items.length) menu = { ...at, items };
+      else app.notify(tr(`Nenhuma tabela de ${tab.schema} aponta para ${tab.name}.`, `No table in ${tab.schema} points to ${tab.name}.`), 'info');
+    } catch (e) {
+      app.notify(String((e as Error).message ?? e), 'error');
+    }
+  }
+  function whereOf(l: Incoming, row: number): string | null {
+    const out = l.toColumns.map((c, k) => {
+      const i = cols.findIndex((x) => x.name === c);
+      const v = i < 0 ? null : base[row][i];
+      return v === null ? null : `${quoteIdent(l.fromColumns[k], dialect)} = ${sqlLiteral(v, cols[i], dialect)}`;
+    });
+    return out.length && out.every(Boolean) ? out.join(' AND ') : null;
   }
 
   const keyColumns = $derived.by(() => {
@@ -334,7 +393,7 @@
   function clearFilter() {
     if (blockedByEdits()) return;
     tab.where = whereDraft = '';
-    tab.sort = null;
+    tab.sort = [];
     tab.orderBy = orderDraft = '';
     void app.reloadTableData(tab);
   }
@@ -414,6 +473,10 @@
             onDuplicateRows={duplicateRows}
             onAddRow={addRow}
             {onFilter}
+            {onValues}
+            {onFilterIn}
+            onAppendRows={appendRows}
+            {rowActions}
             {keyColumns}
             onFollowKey={followKey}
             bind:stats
@@ -433,7 +496,7 @@
             <span><b>{tab.data.rows.length.toLocaleString(locale)}</b> {tab.data.rows.length === 1 ? tr('carregada', 'loaded') : tr('carregadas', 'loaded')}{d?.rowEstimate != null ? ` ${tr('de', 'of')} ~${formatCount(d.rowEstimate)}` : ''}</span>
             <span class="muted">{tab.data.durationMs < 1 ? '<1 ms' : `${Math.round(tab.data.durationMs)} ms`}</span>
             {#if tab.data.truncated}<button class="btn sm ghost" onclick={more} disabled={tab.loading}>{tr('Carregar mais', 'Load more')}</button>{/if}
-            {#if tab.where || tab.sort}<button class="btn sm ghost" onclick={clearFilter}><Icon name="close" size={12} />{tab.where ? (tab.sort ? tr('Limpar filtro e ordem', 'Clear filter and order') : tr('Limpar filtro', 'Clear filter')) : tr('Limpar ordem', 'Clear order')}</button>{/if}
+            {#if tab.where || tab.sort.length}<button class="btn sm ghost" onclick={clearFilter}><Icon name="close" size={12} />{tab.where ? (tab.sort.length ? tr('Limpar filtro e ordem', 'Clear filter and order') : tr('Limpar filtro', 'Clear filter')) : tr('Limpar ordem', 'Clear order')}</button>{/if}
           {/if}
           <span class="grow"></span>
           <StatsBar {stats} />
@@ -515,6 +578,8 @@
           </table>
         {/if}
       </div>
+    {:else if tab.view === 'relations' && d}
+      <Relations {tab} details={d} />
     {:else if tab.view === 'ddl'}
       <div class="ddl">
         <button class="btn sm copybtn" onclick={() => copy(d?.ddl ?? '')}><Icon name="copy" size={13} />{tr('Copiar', 'Copy')}</button>

@@ -343,6 +343,9 @@ rpc_methods! {
     "runTask" => |s, a: RunTaskArg| -> app::tasks::TaskRun {
         s.run_task(&a.id, &a.stamp, a.scheduled).await?
     }
+    "keepAlive" => |s, a: IdArg| -> () {
+        s.keep_alive(&a.id).await?
+    }
     "cancel" => |s, a: SessionArg| -> () {
         let key = format!("{}\u{1}{}", a.id, a.session);
         let backend = s.backends.lock().unwrap().get(&key).copied();

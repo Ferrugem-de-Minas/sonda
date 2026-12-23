@@ -66,6 +66,11 @@ export const screen: Record<string, Handler> = {
   open_tab: async (a, call) => {
     const { what } = a;
     if (what === 'tasks') app.openTasks();
+    else if (what === 'history') app.openHistory(a.connection ? connection(a.connection).id : '');
+    else if (what === 'drivers') {
+      app.dialog = { kind: 'drivers' };
+      return 'showing the drivers';
+    }
     else if (what === 'tree' || what === 'scripts') {
       app.setSideView(what);
       return `showing ${what}`;
@@ -113,11 +118,15 @@ export const screen: Record<string, Handler> = {
     const t = tabOf(a.tab);
     const cut = (rows: unknown[]) => rows.slice(0, a.limit ?? 50);
     if (t.kind === 'sql') {
+      if (t.results.length && a.show) {
+        t.activeResult = Math.max(0, t.activeResult);
+        t.results[t.activeResult].view = a.show;
+      }
       const results = t.results.map((r) => resultText({ ...r, rows: cut(r.rows) as typeof r.rows, truncated: r.truncated || r.rows.length > (a.limit ?? 50) }));
       return [tabLine(t), hideText(t.sql) || '(empty)', ...results.map((r, i) => `-- result ${i + 1}\n${r}`)].join('\n\n');
     }
     if (t.kind === 'table') {
-      return [tabLine(t), `${t.schema}.${t.name}, showing ${t.view}${t.where ? `, where ${t.where}` : ''}${t.sort ? `, by ${t.sort.col} ${t.sort.dir === 1 ? 'asc' : 'desc'}` : ''}`, ...(t.error ? [`error: ${t.error}`] : []), ...(t.data ? [resultText({ ...t.data, rows: cut(t.data.rows) as typeof t.data.rows })] : [])].join('\n');
+      return [tabLine(t), `${t.schema}.${t.name}, showing ${t.view}${t.where ? `, where ${t.where}` : ''}${t.sort.length ? `, by ${t.sort.map((s) => `${s.col} ${s.dir === 1 ? 'asc' : 'desc'}`).join(', ')}` : ''}`, ...(t.error ? [`error: ${t.error}`] : []), ...(t.data ? [resultText({ ...t.data, rows: cut(t.data.rows) as typeof t.data.rows })] : [])].join('\n');
     }
     return `${tabLine(t)}\nUse the tool of this subject to read its content.`;
   },
@@ -150,7 +159,7 @@ export const screen: Record<string, Handler> = {
   view_history: async (a) => {
     const id = a.connection && connection(a.connection).id;
     const list = app.history.filter((h) => (!id || h.connId === id) && (!a.search || h.sql.toLowerCase().includes(a.search.toLowerCase()))).slice(0, a.limit ?? 30);
-    return hideText(list.map((h) => `${new Date(h.at).toLocaleString('sv')} ${app.conn(h.connId)?.name ?? 'deleted connection'} ${h.ok ? `${Math.round(h.ms)} ms` : 'failed'}\n${h.sql}`).join('\n\n')) || 'Nothing found.';
+    return hideText(list.map((h) => `${new Date(h.at).toLocaleString('sv')} ${app.conn(h.connId)?.name ?? 'deleted connection'} ${h.ok ? `${Math.round(h.ms)} ms` : `failed${h.error ? `: ${h.error}` : ''}`}\n${h.sql}`).join('\n\n')) || 'Nothing found.';
   },
 
   view_settings: async () => {

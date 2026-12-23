@@ -65,6 +65,8 @@
     folder: initial?.folder ?? '',
     environment: initial?.environment ?? 'none',
     initSql: initial?.initSql ?? '',
+    keepAlive: initial?.keepAlive ?? false,
+    manualCommit: initial?.manualCommit ?? null,
   });
 
   drivers.load().catch((e) => (test = { ok: false, text: String((e as Error).message ?? e) }));
@@ -675,6 +677,22 @@
               <span>{tr('Somente leitura', 'Read-only')}<small>{tr('Bloqueia INSERT, UPDATE, DELETE e alterações de estrutura. Bom para produção.', 'Blocks INSERT, UPDATE, DELETE and structure changes. Good for production.')}</small></span>
             </label>
 
+            {#if form.driver !== 'clickhouse'}
+              <label>
+                <span>{tr('Alterações em editores novos', 'Changes in new editors')}</span>
+                <select class="input" value={form.manualCommit === null ? '' : String(form.manualCommit)} onchange={(e) => (form.manualCommit = e.currentTarget.value === '' ? null : e.currentTarget.value === 'true')}>
+                  <option value="">{tr('Como nas preferências', 'As in the preferences')}</option>
+                  <option value="false">{tr('Valem na hora', 'Take effect at once')}</option>
+                  <option value="true">{tr('Esperam eu confirmar', 'Wait for me to commit')}</option>
+                </select>
+              </label>
+            {/if}
+            {#if ['postgres', 'mysql', 'oracle', 'sqlserver'].includes(form.driver)}
+              <label class="check full">
+                <input type="checkbox" bind:checked={form.keepAlive} />
+                <span>{tr('Manter as sessões ativas', 'Keep the sessions alive')}<small>{tr('Fala com o servidor a cada minuto. Para redes e VPNs que derrubam conexões paradas.', 'Speaks to the server every minute. For networks and VPNs that drop quiet connections.')}</small></span>
+              </label>
+            {/if}
             {#if !joined}
               <label class="full">
                 <span>{tr('SQL ao conectar', 'SQL when connecting')}</span>

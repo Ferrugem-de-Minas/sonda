@@ -50,6 +50,14 @@ pub struct ConnectionConfig {
     #[serde(skip_serializing_if = "String::is_empty")]
     #[ts(as = "Option<String>", optional)]
     pub init_sql: String,
+    /// Speak to the server every minute, for networks that cut quiet connections.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub keep_alive: bool,
+    /// New editors wait for a commit; the preference of the app when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub manual_commit: Option<bool>,
 }
 
 /// What the database is used for. In production, statements that change data

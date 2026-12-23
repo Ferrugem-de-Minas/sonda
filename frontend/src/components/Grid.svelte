@@ -11,9 +11,13 @@
   import Icon from './Icon.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import ValueViewer from './ValueViewer.svelte';
+  import ValuesFilter from './ValuesFilter.svelte';
+  import { parseBlock } from '../lib/format';
   import { parseGeometry } from '../lib/geo';
 
   export type FilterOp = '=' | '<>' | 'null' | 'notnull';
+  export type Sort = { col: number; dir: 1 | -1 };
+  export type ValueCount = { value: Cell; count: number };
 
   let {
     columns,
@@ -24,7 +28,7 @@
     emptyText = tr('Nenhuma linha', 'No rows'),
     dialect = 'postgres',
     tableName,
-    sortState = null,
+    sortState = [],
     onSort,
     editable = false,
     rowMarks = {},
@@ -35,6 +39,10 @@
     onDuplicateRows,
     onAddRow,
     onFilter,
+    onValues,
+    onFilterIn,
+    onAppendRows,
+    rowActions,
     keyColumns = {},
     onFollowKey,
     stats = $bindable(null),
@@ -50,8 +58,8 @@
     /** Quoted table name for "copy as INSERT". */
     tableName?: string;
     /** Sort done by the caller (ORDER BY); without onSort the grid sorts what it holds. */
-    sortState?: { col: number; dir: 1 | -1 } | null;
-    onSort?: (col: number, dir: 1 | -1 | null) => void;
+    sortState?: Sort[];
+    onSort?: (sort: Sort[]) => void;
     editable?: boolean;
     rowMarks?: Record<number, 'new' | 'del'>;
     /** `${row}:${col}` of changed cells. */
@@ -63,6 +71,13 @@
     onDuplicateRows?: (rows: number[]) => void;
     onAddRow?: () => void;
     onFilter?: (col: number, op: FilterOp, value: Cell) => void;
+    /** The distinct values of a column; without it, the ones the grid holds. */
+    onValues?: (col: number) => Promise<ValueCount[]>;
+    onFilterIn?: (col: number, values: Cell[]) => void;
+    /** Adds empty rows at the end and says the index of the first, for a pasted block. */
+    onAppendRows?: (count: number) => number;
+    /** More items for the menu of a row. */
+    rowActions?: (row: number) => (MenuItem | '-')[];
     /** Column index → what it references, for "open referenced row". */
     keyColumns?: Record<number, string>;
     onFollowKey?: (col: number, value: Cell) => void;
@@ -78,7 +93,12 @@
   let scrollTop = $state(0);
   let viewH = $state(400);
   let widths = $state<number[]>([]);
-  let localSort = $state<{ col: number; dir: 1 | -1 } | null>(null);
+  let localSort = $state<Sort[]>([]);
+  /** Values kept in each column when the grid filters by itself. */
+  let kept = $state<Record<number, Cell[]>>({});
+  let valuesOf = $state<{ ci: number; x: number; y: number } | null>(null);
+  /** The column whose values colour the rows. */
+  let tint = $state<number | null>(null);
   let anchor = $state<{ r: number; c: number } | null>(null);
   let focus = $state<{ r: number; c: number } | null>(null);
   let viewer = $state<{ r: number; c: number } | null>(null);
@@ -115,7 +135,9 @@
         groupBy = [];
         groupPick = null;
         groupSum = null;
-        localSort = null;
+        localSort = [];
+        kept = {};
+        tint = null;
       }
       anchor = focus = viewer = editing = null;
       if (scroller) scroller.scrollTop = 0;
@@ -175,10 +197,18 @@
   const order = $derived.by(() => {
     let idx = rows.map((_, i) => i);
     if (groupPick !== null && groupBy.length) idx = idx.filter((i) => groupKey(rows[i]) === groupPick || rowMarks[i] === 'new');
-    if (!localSort || onSort) return idx;
-    const { col, dir } = localSort;
-    const kind = columns[col]?.kind ?? 'text';
-    return idx.sort((x, y) => compare(rows[x][col], rows[y][col], kind) * dir);
+    for (const [ci, values] of Object.entries(kept)) {
+      const set = new Set(values);
+      idx = idx.filter((i) => set.has(rows[i][Number(ci)]));
+    }
+    if (!localSort.length || onSort) return idx;
+    return idx.sort((x, y) => {
+      for (const { col, dir } of localSort) {
+        const n = compare(rows[x][col], rows[y][col], columns[col]?.kind ?? 'text');
+        if (n) return n * dir;
+      }
+      return x - y;
+    });
   });
 
   const total = $derived(order.length);
@@ -204,10 +234,92 @@
     if (truncated && !loading && onLoadMore && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - ROW_H * 12) onLoadMore();
   }
 
-  function toggleSort(i: number) {
-    const next: { col: number; dir: 1 | -1 } | null = !sort || sort.col !== i ? { col: i, dir: 1 } : sort.dir === 1 ? { col: i, dir: -1 } : null;
-    if (onSort) onSort(i, next?.dir ?? null);
+  /** Ascending, descending, off; with Shift the other columns keep their order. */
+  function toggleSort(i: number, more = false) {
+    const cur = sort.find((s) => s.col === i);
+    const next: Sort[] = !cur ? [{ col: i, dir: 1 }] : cur.dir === 1 ? [{ col: i, dir: -1 }] : [];
+    applySort(!more ? next : cur ? sort.flatMap((s) => (s.col === i ? next : [s])) : [...sort, ...next]);
+  }
+  function applySort(next: Sort[]) {
+    if (onSort) onSort(next);
     else localSort = next;
+  }
+
+  /** The values of a column with how many rows have each, most common first. */
+  function countValues(ci: number): ValueCount[] {
+    const m = new Map<Cell, number>();
+    for (const r of rows) m.set(r[ci], (m.get(r[ci]) ?? 0) + 1);
+    return [...m].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || compare(a.value, b.value, columns[ci].kind));
+  }
+  function pickValues(ci: number, values: Cell[] | null) {
+    valuesOf = null;
+    if (onFilterIn) {
+      if (values) onFilterIn(ci, values);
+      return;
+    }
+    const { [ci]: _, ...rest } = kept;
+    kept = values ? { ...rest, [ci]: values } : rest;
+    anchor = focus = viewer = null;
+    if (scroller) scroller.scrollTop = 0;
+  }
+
+  // Rows coloured by the value of a column: a shade of one hue for numbers, a hue for each of the most common texts.
+  const TINTS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+  const colorFor = $derived.by((): ((v: Cell) => string | null) | null => {
+    const ci = tint;
+    if (ci === null || !columns[ci]) return null;
+    if (columns[ci].kind === 'number') {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const r of rows) {
+        const n = r[ci] === null ? NaN : Number(r[ci]);
+        if (n < lo) lo = n;
+        if (n > hi) hi = n;
+      }
+      return (v) => (v === null || Number.isNaN(Number(v)) ? null : `color-mix(in srgb, #338ced ${Math.round(4 + (hi > lo ? (Number(v) - lo) / (hi - lo) : 1) * 36)}%, transparent)`);
+    }
+    const m = new Map(countValues(ci).slice(0, TINTS.length).map((x, i) => [x.value, TINTS[i]]));
+    return (v) => (m.has(v) ? `color-mix(in srgb, ${m.get(v)} 20%, transparent)` : null);
+  });
+
+  // Pasting a block from a spreadsheet or from the grid itself.
+  function onPaste(e: ClipboardEvent) {
+    const g = range;
+    if (editing || !editable || !g) return;
+    const text = e.clipboardData?.getData('text/plain');
+    if (!text) return;
+    e.preventDefault();
+    const block = parseBlock(text);
+    // A block that starts with the names of the columns was copied with its header.
+    if (block.length > 1 && block[0].length === ncols && block[0].every((t, c) => t === columns[vis[c]].name)) block.shift();
+    const one = block.length === 1 && block[0].length === 1;
+    const height = one ? g.r2 - g.r1 + 1 : block.length;
+    const width = one ? g.c2 - g.c1 + 1 : Math.min(block[0].length, ncols - g.c1);
+    const extra = g.r1 + height - total;
+    const at = Array.from({ length: Math.min(height, total - g.r1) }, (_, i) => order[g.r1 + i]);
+    if (extra > 0 && onAppendRows) {
+      const first = onAppendRows(extra);
+      for (let i = 0; i < extra; i++) at.push(first + i);
+    }
+    let left = 0;
+    at.forEach((row, r) => {
+      if (rowMarks[row] === 'del') return;
+      for (let c = 0; c < width; c++) {
+        const ci = vis[g.c1 + c];
+        const col = columns[ci];
+        const t = one ? block[0][0] : block[r][c];
+        if (t === undefined) continue;
+        if (col.kind === 'binary') {
+          left++;
+          continue;
+        }
+        onEdit?.(row, ci, t === '' && col.kind !== 'text' ? null : parseTyped(t, col));
+      }
+    });
+    if (extra > 0 && !onAppendRows) left += extra * width;
+    if (left) app.notify(tr(`${left} valores não couberam na grade.`, `${left} values didn't fit in the grid.`), 'info');
+    focus = { r: g.r1 + at.length - 1, c: g.c1 + width - 1 };
+    anchor = { r: g.r1, c: g.c1 };
   }
 
   // Column resize
@@ -490,7 +602,7 @@
       items.push('-');
       if (v === null) {
         items.push({ label: tr(`Filtrar ${col.name} IS NULL`, `Filter ${col.name} IS NULL`), icon: 'filter', action: () => onFilter(ci, 'null', v) });
-        items.push({ label: `Filtrar ${col.name} IS NOT NULL`, icon: 'filter', action: () => onFilter(ci, 'notnull', v) });
+        items.push({ label: tr(`Filtrar ${col.name} IS NOT NULL`, `Filter ${col.name} IS NOT NULL`), icon: 'filter', action: () => onFilter(ci, 'notnull', v) });
       } else {
         items.push({ label: tr(`Filtrar ${col.name} = ${short(v)}`, `Filter ${col.name} = ${short(v)}`), icon: 'filter', action: () => onFilter(ci, '=', v) });
         items.push({ label: tr(`Filtrar ${col.name} <> ${short(v)}`, `Filter ${col.name} <> ${short(v)}`), icon: 'filter', action: () => onFilter(ci, '<>', v) });
@@ -499,6 +611,8 @@
     if (onFollowKey && keyColumns[ci] && v !== null) {
       items.push({ label: tr(`Abrir ${keyColumns[ci]}`, `Open ${keyColumns[ci]}`), icon: 'link', action: () => onFollowKey(ci, v) });
     }
+    const more = rowActions?.(order[r]) ?? [];
+    if (more.length) items.push('-', ...more);
     if (editable) {
       const sel = selectedRows();
       const deleted = sel.length > 0 && sel.every((x) => rowMarks[x] === 'del');
@@ -606,15 +720,19 @@
   const groupMax = $derived(groups.length ? groups[0].count : 1);
   const numericCols = $derived(columns.map((c, i) => ({ c, i })).filter((x) => x.c.kind === 'number'));
   const fmtNum = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: 2 });
-  const showCell = (v: Cell) => (v === null ? 'NULL' : v === '' ? '(vazio)' : String(v));
+  const showCell = (v: Cell) => (v === null ? 'NULL' : v === '' ? tr('(vazio)', '(empty)') : String(v));
 
   function openHeadMenu(e: MouseEvent, ci: number) {
     e.preventDefault();
     const col = columns[ci];
     const d = vis.indexOf(ci);
     const items: (MenuItem | '-')[] = [
-      { label: tr('Ordenar crescente', 'Sort ascending'), action: () => setSort(ci, 1) },
-      { label: tr('Ordenar decrescente', 'Sort descending'), action: () => setSort(ci, -1) },
+      { label: tr('Ordenar crescente', 'Sort ascending'), action: () => applySort([{ col: ci, dir: 1 }]) },
+      { label: tr('Ordenar decrescente', 'Sort descending'), action: () => applySort([{ col: ci, dir: -1 }]) },
+      ...(sort.length && !sort.some((s) => s.col === ci) ? [{ label: tr('Desempatar por esta coluna', 'Then sort by this column'), hint: 'Shift+' + tr('clique', 'click'), action: () => toggleSort(ci, true) }] : []),
+      ...(col.kind !== 'binary' ? ['-' as const, { label: tr('Filtrar por valores…', 'Filter by values…'), icon: 'filter', action: () => (valuesOf = { ci, x: e.clientX, y: e.clientY }) }] : []),
+      ...(kept[ci] ? [{ label: tr('Tirar este filtro', 'Remove this filter'), icon: 'close', action: () => pickValues(ci, null) }] : []),
+      { label: tint === ci ? tr('Tirar as cores', 'Remove the colours') : tr('Colorir linhas por valor', 'Colour rows by value'), icon: 'palette', action: () => (tint = tint === ci ? null : ci) },
       '-',
       { label: frozen === d + 1 ? tr('Soltar colunas fixas', 'Unpin columns') : d === 0 ? tr(`Fixar ${col.name} à esquerda`, `Pin ${col.name} to the left`) : tr(`Fixar até ${col.name}`, `Pin up to ${col.name}`), icon: 'pin', action: () => freezeTo(ci) },
       { label: groupBy.includes(ci) ? tr('Tirar do agrupamento', 'Remove from grouping') : tr(`Agrupar por ${col.name}`, `Group by ${col.name}`), icon: 'group', action: () => toggleGroup(ci) },
@@ -626,11 +744,6 @@
     if (vis.length < columns.length) items.push({ label: tr(`Mostrar todas (${columns.length - vis.length} ocultas)`, `Show all (${columns.length - vis.length} hidden)`), icon: 'eye', action: showAll });
     menu = { x: e.clientX, y: e.clientY, items };
   }
-  function setSort(i: number, dir: 1 | -1) {
-    if (onSort) onSort(i, dir);
-    else localSort = { col: i, dir };
-  }
-
   const recordRow = $derived(recordView && total ? Math.min(focus?.r ?? 0, total - 1) : 0);
 
   function moveRecord(d: number) {
@@ -748,6 +861,7 @@
       bind:clientHeight={viewH}
       onscroll={onScroll}
       onkeydown={onKey}
+      onpaste={onPaste}
       tabindex="0"
       role="grid"
       aria-rowcount={total}
@@ -764,20 +878,22 @@
             {@const c = columns[ci]}
             <div
               class="hcell"
-              class:sorted={sort?.col === ci}
+              class:sorted={sort.some((s) => s.col === ci)}
+              class:kept={!!kept[ci]}
               class:frz={d < frozen}
               class:frzlast={d === frozen - 1}
               class:grouped={groupBy.includes(ci)}
               style:left={d < frozen ? `${lefts[d]}px` : null}
               role="columnheader"
               tabindex="-1"
-              title={tr(`${c.name} · ${c.typeName}${onSort ? ' · clique para ordenar no banco' : ''} · botão direito para mais`, `${c.name} · ${c.typeName}${onSort ? ' · click to sort in the database' : ''} · right-click for more`)}
+              title={tr(`${c.name} · ${c.typeName}${onSort ? ' · clique para ordenar no banco' : ''} · Shift+clique ordena por várias · botão direito para mais`, `${c.name} · ${c.typeName}${onSort ? ' · click to sort in the database' : ''} · Shift+click to sort by several · right-click for more`)}
               oncontextmenu={(e) => openHeadMenu(e, ci)}
             >
-              <button class="hbtn" onclick={() => toggleSort(ci)} ondblclick={() => clickHeader(ci)}>
+              <button class="hbtn" onclick={(e) => toggleSort(ci, e.shiftKey)} ondblclick={() => clickHeader(ci)}>
                 <span class="hname">{#if d < frozen}<span class="pinmark"><Icon name="pin" size={10} /></span>{/if}{c.name}</span>
                 <span class="htype">{showType(c.typeName)}</span>
-                {#if sort?.col === ci}<span class="arrow">{sort.dir === 1 ? '↑' : '↓'}</span>{/if}
+                {#if kept[ci]}<span class="arrow"><Icon name="filter" size={11} /></span>{/if}
+                {#if sort.some((s) => s.col === ci)}{@const at = sort.findIndex((s) => s.col === ci)}<span class="arrow">{sort[at].dir === 1 ? '↑' : '↓'}{#if sort.length > 1}<sub>{at + 1}</sub>{/if}</span>{/if}
               </button>
               <span class="resize" role="separator" aria-orientation="vertical" onpointerdown={(e) => startResize(e, ci)} ondblclick={() => autoFit(ci)}></span>
             </div>
@@ -789,7 +905,7 @@
             {@const di = order[r]}
             {@const row = rows[di]}
             {@const mark = rowMarks[di]}
-            <div class="row" class:alt={r % 2 === 1} class:new={mark === 'new'} class:del={mark === 'del'} style:grid-template-columns={templ} role="row">
+            <div class="row" style:--tint={colorFor?.(row[tint!]) ?? null} class:tinted={!!colorFor} class:alt={r % 2 === 1} class:new={mark === 'new'} class:del={mark === 'del'} style:grid-template-columns={templ} role="row">
               <button class="cell num" class:rowsel={range && r >= range.r1 && r <= range.r2} onclick={(e) => clickRow(e, r)} oncontextmenu={(e) => openMenu(e, r, 0)}>
                 {#if mark === 'new'}<span class="plus">+</span>{:else}{r + 1}{/if}
               </button>
@@ -837,7 +953,10 @@
       </div>
     </div>
     {#if total === 0}
-      <div class="empty over">{groupPick !== null ? tr('Nenhuma linha neste grupo', 'No rows in this group') : emptyText}</div>
+      <div class="empty over">{Object.keys(kept).length ? tr('Nenhuma linha carregada passa no filtro', 'No loaded row passes the filter') : groupPick !== null ? tr('Nenhuma linha neste grupo', 'No rows in this group') : emptyText}</div>
+    {/if}
+    {#if valuesOf}
+      {#key valuesOf}<ValuesFilter x={valuesOf.x} y={valuesOf.y} name={columns[valuesOf.ci].name} picked={kept[valuesOf.ci] ?? null} load={() => { const ci = valuesOf!.ci; return onValues ? onValues(ci) : Promise.resolve(countValues(ci)); }} onPick={(v) => pickValues(valuesOf!.ci, v)} onClose={() => (valuesOf = null)} />{/key}
     {/if}
     {#if colsOpen}
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
@@ -956,6 +1075,9 @@
     background: var(--panel-2);
     border-bottom: 1px solid var(--line);
   }
+  .arrow sub {
+    font-size: 9px;
+  }
   .hcell {
     position: relative;
     display: flex;
@@ -1040,6 +1162,10 @@
   .row.alt {
     --rowbg: var(--row-alt);
     background: var(--row-alt);
+  }
+  .row.tinted {
+    --rowbg: var(--tint, transparent);
+    background: var(--rowbg);
   }
   .row:hover {
     --rowbg: var(--panel-3);

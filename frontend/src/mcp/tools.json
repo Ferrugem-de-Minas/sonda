@@ -29,7 +29,8 @@
             "mysql",
             "sqlite",
             "clickhouse"
-          ]
+          ],
+          "description": "Databases Sonda reaches by itself. For others use jdbc_driver, or join."
         },
         "host": {
           "type": "string"
@@ -93,6 +94,29 @@
             "key_file": {
               "type": "string",
               "description": "Absolute path of the private key. Without it, the password is used."
+            },
+            "agent": {
+              "type": "boolean",
+              "description": "Log in with the keys of the SSH agent."
+            },
+            "jump": {
+              "type": "object",
+              "description": "Another SSH server to go through first.",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer"
+                },
+                "user": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "host"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -104,18 +128,85 @@
         "ask_password": {
           "type": "boolean",
           "description": "Ask for the database password (true by default, except for SQLite)."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Folder of the connection list; / separates levels. Empty takes it out."
+        },
+        "environment": {
+          "type": "string",
+          "enum": [
+            "none",
+            "development",
+            "test",
+            "production"
+          ],
+          "description": "In production the app asks before anything that changes data."
+        },
+        "init_sql": {
+          "type": "string",
+          "description": "Statements that run at the start of every connection."
+        },
+        "jdbc_driver": {
+          "type": "string",
+          "description": "Id or name of a driver of list_drivers, for the other databases (Oracle, SQL Server, DuckDB…)."
+        },
+        "url": {
+          "type": "string",
+          "description": "Whole JDBC address, when host, port and database are not enough. Never put passwords in it."
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Settings of the JDBC driver. Empty removes one."
+        },
+        "join": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "description": "Joins saved connections in one, with Trevo: one SELECT reads tables of all of them as alias.schema.table.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "connection": {
+                "type": "string",
+                "description": "Id or name of the connection."
+              },
+              "writable": {
+                "type": "boolean",
+                "description": "Accept INSERT, UPDATE and DELETE in it."
+              }
+            },
+            "required": [
+              "alias",
+              "connection"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "keep_alive": {
+          "type": "boolean",
+          "description": "Speak to the server every minute, for networks that cut quiet connections."
+        },
+        "manual_commit": {
+          "type": "boolean",
+          "description": "New editors of this connection start in manual commit."
         }
       },
       "required": [
-        "name",
-        "driver"
+        "name"
       ],
       "additionalProperties": false
     },
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
-      "openWorldHint": false
+      "openWorldHint": true
     }
   },
   {
@@ -193,6 +284,29 @@
             "key_file": {
               "type": "string",
               "description": "Absolute path of the private key. Without it, the password is used."
+            },
+            "agent": {
+              "type": "boolean",
+              "description": "Log in with the keys of the SSH agent."
+            },
+            "jump": {
+              "type": "object",
+              "description": "Another SSH server to go through first.",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer"
+                },
+                "user": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "host"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -204,6 +318,74 @@
         "change_password": {
           "type": "boolean",
           "description": "The user types a new password in the Sonda window."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Folder of the connection list; / separates levels. Empty takes it out."
+        },
+        "environment": {
+          "type": "string",
+          "enum": [
+            "none",
+            "development",
+            "test",
+            "production"
+          ],
+          "description": "In production the app asks before anything that changes data."
+        },
+        "init_sql": {
+          "type": "string",
+          "description": "Statements that run at the start of every connection."
+        },
+        "jdbc_driver": {
+          "type": "string",
+          "description": "Id or name of a driver of list_drivers, for the other databases (Oracle, SQL Server, DuckDB…)."
+        },
+        "url": {
+          "type": "string",
+          "description": "Whole JDBC address, when host, port and database are not enough. Never put passwords in it."
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Settings of the JDBC driver. Empty removes one."
+        },
+        "join": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "description": "Joins saved connections in one, with Trevo: one SELECT reads tables of all of them as alias.schema.table.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "connection": {
+                "type": "string",
+                "description": "Id or name of the connection."
+              },
+              "writable": {
+                "type": "boolean",
+                "description": "Accept INSERT, UPDATE and DELETE in it."
+              }
+            },
+            "required": [
+              "alias",
+              "connection"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "keep_alive": {
+          "type": "boolean",
+          "description": "Speak to the server every minute, for networks that cut quiet connections."
+        },
+        "manual_commit": {
+          "type": "boolean",
+          "description": "New editors of this connection start in manual commit."
         }
       },
       "required": [
@@ -302,6 +484,165 @@
       "required": [
         "connection"
       ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_drivers",
+    "description": "Lists the JDBC drivers Sonda knows, for databases it does not reach by itself, and which are installed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "search": {
+          "type": "string"
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "properties": {
+          "type": "boolean",
+          "description": "Shows the settings of the one driver found, instead."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "install_driver",
+    "description": "Downloads a JDBC driver, and Java if this computer has none. The user confirms in the Sonda window. Connecting also downloads what is missing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "type": "string",
+          "description": "Id or name."
+        }
+      },
+      "required": [
+        "driver"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "save_driver",
+    "description": "Adds a JDBC driver, or changes one that was added. A driver is a program that runs on this computer, so the user confirms in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "type": "string",
+          "description": "Id or name of the one to change."
+        },
+        "name": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "description": "Absolute paths of JARs, https links or Maven coordinates (group:artifact:version)."
+        },
+        "class": {
+          "type": "string",
+          "description": "Found in the JAR when missing."
+        },
+        "url": {
+          "type": "string",
+          "description": "Address format, such as jdbc:x://{host}:{port}/{database}."
+        },
+        "port": {
+          "type": "integer"
+        },
+        "reaches": {
+          "type": "string",
+          "enum": [
+            "server",
+            "file",
+            "url"
+          ]
+        },
+        "sql": {
+          "type": "string",
+          "enum": [
+            "ansi",
+            "hive",
+            "oracle",
+            "sqlserver"
+          ],
+          "description": "How names are quoted and rows limited."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_driver",
+    "description": "Deletes a driver that was added, or the downloaded files of one that comes with Sonda. The user confirms in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "type": "string",
+          "description": "Id or name."
+        }
+      },
+      "required": [
+        "driver"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "import_dbeaver",
+    "description": "Lists the connections saved in DBeaver on this computer; with \"connections\", brings them to Sonda after the user confirms in the window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "folder": {
+          "type": "string",
+          "description": "Absolute path of a DBeaver workspace, when it is not in the usual place."
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "description": "Ids or names."
+        },
+        "passwords": {
+          "type": "boolean",
+          "description": "Bring the saved passwords too (true by default). They are never shown."
+        }
+      },
       "additionalProperties": false
     },
     "annotations": {
@@ -1074,7 +1415,7 @@
   },
   {
     "name": "drop_objects",
-    "description": "Deletes tables, views, materialized views, dictionaries or foreign tables, with their data. It cannot be undone. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "description": "Deletes tables (with their data), views, functions, procedures, triggers, sequences and other objects. It cannot be undone. The user confirms in the Sonda window, where the exact SQL is shown.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1144,7 +1485,7 @@
   },
   {
     "name": "rename_object",
-    "description": "Renames a table or view. What uses the old name stops working. The user confirms in the Sonda window, where the exact SQL is shown.",
+    "description": "Renames a table, and in PostgreSQL also views, functions, sequences and types. What uses the old name stops working. The user confirms in the Sonda window, where the exact SQL is shown.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1173,6 +1514,146 @@
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "maintain_tables",
+    "description": "Maintenance of tables or of a whole schema: statistics, compaction, indexes, integrity. Without \"action\", lists what the database offers. The user confirms in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "description": "Empty for the whole schema."
+        },
+        "action": {
+          "type": "string",
+          "description": "One of the listed ids, such as analyze."
+        }
+      },
+      "required": [
+        "connection",
+        "schema"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "generate_rows",
+    "description": "Fills a table with made-up test rows that fit its columns and foreign keys. The user confirms in the Sonda window, where a sample is shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000,
+          "description": "(100 by default)."
+        },
+        "seed": {
+          "type": "integer",
+          "description": "The same seed makes the same rows."
+        },
+        "columns": {
+          "type": "object",
+          "description": "Content of some columns; the others are guessed from their name and type.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "skip",
+                  "null",
+                  "reference",
+                  "list",
+                  "sequence",
+                  "int",
+                  "decimal",
+                  "bool",
+                  "date",
+                  "datetime",
+                  "time",
+                  "uuid",
+                  "first",
+                  "person",
+                  "email",
+                  "phone",
+                  "company",
+                  "product",
+                  "street",
+                  "city",
+                  "state",
+                  "country",
+                  "zip",
+                  "url",
+                  "ip",
+                  "color",
+                  "word",
+                  "sentence",
+                  "text",
+                  "json"
+                ]
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "null_percent": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "connection",
+        "schema",
+        "table"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
       "openWorldHint": true
     }
   },
@@ -2513,7 +2994,9 @@
             "tree",
             "scripts",
             "assistant",
-            "script"
+            "script",
+            "history",
+            "drivers"
           ],
           "description": "design without a name starts a new table; tree and scripts are the side panel."
         },
@@ -2559,6 +3042,15 @@
           "minimum": 1,
           "maximum": 1000,
           "description": "Rows (50 by default)."
+        },
+        "show": {
+          "type": "string",
+          "enum": [
+            "grid",
+            "chart",
+            "text"
+          ],
+          "description": "Changes how the user sees the result of a sql tab."
         }
       },
       "additionalProperties": false

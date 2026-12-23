@@ -1,21 +1,72 @@
 /** SQL that removes, empties and renames objects, for the tree and the MCP. */
-import { overJdbc, qualified, quoteIdent } from '../../lib/dialects.svelte';
+import { overJdbc, placeParts, qualified, quoteIdent } from '../../lib/dialects.svelte';
 import type { ObjectInfo } from '../../api/types';
 
-/** The kinds that can be dropped and renamed, with the word each one uses. */
+/** The kinds that can be dropped, with the word each one uses. */
 export const DROP: Record<string, string> = { table: 'TABLE', partitioned: 'TABLE', view: 'VIEW', matview: 'MATERIALIZED VIEW', dictionary: 'DICTIONARY', foreign: 'FOREIGN TABLE', function: 'FUNCTION', procedure: 'PROCEDURE', sequence: 'SEQUENCE', trigger: 'TRIGGER', package: 'PACKAGE', synonym: 'SYNONYM', type: 'TYPE', event: 'EVENT', extension: 'EXTENSION' };
 
-type Target = Pick<ObjectInfo, 'name' | 'kind'>;
+type Target = Pick<ObjectInfo, 'name' | 'kind'> & { detail?: string | null };
 const full = (driver: string, schema: string, name: string) => qualified(schema, name, driver);
 
-export const dropSql = (driver: string, schema: string, o: Target) =>
-  `DROP ${driver === 'clickhouse' && o.kind === 'matview' ? 'VIEW' : DROP[o.kind]} ${full(driver, schema, o.name)};`;
+export function canDrop(driver: string, kind: string) {
+  if (!(kind in DROP)) return false;
+  if (kind === 'extension') return driver === 'postgres';
+  if (kind === 'event') return driver === 'mysql';
+  if (kind === 'dictionary') return driver === 'clickhouse';
+  if (driver === 'mysql' || driver === 'sqlite') return kind !== 'matview' && kind !== 'sequence' && kind !== 'type';
+  return true;
+}
 
-export const emptySql = (driver: string, schema: string, o: Target) =>
-  driver === 'sqlite' ? `DELETE FROM ${full(driver, schema, o.name)};` : `TRUNCATE TABLE ${full(driver, schema, o.name)};`;
+const TABLES = ['table', 'partitioned'];
+export function canRename(driver: string, kind: string) {
+  switch (driver) {
+    case 'postgres':
+      return [...TABLES, 'view', 'matview', 'foreign', 'sequence', 'type', 'function', 'procedure'].includes(kind);
+    case 'mysql':
+      return [...TABLES, 'view'].includes(kind);
+    case 'clickhouse':
+      return [...TABLES, 'view', 'matview', 'dictionary'].includes(kind);
+    default:
+      return TABLES.includes(kind);
+  }
+}
+
+/** A PostgreSQL routine is told apart by its arguments. */
+const args = (driver: string, o: Target) => (driver === 'postgres' && (o.kind === 'function' || o.kind === 'procedure') ? `(${o.detail ?? ''})` : '');
+
+/** `ddl` is the trigger's own code, which says the table PostgreSQL asks for. */
+export function dropSql(driver: string, schema: string, o: Target, ddl?: string | null) {
+  const word = driver === 'clickhouse' && o.kind === 'matview' ? 'VIEW' : DROP[o.kind];
+  if (o.kind === 'extension') return `DROP EXTENSION ${quoteIdent(o.name, driver)};`;
+  if (o.kind === 'trigger' && driver === 'postgres') {
+    const on = /\bON\s+((?:"(?:[^"]|"")+"|[\w$]+)(?:\.(?:"(?:[^"]|"")+"|[\w$]+))?)/i.exec(ddl ?? '')?.[1];
+    if (!on) throw new Error(`no table in the code of the trigger ${o.name}`);
+    return `DROP TRIGGER ${quoteIdent(o.name, driver)} ON ${on};`;
+  }
+  if (driver === 'clickhouse' && o.kind === 'function') return `DROP FUNCTION ${quoteIdent(o.name, driver)};`;
+  // SQL Server refuses the database in front of anything that is not a table.
+  const parts = placeParts(schema);
+  if (driver === 'sqlserver' && !TABLES.includes(o.kind) && parts.length > 1) {
+    return `USE ${quoteIdent(parts[0], driver)};\nDROP ${word} ${quoteIdent(parts[1], driver)}.${quoteIdent(o.name, driver)};`;
+  }
+  return `DROP ${word} ${full(driver, schema, o.name)}${args(driver, o)};`;
+}
+
+export function emptySql(driver: string, schema: string, o: Target) {
+  // Deleting row by row is the only way every database behind a driver has.
+  if (driver === 'sqlite' || driver === 'ansi') return `DELETE FROM ${full(driver, schema, o.name)};`;
+  return `TRUNCATE TABLE ${full(driver, schema, o.name)};`;
+}
 
 export function renameSql(driver: string, schema: string, o: Target, to: string) {
   if (driver === 'mysql' || driver === 'clickhouse') return `RENAME ${o.kind === 'dictionary' ? 'DICTIONARY' : 'TABLE'} ${full(driver, schema, o.name)} TO ${full(driver, schema, to)};`;
-  if (driver === 'sqlserver') return `EXEC sp_rename N'${full(driver, schema, o.name).replace(/'/g, "''")}', N'${to.replace(/'/g, "''")}';`;
-  return `ALTER ${driver === 'postgres' ? (DROP[o.kind] ?? 'TABLE') : 'TABLE'} ${full(driver, schema, o.name)} RENAME TO ${quoteIdent(to, driver)};`;
+  if (driver === 'sqlserver') {
+    const [db] = placeParts(schema).length > 1 ? placeParts(schema) : [''];
+    return `EXEC ${db ? `${quoteIdent(db, driver)}..` : ''}sp_rename N'${qualified(placeParts(schema).pop() ?? '', o.name, driver).replace(/'/g, "''")}', N'${to.replace(/'/g, "''")}';`;
+  }
+  return `ALTER ${driver === 'postgres' ? (DROP[o.kind] ?? 'TABLE') : 'TABLE'} ${full(driver, schema, o.name)}${args(driver, o)} RENAME TO ${quoteIdent(to, driver)};`;
 }
+
+/** Objects whose code can be changed and run again. */
+export const editableCode = (driver: string, kind: string) =>
+  driver === 'sqlite' ? ['view', 'trigger'].includes(kind) : ['function', 'procedure', 'trigger', 'package', 'view', 'matview'].includes(kind) && !(overJdbc(driver) && !['oracle', 'sqlserver'].includes(driver) && kind !== 'view');

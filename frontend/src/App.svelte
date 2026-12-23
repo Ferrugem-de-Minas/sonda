@@ -8,6 +8,12 @@
   import SqlTabView from './features/sql/SqlTabView.svelte';
   import TableTabView from './features/table/TableTabView.svelte';
   import ConnectionDialog from './features/connections/ConnectionDialog.svelte';
+  import MockDialog from './features/table/MockDialog.svelte';
+  import MaintenanceDialog from './features/admin/MaintenanceDialog.svelte';
+  import CommandPalette from './features/home/CommandPalette.svelte';
+  import HistoryTabView from './features/home/HistoryTabView.svelte';
+  import { environmentOf } from './features/connections/environments';
+  import Welcome from './features/home/Welcome.svelte';
   import DriversDialog from './features/connections/DriversDialog.svelte';
   import ImportConnectionsDialog from './features/connections/ImportConnectionsDialog.svelte';
   import PasswordDialog from './features/connections/PasswordDialog.svelte';
@@ -51,6 +57,7 @@
 
   const active = $derived(app.activeTab);
   const activeConn = $derived(app.conn(active?.connId ?? app.activeConnId));
+  const env = $derived(environmentOf(activeConn?.environment));
   const server = $derived(activeConn ? app.servers[activeConn.id] : undefined);
 
   // Theme and text sizes. "Automático" follows the system as it changes.
@@ -70,8 +77,9 @@
     root.setProperty('--grid-font', `${app.settings.gridFont}px`);
   });
 
+  let aliveTimer: ReturnType<typeof setInterval> | undefined;
   let taskTimer: ReturnType<typeof setInterval> | undefined;
-  $effect(() => () => clearInterval(taskTimer));
+  $effect(() => () => (clearInterval(taskTimer), clearInterval(aliveTimer)));
 
   onMount(async () => {
     try {
@@ -88,6 +96,7 @@
       } else await app.restoreScripts();
       // Saved tasks with an interval run by themselves while the app is open.
       await app.loadTasks();
+      aliveTimer = setInterval(() => app.keepAlive(), 60_000);
       taskTimer = setInterval(() => void app.tickTasks(), 30_000);
     } catch (e) {
       loadError = String((e as Error).message ?? e);
@@ -112,7 +121,16 @@
     const mod = e.ctrlKey || e.metaKey;
     if (!mod || app.dialog) return;
     const k = e.key.toLowerCase();
-    if (k === 'f' && e.shiftKey) {
+    if ((k === 'k' && !e.shiftKey) || (k === 'p' && !e.shiftKey)) {
+      e.preventDefault();
+      app.palette = !app.palette;
+    } else if (app.palette) {
+      return;
+    } else if (k === 'h' && !e.shiftKey) {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      app.openHistory();
+    } else if (k === 'f' && e.shiftKey) {
       // Inside the SQL editor the same keys format the script.
       if (e.defaultPrevented) return;
       const id = app.activeConnId ?? app.connections.find((c) => app.servers[c.id])?.id ?? app.connections[0]?.id;
@@ -148,6 +166,7 @@
     if (t.kind === 'tasks') return 'event';
     if (t.kind === 'compare') return 'compare';
     if (t.kind === 'debug') return 'bug';
+    if (t.kind === 'history') return 'history';
     return t.objKind === 'system' ? 'table' : t.objKind;
   }
 
@@ -164,7 +183,7 @@
 
 <svelte:window onkeydown={shortcuts} />
 
-<div class="shell" class:withai={app.aiOpen} style:--side="{sideW}px" style:--ai="{aiW}px">
+<div class="shell" class:withai={app.aiOpen} class:prod={activeConn?.environment === 'production'} style:--side="{sideW}px" style:--ai="{aiW}px">
   <header class="top">
     <div class="brand">
       <img src={logo} width="22" height="22" alt="" draggable="false" />
@@ -178,12 +197,18 @@
           <span class="led" class:live={!!server}></span>
           <b>{activeConn.name}</b>
           {#if server}<span class="ver">{server.version.split(/[ ,(]/).slice(0, 2).join(' ')}</span>{/if}
+          {#if env}<span class="env" style:--e={env.color}>{env.label}</span>{/if}
           {#if activeConn.readOnly}<span class="ro" title={tr('Somente leitura', 'Read-only')}><Icon name="lock" size={12} />{tr('leitura', 'read')}</span>{/if}
         </span>
       {/if}
     </div>
 
+    <button class="goto" onclick={() => (app.palette = true)} title={tr('Ir para tabela, script ou ação (Ctrl+K)', 'Go to a table, script or action (Ctrl+K)')}>
+      <Icon name="search" size={14} /><span>{tr('Ir para…', 'Go to…')}</span><kbd>Ctrl K</kbd>
+    </button>
+
     <div class="tools">
+      <button class="btn icon ghost" onclick={() => app.openHistory()} title={tr('Histórico de comandos (Ctrl+H)', 'Command history (Ctrl+H)')} aria-label={tr('Histórico de comandos', 'Command history')}><Icon name="history" size={15} /></button>
       <button class="btn sm ghost" onclick={() => app.openTasks()} title={tr('Exportações, backups e cópias guardados', 'Saved exports, backups and copies')}><Icon name="event" size={14} />{tr('Tarefas', 'Tasks')}{#if app.tasks.some((t) => t.runs[0] && !t.runs[0].ok)}<span class="taskbad" title={tr('A última execução de uma tarefa falhou', 'The last run of a task failed')}></span>{/if}</button>
       <button class="btn sm ghost" onclick={() => app.newSqlTab()} title={tr('Novo editor SQL (Ctrl+T)', 'New SQL editor (Ctrl+T)')}><Icon name="plus" size={14} />{tr('Editor SQL', 'SQL editor')}</button>
       <button class="btn sm ghost aibtn" class:on={app.aiOpen} onclick={() => app.toggleAi()} title={tr('Assistente com o Claude (Ctrl+J)', 'Assistant with Claude (Ctrl+J)')} aria-pressed={app.aiOpen}><Icon name="sparkle" size={14} />{tr('Assistente', 'Assistant')}</button>
@@ -232,32 +257,17 @@
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else if t.kind === 'compare'}<CompareTabView tab={t} />{:else if t.kind === 'debug'}<DebugTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else if t.kind === 'compare'}<CompareTabView tab={t} />{:else if t.kind === 'history'}<HistoryTabView tab={t} />{:else if t.kind === 'debug'}<DebugTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
           </div>
         {/each}
       </div>
     {:else if ready}
-      <div class="welcome">
-        <div class="rings" aria-hidden="true"><span></span><span></span><span></span></div>
-        {#if loadError}
+      {#if loadError}
+        <div class="welcome">
           <h1>{tr('Não consegui iniciar', "Couldn't start")}</h1>
           <p>{loadError}</p>
-        {:else if app.connections.length === 0}
-          <h1>{tr('Conecte seu primeiro banco', 'Connect your first database')}</h1>
-          <p>{tr('PostgreSQL, MySQL, SQLite ou ClickHouse. Cole um endereço de conexão ou preencha os campos.', 'PostgreSQL, MySQL, SQLite or ClickHouse. Paste a connection address or fill in the fields.')}</p>
-          <button class="btn primary lg" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" />{tr('Nova conexão', 'New connection')}</button>
-        {:else}
-          <h1>{tr('Escolha uma conexão', 'Choose a connection')}</h1>
-          <p>{tr('Clique duas vezes numa tabela para ver os dados, ou abra um editor SQL.', 'Double-click a table to see its data, or open an SQL editor.')}</p>
-          <button class="btn primary lg" onclick={() => app.newSqlTab()}><Icon name="sql" />{tr('Novo editor SQL', 'New SQL editor')}</button>
-        {/if}
-        <div class="hints">
-          <span><kbd>Ctrl</kbd> <kbd>T</kbd> {tr('novo editor', 'new editor')}</span>
-          <span><kbd>Ctrl</kbd> <kbd>W</kbd> {tr('fecha a aba', 'closes the tab')}</span>
-          <span><kbd>Ctrl</kbd> <kbd>Tab</kbd> {tr('próxima aba', 'next tab')}</span>
-          <span><kbd>Ctrl</kbd> <kbd>,</kbd> {tr('tema e preferências', 'theme and preferences')}</span>
         </div>
-      </div>
+      {:else}<Welcome />{/if}
     {/if}
   </main>
   {#if app.aiOpen}
@@ -266,10 +276,15 @@
   {/if}
 </div>
 
+{#if app.palette}<CommandPalette />{/if}
 {#if app.dialog?.kind === 'connection'}
   {#key app.dialog}<ConnectionDialog config={app.dialog.config} />{/key}
 {:else if app.dialog?.kind === 'drivers'}
   {#key app.dialog}<DriversDialog add={app.dialog.add} name={app.dialog.name} />{/key}
+{:else if app.dialog?.kind === 'mock'}
+  <MockDialog connId={app.dialog.connId} schema={app.dialog.schema} table={app.dialog.table} />
+{:else if app.dialog?.kind === 'maintenance'}
+  {#key app.dialog}<MaintenanceDialog connId={app.dialog.connId} schema={app.dialog.schema} tables={app.dialog.tables} />{/key}
 {:else if app.dialog?.kind === 'importConnections'}
   <ImportConnectionsDialog />
 {:else if app.dialog?.kind === 'password'}
@@ -378,7 +393,7 @@
     background: color-mix(in srgb, var(--yellow) 14%, transparent);
   }
   .where {
-    flex: 1;
+    flex: 1 1 0;
     min-width: 0;
   }
   .chip {
@@ -424,6 +439,38 @@
     color: var(--red);
     font-size: 11.5px;
     font-weight: 600;
+  }
+  .goto {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: clamp(150px, 24vw, 330px);
+    height: 28px;
+    padding: 0 7px 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .goto span {
+    flex: 1;
+    text-align: left;
+  }
+  .goto:hover {
+    border-color: var(--faint);
+    color: var(--ink);
+  }
+  .env {
+    padding: 0 6px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--e) 80%, var(--ink));
+    background: color-mix(in srgb, var(--e) 18%, transparent);
+  }
+  .shell.prod .top {
+    box-shadow: inset 0 2px 0 #ef5a3c;
   }
   .tools {
     display: flex;
@@ -597,60 +644,6 @@
     padding: 24px;
     gap: 6px;
   }
-  .rings {
-    position: relative;
-    width: 120px;
-    height: 120px;
-    margin-bottom: 18px;
-  }
-  .rings span {
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    border: 1.5px solid var(--accent);
-    opacity: 0;
-    animation: ping 3.6s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
-  }
-  .rings span:nth-child(2) {
-    animation-delay: 1.2s;
-  }
-  .rings span:nth-child(3) {
-    animation-delay: 2.4s;
-  }
-  .rings::after {
-    content: '';
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 14px;
-    height: 14px;
-    margin: -7px;
-    border-radius: 50%;
-    background: var(--teal);
-    box-shadow: 0 0 24px var(--teal);
-  }
-  @keyframes ping {
-    0% {
-      transform: scale(0.15);
-      opacity: 0.9;
-    }
-    100% {
-      transform: scale(1);
-      opacity: 0;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .rings span {
-      animation: none;
-      opacity: 0.25;
-    }
-    .rings span:nth-child(1) {
-      transform: scale(0.4);
-    }
-    .rings span:nth-child(2) {
-      transform: scale(0.7);
-    }
-  }
   h1 {
     margin: 0;
     font: 700 24px var(--display);
@@ -660,20 +653,6 @@
     margin: 0 0 14px;
     color: var(--muted);
     max-width: 420px;
-  }
-  .lg {
-    height: 38px;
-    padding: 0 18px;
-    font-size: 14px;
-  }
-  .hints {
-    display: flex;
-    gap: 18px;
-    margin-top: 26px;
-    color: var(--faint);
-    font-size: 12px;
-    flex-wrap: wrap;
-    justify-content: center;
   }
   .toast {
     position: fixed;

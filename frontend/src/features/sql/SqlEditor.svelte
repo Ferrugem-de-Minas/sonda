@@ -2,12 +2,12 @@
   import { tr } from '../../lib/i18n';
   import { onMount, onDestroy } from 'svelte';
   import { EditorState, Compartment, StateEffect, StateField, Prec, RangeSetBuilder } from '@codemirror/state';
-  import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, drawSelection, Decoration, ViewPlugin, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+  import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, drawSelection, Decoration, ViewPlugin, placeholder, hoverTooltip, type DecorationSet, type ViewUpdate } from '@codemirror/view';
   import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from '@codemirror/commands';
   import { sql, PostgreSQL, MySQL, SQLite, MSSQL, PLSQL, StandardSQL, SQLDialect } from '@codemirror/lang-sql';
   import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, snippetCompletion, type CompletionContext } from '@codemirror/autocomplete';
   import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
-  import { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput } from '@codemirror/language';
+  import { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput, codeFolding, foldGutter, foldKeymap, foldService } from '@codemirror/language';
   import { tags as t } from '@lezer/highlight';
   import { rpc, isDemo } from '../../api';
   import type { Dialect, Statement } from '../../api/types';
@@ -21,6 +21,7 @@
     onChange,
     onRun,
     onCommand,
+    onDefinition,
   }: {
     value: string;
     dialect: Dialect;
@@ -30,21 +31,23 @@
     onChange: (v: string) => void;
     onRun: (mode: 'current' | 'all' | 'selection', cursor: number, selection?: { from: number; to: number; text: string }) => void;
     /** Editor shortcuts handled by the tab: Ctrl+S, Ctrl+O, Ctrl+Shift+F, Ctrl+E. */
-    onCommand?: (c: 'save' | 'open' | 'format' | 'explain') => void;
+    /** Ctrl+click or F12 on a name: its parts, `schema.table`. */
+    onDefinition?: (names: string[]) => void;
+    onCommand?: (c: 'save' | 'open' | 'format' | 'explain' | 'outline') => void;
   } = $props();
 
   // Code templates, offered with the table and column names.
   const SNIPPETS = [
-    ['sel', 'SELECT com filtro', tr('SELECT ${*}\nFROM ${tabela}\nWHERE ${condição};', "SELECT ${*}\nFROM ${table}\nWHERE ${condition};")],
-    ['cnt', tr('contar linhas', 'count rows'), 'SELECT count(*) FROM ${tabela};'],
-    ['grp', tr('agrupar e contar', 'group and count'), 'SELECT ${coluna}, count(*) AS n\nFROM ${tabela}\nGROUP BY ${coluna}\nORDER BY n DESC;'],
-    ['dup', tr('achar duplicados', 'find duplicates'), 'SELECT ${coluna}, count(*) AS n\nFROM ${tabela}\nGROUP BY ${coluna}\nHAVING count(*) > 1;'],
-    ['join', tr('juntar duas tabelas', 'join two tables'), 'SELECT *\nFROM ${tabela_a} a\nJOIN ${tabela_b} b ON b.${id} = a.${chave};'],
-    ['ins', tr('inserir uma linha', 'insert a row'), 'INSERT INTO ${tabela} (${colunas})\nVALUES (${valores});'],
+    ['sel', tr('SELECT com filtro', 'SELECT with a filter'), tr('SELECT ${*}\nFROM ${tabela}\nWHERE ${condição};', "SELECT ${*}\nFROM ${table}\nWHERE ${condition};")],
+    ['cnt', tr('contar linhas', 'count rows'), tr('SELECT count(*) FROM ${tabela};', 'SELECT count(*) FROM ${table};')],
+    ['grp', tr('agrupar e contar', 'group and count'), tr('SELECT ${coluna}, count(*) AS n\nFROM ${tabela}\nGROUP BY ${coluna}\nORDER BY n DESC;', 'SELECT ${column}, count(*) AS n\nFROM ${table}\nGROUP BY ${column}\nORDER BY n DESC;')],
+    ['dup', tr('achar duplicados', 'find duplicates'), tr('SELECT ${coluna}, count(*) AS n\nFROM ${tabela}\nGROUP BY ${coluna}\nHAVING count(*) > 1;', 'SELECT ${column}, count(*) AS n\nFROM ${table}\nGROUP BY ${column}\nHAVING count(*) > 1;')],
+    ['join', tr('juntar duas tabelas', 'join two tables'), tr('SELECT *\nFROM ${tabela_a} a\nJOIN ${tabela_b} b ON b.${id} = a.${chave};', 'SELECT *\nFROM ${table_a} a\nJOIN ${table_b} b ON b.${id} = a.${key};')],
+    ['ins', tr('inserir uma linha', 'insert a row'), tr('INSERT INTO ${tabela} (${colunas})\nVALUES (${valores});', 'INSERT INTO ${table} (${columns})\nVALUES (${values});')],
     ['upd', tr('atualizar com filtro', 'update with a filter'), tr('UPDATE ${tabela}\nSET ${coluna} = ${valor}\nWHERE ${condição};', "UPDATE ${table}\nSET ${column} = ${value}\nWHERE ${condition};")],
     ['del', tr('excluir com filtro', 'delete with a filter'), tr('DELETE FROM ${tabela}\nWHERE ${condição};', "DELETE FROM ${table}\nWHERE ${condition};")],
-    ['cte', tr('consulta com WITH', 'query with WITH'), 'WITH ${nome} AS (\n  ${consulta}\n)\nSELECT * FROM ${nome};'],
-    ['ctab', tr('criar tabela', 'create table'), 'CREATE TABLE ${nome} (\n  id ${bigint} PRIMARY KEY,\n  ${coluna} ${text} NOT NULL\n);'],
+    ['cte', tr('consulta com WITH', 'query with WITH'), tr('WITH ${nome} AS (\n  ${consulta}\n)\nSELECT * FROM ${nome};', 'WITH ${name} AS (\n  ${query}\n)\nSELECT * FROM ${name};')],
+    ['ctab', tr('criar tabela', 'create table'), tr('CREATE TABLE ${nome} (\n  id ${bigint} PRIMARY KEY,\n  ${coluna} ${text} NOT NULL\n);', 'CREATE TABLE ${name} (\n  id ${bigint} PRIMARY KEY,\n  ${column} ${text} NOT NULL\n);')],
   ].map(([label, detail, body]) => snippetCompletion(body, { label, detail, type: 'text', boost: -1 }));
 
   function snippetSource(ctx: CompletionContext) {
@@ -104,6 +107,55 @@
     },
     { decorations: (p) => p.decorations },
   );
+
+  // ---- what a name is: hover shows the columns, Ctrl+click and F12 open it
+  const NAME = /(?:"(?:[^"]|"")+"|`[^`]+`|\[[^\]]+\]|[\p{L}_][\p{L}\p{N}_$#]*)(?:\s*\.\s*(?:"(?:[^"]|"")+"|`[^`]+`|\[[^\]]+\]|[\p{L}_][\p{L}\p{N}_$#]*))*/gu;
+  function nameAt(state: EditorState, pos: number): { from: number; to: number; names: string[] } | null {
+    const line = state.doc.lineAt(pos);
+    for (const m of line.text.matchAll(NAME)) {
+      const from = line.from + m.index;
+      if (pos < from || pos > from + m[0].length) continue;
+      const names = [...m[0].matchAll(/"((?:[^"]|"")+)"|`([^`]+)`|\[([^\]]+)\]|[^.\s]+/g)].map((x) => x[1]?.replace(/""/g, '"') ?? x[2] ?? x[3] ?? x[0]);
+      return { from, to: from + m[0].length, names };
+    }
+    return null;
+  }
+  const hover = hoverTooltip((v, pos) => {
+    const n = nameAt(v.state, pos);
+    if (!n) return null;
+    const wanted = n.names[n.names.length - 1].toLowerCase();
+    const table = Object.keys(completion).find((k) => k.toLowerCase() === wanted);
+    if (!table) return null;
+    return {
+      pos: n.from,
+      end: n.to,
+      above: true,
+      create: () => {
+        const dom = document.createElement('div');
+        dom.className = 'cm-table-tip';
+        const title = document.createElement('b');
+        title.textContent = table;
+        const cols = document.createElement('div');
+        const list = completion[table];
+        cols.textContent = list.slice(0, 40).join(', ') + (list.length > 40 ? ` … +${list.length - 40}` : '');
+        const how = document.createElement('small');
+        how.textContent = tr('Ctrl+clique abre', 'Ctrl+click opens it');
+        dom.append(title, cols, how);
+        return { dom };
+      },
+    };
+  });
+  function define(pos: number) {
+    const n = view && nameAt(view.state, pos);
+    if (n) onDefinition?.(n.names);
+    return !!n;
+  }
+  // A statement of several lines folds down to its first one.
+  const folds = foldService.of((state, from, to) => {
+    const s = state.field(statementsField, false)?.find((x) => x.start >= from && x.start <= to);
+    const end = s && Math.min(s.end, state.doc.length);
+    return s && end! > to ? { from: to, to: end! } : null;
+  });
 
   // ---- error underline
   const setError = StateEffect.define<{ from: number; to: number } | null>();
@@ -167,6 +219,18 @@
     view.focus();
   }
 
+  /** The statements of the script, for the list that goes to each one. */
+  export function outline(): { line: number; at: number; text: string }[] {
+    const v = view;
+    if (!v) return [];
+    return v.state.field(statementsField).map((s) => ({ line: v.state.doc.lineAt(Math.min(s.start, v.state.doc.length)).number, at: s.start, text: s.text.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim() }));
+  }
+  export function goTo(at: number) {
+    if (!view) return;
+    view.dispatch({ selection: { anchor: Math.min(at, view.state.doc.length) }, effects: EditorView.scrollIntoView(Math.min(at, view.state.doc.length), { y: 'start', yMargin: 40 }) });
+    view.focus();
+  }
+
   export function runCurrent() {
     run('current');
   }
@@ -212,6 +276,11 @@
     '.cm-tooltip-autocomplete > ul > li': { padding: '3px 10px !important' },
     '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--accent)', color: 'var(--accent-ink)' },
     '.cm-completionDetail': { color: 'var(--muted)', fontStyle: 'normal', marginLeft: '8px' },
+    '.cm-foldGutter .cm-gutterElement': { color: 'var(--faint)', cursor: 'pointer', width: '14px', textAlign: 'center' },
+    '.cm-foldPlaceholder': { backgroundColor: 'var(--accent-soft)', border: 'none', color: 'var(--muted)', padding: '0 6px' },
+    '.cm-table-tip': { maxWidth: '420px', padding: '9px 12px', font: '12.5px/1.5 var(--mono)', color: 'var(--ink-2)' },
+    '.cm-table-tip b': { display: 'block', color: 'var(--ink)' },
+    '.cm-table-tip small': { color: 'var(--muted)', fontFamily: 'var(--font)' },
     '.cm-placeholder': { color: 'var(--faint)' },
     '.cm-panels': { backgroundColor: 'var(--panel-2)', color: 'var(--ink)', borderColor: 'var(--line)' },
     '.cm-panel input, .cm-panel button': { fontFamily: 'var(--font)' },
@@ -257,6 +326,8 @@
               { key: 'Mod-Shift-Enter', run: () => run('all') },
               { key: 'Alt-x', run: () => run('all') },
               { key: 'Mod-/', run: toggleComment },
+              { key: 'F12', run: (v) => define(v.state.selection.main.head) },
+              { key: 'Mod-Shift-o', run: () => (onCommand?.('outline'), true) },
               { key: 'Mod-s', run: () => (onCommand?.('save'), true) },
               { key: 'Mod-o', run: () => (onCommand?.('open'), true) },
               { key: 'Mod-Shift-f', run: () => (onCommand?.('format'), true) },
@@ -277,9 +348,22 @@
           EditorState.languageData.of(() => [{ autocomplete: snippetSource }]),
           statementsField,
           band,
+          folds,
+          codeFolding({ placeholderText: '…' }),
+          foldGutter({ openText: '⌄', closedText: '›' }),
+          hover,
+          EditorView.domEventHandlers({
+            mousedown: (e, v) => {
+              if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return false;
+              const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+              if (pos === null || !define(pos)) return false;
+              e.preventDefault();
+              return true;
+            },
+          }),
           errorField,
           placeholder(tr('Escreva SQL aqui. Ctrl+Enter executa o comando sob o cursor.', 'Write SQL here. Ctrl+Enter runs the command under the cursor.')),
-          keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
+          keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...foldKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) {
               onChange(u.state.doc.toString());

@@ -12,7 +12,7 @@
   let pos = $state({ x: 0, y: 0 });
   $effect(() => {
     const r = el.getBoundingClientRect();
-    pos = { x: Math.min(x, innerWidth - r.width - 8), y: Math.min(y, innerHeight - r.height - 8) };
+    pos = { x: Math.max(8, Math.min(x, innerWidth - r.width - 8)), y: Math.max(8, Math.min(y, innerHeight - r.height - 8)) };
     (el.querySelector('button') as HTMLButtonElement | null)?.focus();
   });
   function key(e: KeyboardEvent) {
@@ -45,7 +45,7 @@
 <style>
   .backdrop { position: fixed; inset: 0; z-index: 50; }
   .menu {
-    position: fixed; z-index: 51; min-width: 210px; padding: 5px;
+    position: fixed; z-index: 51; min-width: 210px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 5px;
     background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
     animation: pop 0.09s ease-out;
   }

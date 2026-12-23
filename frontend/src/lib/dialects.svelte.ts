@@ -35,7 +35,8 @@ const RESERVED = new Set(
 );
 
 export function quoteIdent(name: string, dialect: string | undefined): string {
-  const reserved = RESERVED.has(name.toLowerCase());
+  // `public` is only reserved in Oracle and SQL Server, and every PostgreSQL has one.
+  const reserved = RESERVED.has(name.toLowerCase()) && !(name === 'public' && (dialect === 'postgres' || dialect === 'sqlite'));
   switch (dialect) {
     case 'mysql':
       return '`' + name.replace(/`/g, '``') + '`';

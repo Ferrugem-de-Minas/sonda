@@ -151,6 +151,7 @@ export interface RpcMethods {
   saveTask: { params: Task; result: Task };
   deleteTask: { params: IdArg; result: null };
   runTask: { params: RunTaskArg; result: TaskRun };
+  keepAlive: { params: IdArg; result: null };
   cancel: { params: SessionArg; result: null };
   closeSession: { params: SessionArg; result: null };
 }

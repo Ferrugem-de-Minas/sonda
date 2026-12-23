@@ -42,6 +42,9 @@ db.invoke = async (cmd: string, args: any) => {
       case 'listTasks': return db.tasks;
       case 'saveTask': { const t = { ...a, id: a.id || 't1' }; db.tasks = [...db.tasks.filter((x) => x.id !== t.id), t]; return t; }
       case 'deleteTask': return void (db.tasks = db.tasks.filter((t) => t.id !== a.id));
+      case 'jdbcStatus': return { java: { path: '/java', version: 17 }, drivers: [{ id: 'trevo', name: 'Trevo', dialect: 'ansi', kind: 'joined', class: 'x', url: 'jdbc:trevo:', files: [], custom: false, installed: true }] };
+      case 'driverClasses': return ['org.x.Driver'];
+      case 'saveDriver': return { ...a, id: 'mine' };
       case 'path_exists': return db.exists;
       case 'export_file': return 3;
     }
@@ -53,7 +56,7 @@ const { app } = await import('../state/app.svelte');
 const { handlers } = await import('./handle');
 const { DECLINED, HIDDEN, history, run, testCall } = await import('./bridge');
 const text = async (files: Record<string, () => Promise<unknown>>) => (await Promise.all(Object.values(files).map((f) => f()))).join('\n');
-const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob('../state/app.svelte.ts', { query: '?raw', import: 'default' })));
+const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob(['../state/app.svelte.ts', '../state/drivers.svelte.ts'], { query: '?raw', import: 'default' })));
 const rpcTypes = await text(import.meta.glob('../api/generated/rpc.ts', { query: '?raw', import: 'default' }));
 
 const go = (name: string, args: any = {}, call = testCall()) => run(handlers, name, args, call);
@@ -164,10 +167,37 @@ it('rows and structure: shows the SQL first, and only touches what exists', asyn
   const { design } = called('designTable').at(-1);
   expect(design.columns.map((c: any) => [c.original, c.name])).toEqual([['id', 'code'], [null, 'at']]);
   expect([design.primaryKey, design.indexes[0].columns]).toEqual([['code'], ['code']]);
-  await expect(go('drop_objects', { connection: 'shop', schema: 'public', names: ['orders', 'total'] })).rejects.toThrow('function');
+  const two = testCall();
+  await go('drop_objects', { connection: 'shop', schema: 'public', names: ['orders', 'total'] }, two);
+  expect(two.asked[0]).toContain('DROP FUNCTION public.total();');
   const call = testCall();
   await go('drop_objects', { connection: 'shop', schema: 'public', names: ['orders'] }, call);
   expect(call.asked[0]).toContain('DROP TABLE public.orders;');
+});
+
+it('test rows and maintenance show what will run', async () => {
+  const at = { connection: 'shop', schema: 'public' };
+  const call = testCall();
+  expect(await go('generate_rows', { ...at, table: 'orders', rows: 600, seed: 1, columns: { id: { kind: 'sequence', min: 50 } } }, call)).toContain('600');
+  expect(call.asked[0]).toContain('50');
+  expect(called('saveChanges').map((c) => c.changes.length)).toEqual([500, 100]);
+  await expect(go('generate_rows', { ...at, table: 'orders', columns: { nope: {} } })).rejects.toThrow('column not found');
+  expect(await go('maintain_tables', at)).toContain('VACUUM');
+  await expect(go('maintain_tables', { ...at, tables: ['orders'], action: 'full' }, no())).rejects.toThrow(DECLINED);
+  await expect(go('maintain_tables', { ...at, action: 'full', connection: 'prod' })).rejects.toThrow('read-only');
+});
+
+it('drivers and joined databases', async () => {
+  const call = testCall();
+  await go('create_connection', { name: 'both', join: [{ alias: 'a', connection: 'shop' }, { alias: 'b', connection: 'prod', writable: true }] }, call);
+  expect(call.asked[0]).toContain('a = shop');
+  expect(db.connections.at(-1).jdbc).toMatchObject({ driver: 'trevo', sources: [{ alias: 'a', connectionId: 'shop', writable: false }, { alias: 'b', connectionId: 'prod', writable: true }] });
+  await expect(go('create_connection', { name: 'x', join: [{ alias: 'a', connection: 'shop' }, { alias: 'a', connection: 'prod' }] })).rejects.toThrow('alias');
+  await expect(go('save_driver', { name: 'Mine', files: ['/x/mine.jar'] }, no())).rejects.toThrow(DECLINED);
+  expect(called('saveDriver')).toEqual([]);
+  await go('save_driver', { name: 'Mine', files: ['/x/mine.jar'] });
+  expect(called('saveDriver')[0]).toMatchObject({ class: 'org.x.Driver', custom: true });
+  await expect(go('delete_driver', { driver: 'trevo' }, no())).rejects.toThrow(DECLINED);
 });
 
 it('replacing a file asks, and exports only read', async () => {
