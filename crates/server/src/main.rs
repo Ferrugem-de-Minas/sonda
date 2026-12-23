@@ -151,7 +151,9 @@ async fn main() {
     if std::env::args().nth(1).as_deref() == Some("--mcp-db") {
         let store = arg("--store").map(PathBuf::from).expect("--store");
         let id = std::env::args().next_back().expect("id");
-        if let Err(e) = sonda_core::mcp::run_from_env(store, id).await {
+        if let Err(e) =
+            sonda_core::mcp::run_from_env(store, arg("--bundled").map(PathBuf::from), id).await
+        {
             eprintln!("{e:#}");
             std::process::exit(1);
         }
@@ -163,12 +165,20 @@ async fn main() {
         .unwrap_or_else(|| PathBuf::from("frontend/dist"));
     let store = arg("--store").map(PathBuf::from);
     let mut service = Service::new(store);
+    let bundled = arg("--bundled").map(PathBuf::from);
+    if let Some(folder) = &bundled {
+        service = service.with_bundled(folder);
+    }
     if std::env::args().any(|a| a == "--keychain") {
         service = service.with_vault(sonda_core::infrastructure::vault::Vault::system());
     }
     if let Ok(exe) = std::env::current_exe() {
         let store = service.store_path().display().to_string();
-        service = service.with_mcp_command(exe, vec!["--mcp-db".into(), "--store".into(), store]);
+        let mut args = vec!["--mcp-db".into(), "--store".into(), store];
+        if let Some(folder) = &bundled {
+            args.extend(["--bundled".into(), folder.display().to_string()]);
+        }
+        service = service.with_mcp_command(exe, args);
     }
     let app: App = Arc::new(service);
 

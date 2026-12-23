@@ -7,7 +7,7 @@
     "frontendDist": "../frontend/dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "npm --prefix ../frontend run dev",
-    "beforeBuildCommand": "npm --prefix ../frontend run build"
+    "beforeBuildCommand": "npm --prefix ../frontend run build && node ../src-tauri/bundle-trevo.mjs"
   },
   "app": {
     "windows": [
@@ -34,6 +34,9 @@
       "dmg",
       "app"
     ],
+    "resources": {
+      "bundled/": "bundled/"
+    },
     "category": "DeveloperTool",
     "shortDescription": "Lightweight database client",
     "longDescription": "Sonda is a lightweight database client for PostgreSQL, MySQL, ClickHouse, SQLite, Oracle, SQL Server and any other database with a JDBC driver.",

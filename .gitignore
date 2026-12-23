@@ -8,3 +8,8 @@ dev/loja.sqlite
 instaladores/
 dev/tls/out/
 dev/company/out/
+
+# Trevo, put there by src-tauri/bundle-trevo.mjs
+src-tauri/bundled/*
+!src-tauri/bundled/trevo.txt
+src-tauri/.trevo-ready

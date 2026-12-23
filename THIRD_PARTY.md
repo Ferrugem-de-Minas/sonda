@@ -84,6 +84,8 @@ seguem suas próprias licenças. As que mais pesam no produto:
 
 ## Drivers JDBC
 
-O Sonda não distribui drivers JDBC. Eles são baixados do Maven Central ou do
+O instalador traz só o Trevo (https://github.com/Ferrugem-de-Minas/trevo),
+nosso, sob a Apache License 2.0. O Sonda não distribui os outros drivers JDBC.
+Eles são baixados do Maven Central ou do
 endereço oficial quando alguém conecta, cada um com a sua licença. O mesmo
 vale para o Java (Eclipse Temurin), quando o computador não tem um.

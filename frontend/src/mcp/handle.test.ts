@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import tools from './tools.json';
 
 // A small stand-in for what the Rust side does.
-const db = vi.hoisted(() => ({ calls: [] as [string, any][], connections: [] as any[], scripts: {} as Record<string, string>, tasks: [] as any[], rows: [] as any[], error: null as any, exists: false, inTransaction: false, invoke: null as any }));
+const db = vi.hoisted(() => ({ calls: [] as [string, any][], connections: [] as any[], scripts: {} as Record<string, string>, tasks: [] as any[], rows: [] as any[], error: null as any, exists: false, bundled: false, inTransaction: false, invoke: null as any }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: db.invoke }));
 db.invoke = async (cmd: string, args: any) => {
@@ -42,7 +42,7 @@ db.invoke = async (cmd: string, args: any) => {
       case 'listTasks': return db.tasks;
       case 'saveTask': { const t = { ...a, id: a.id || 't1' }; db.tasks = [...db.tasks.filter((x) => x.id !== t.id), t]; return t; }
       case 'deleteTask': return void (db.tasks = db.tasks.filter((t) => t.id !== a.id));
-      case 'jdbcStatus': return { java: { path: '/java', version: 17 }, drivers: [{ id: 'trevo', name: 'Trevo', dialect: 'ansi', kind: 'joined', class: 'x', url: 'jdbc:trevo:', files: [], custom: false, installed: true }] };
+      case 'jdbcStatus': return { java: { path: '/java', version: 17 }, drivers: [{ id: 'trevo', name: 'Trevo', dialect: 'ansi', kind: 'joined', class: 'x', url: 'jdbc:trevo:', files: [], custom: false, installed: true, bundled: !!db.bundled }] };
       case 'driverClasses': return ['org.x.Driver'];
       case 'saveDriver': return { ...a, id: 'mine' };
       case 'path_exists': return db.exists;
@@ -65,7 +65,7 @@ const called = (m: string) => db.calls.filter(([c]) => c === m).map(([, a]) => a
 const conn = (id: string, extra = {}) => ({ id, name: id, driver: 'postgres', host: 'db.example.com', port: 5432, database: 'shop', user: 'ana', password: 'p', savePassword: true, sslMode: 'prefer', file: null, color: null, readOnly: false, ssh: null, ...extra });
 
 beforeEach(async () => {
-  Object.assign(db, { calls: [], connections: [conn('shop'), conn('prod', { readOnly: true })], scripts: {}, tasks: [], rows: [], error: null, exists: false, inTransaction: false });
+  Object.assign(db, { calls: [], connections: [conn('shop'), conn('prod', { readOnly: true })], scripts: {}, tasks: [], rows: [], error: null, exists: false, bundled: false, inTransaction: false });
   Object.assign(app, { servers: {}, schemas: {}, objects: {}, tabs: [], tableCache: {}, tasks: [], scripts: [] });
   await app.loadConnections();
   history.set([]);
@@ -198,6 +198,8 @@ it('drivers and joined databases', async () => {
   await go('save_driver', { name: 'Mine', files: ['/x/mine.jar'] });
   expect(called('saveDriver')[0]).toMatchObject({ class: 'org.x.Driver', custom: true });
   await expect(go('delete_driver', { driver: 'trevo' }, no())).rejects.toThrow(DECLINED);
+  db.bundled = true;
+  await expect(go('delete_driver', { driver: 'trevo' }, no())).rejects.toThrow('comes with Sonda');
 });
 
 it('replacing a file asks, and exports only read', async () => {

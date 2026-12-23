@@ -30,7 +30,7 @@ export const drivers: Record<string, Handler> = {
       if (list.length !== 1) throw new Error(`"properties" needs a "search" that finds one driver; it found ${list.length}`);
       return (await rpc('driverProperties', { id: list[0].id })).map((p) => show({ name: p.name, default: p.value, required: p.required || null, choices: p.choices?.join(', '), description: p.description })).join('\n') || 'The driver does not say which properties it takes.';
     }
-    const line = (d: DriverStatus) => show({ id: d.id, name: d.name, address: d.url, reaches: d.kind, sql: d.dialect, installed: d.installed, added_by_user: d.custom || null, files: d.custom ? d.files.map(fileText).join(', ') : null });
+    const line = (d: DriverStatus) => show({ id: d.id, name: d.name, address: d.url, reaches: d.kind, sql: d.dialect, installed: d.installed, comes_with_sonda: d.bundled || null, added_by_user: d.custom || null, files: d.custom ? d.files.map(fileText).join(', ') : null });
     return [`java: ${state.java ? `${state.java.version}, ${state.java.path}` : 'none; it is downloaded with the first driver'}`, ...list.map(line)].join('\n');
   },
 
@@ -62,6 +62,7 @@ export const drivers: Record<string, Handler> = {
 
   delete_driver: async (a, call) => {
     const d = await driver(a.driver);
+    if (d.bundled) throw new Error(`"${d.name}" comes with Sonda and can't be deleted`);
     const users = app.connections.filter((c) => c.jdbc?.driver === d.id).map((c) => c.name);
     await call.confirm(
       d.custom ? tr(`Excluir o driver ${d.name}?`, `Delete the driver ${d.name}?`) : tr(`Apagar os arquivos de ${d.name}?`, `Delete the files of ${d.name}?`),

@@ -5,7 +5,8 @@
 Cliente de banco de dados leve, gratuito e de código aberto. PostgreSQL, MySQL/MariaDB, ClickHouse e SQLite conectam
 direto; Oracle, SQL Server e mais de 40 outros por drivers JDBC que o Sonda baixa sozinho, além de qualquer driver
 seu. E um SELECT pode juntar tabelas de bancos diferentes.
-App de desktop com Tauri (Rust + Svelte), cerca de 7 MB instalado no Linux.
+App de desktop com Tauri (Rust + Svelte), download de 40 MB no Linux (`.deb`), mais da metade
+do motor que junta bancos.
 
 > **Leve na memória: o Sonda usa cerca de 225 MB de RAM.**
 > Sem Electron e sem Chromium embutido: a janela usa o WebKit que o Linux já tem, e o resto roda em Rust.
@@ -18,7 +19,8 @@ A interface segue o idioma do sistema: português ou inglês.
 
 - **JOIN entre bancos.** "Juntar bancos diferentes" transforma conexões que você já tem em uma só: uma tabela do
   PostgreSQL, outra do Oracle e uma pasta de arquivos CSV no mesmo SELECT. Usa o
-  [Trevo](https://github.com/Ferrugem-de-Minas/trevo), nosso driver federado; os dados se cruzam no seu computador.
+  [Trevo](https://github.com/Ferrugem-de-Minas/trevo), nosso driver federado, que já vem com o
+  Sonda; os dados se cruzam no seu computador.
 - **Qualquer driver JDBC.** Informe o `.jar`, a coordenada do Maven ou um endereço, e o Sonda descobre a classe.
 - **Vindo do DBeaver?** O Sonda lê dele as conexões, as pastas e as senhas salvas, no seu computador.
 - **Produção protegida.** Marque a conexão como produção e cada alteração mostra o SQL e pergunta antes.
@@ -249,7 +251,8 @@ para paginação; no ClickHouse, `UInt64` e `Int128` nos extremos, `nan`, `Map`,
 banco com espaço no nome. O teste de SQLite roda sempre, porque não precisa de
 servidor.
 
-Os testes de JDBC precisam do Java 17 e da internet na primeira vez. Com `servers` usam também Oracle e SQL Server,
+Os testes de JDBC precisam do Java 17 e da internet na primeira vez. Depois de `node src-tauri/bundle-trevo.mjs`, que
+todo `tauri build` roda, eles usam o mesmo Trevo do instalador. Com `servers` usam também Oracle e SQL Server,
 cujas imagens são grandes:
 
 ```sh

@@ -181,6 +181,12 @@ impl Service {
         self
     }
 
+    /// The folder of what came in the installer, Trevo for now.
+    pub fn with_bundled(mut self, folder: &std::path::Path) -> Self {
+        self.drivers.with_bundled(folder);
+        self
+    }
+
     /// How to start the assistant's database server: `program args… <id>`.
     pub fn with_mcp_command(mut self, program: PathBuf, args: Vec<String>) -> Self {
         self.mcp_command = Some((program, args));
