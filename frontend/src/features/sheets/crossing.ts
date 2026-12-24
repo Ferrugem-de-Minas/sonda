@@ -24,10 +24,10 @@ export interface Wanted {
 /** The columns that seem to be the same thing on both sides: what their names say. */
 export function guessKeys(table: string, mine: string[], other: string, columns: string[]): [string, string] | null {
   const same = mine.flatMap((m) => columns.filter((c) => c.toLowerCase() === m.toLowerCase()).map((c) => [m, c] as [string, string]));
-  const document = same.find(([m]) => /cpf|cnpj|cod|email|sku|ean|chave|key/i.test(m));
+  const document = same.find(([m]) => /cpf|cnpj|cod|e[-_]?mail|sku|ean|chave|key/i.test(m));
   if (document) return document;
   // Documents have a different name in each place.
-  const kinds = [/cpf|cnpj|documento|document|tax_?id/i, /e-?mail/i, /phone|telefone|celular|fone/i, /sku|ean|gtin|barcode|cod.*barra/i];
+  const kinds = [/cpf|cnpj|documento|document|tax_?id/i, /e[-_ ]?mail/i, /phone|telefone|celular|fone/i, /sku|ean|gtin|barcode|cod.*barra/i];
   for (const k of kinds) {
     const [m, c] = [mine.find((x) => k.test(x)), columns.find((x) => k.test(x))];
     if (m && c) return [m, c];

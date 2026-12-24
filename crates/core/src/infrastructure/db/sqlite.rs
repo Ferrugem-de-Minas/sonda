@@ -165,8 +165,7 @@ impl DriverSession for Session {
         let mut s = sqlx::raw_sql(ready(sql)).fetch(&mut *self.0);
         while let Some(row) = s.try_next().await? {
             if n == 0 {
-                let cols: Vec<ColumnInfo> = row.columns().iter().map(column_info).collect();
-                sink.header(&cols)?;
+                sink.header(&columns(&row))?;
             }
             let mut rec = Vec::with_capacity(row.len());
             for i in 0..row.len() {
@@ -192,6 +191,24 @@ fn column_info(c: &sqlx::sqlite::SqliteColumn) -> ColumnInfo {
     }
 }
 
+/// The columns of a result. NUMERIC, DECIMAL(10,2) and calculated columns come
+/// as "NULL" from the driver: there, the first row says what they hold.
+fn columns(row: &SqliteRow) -> Vec<ColumnInfo> {
+    let mut all: Vec<ColumnInfo> = row.columns().iter().map(column_info).collect();
+    for (i, c) in all.iter_mut().enumerate() {
+        if c.type_name != "NULL" {
+            continue;
+        }
+        if let Ok(v) = row.try_get_raw(i) {
+            if !v.is_null() {
+                c.type_name = v.type_info().name().to_string();
+                c.kind = kind_of(&c.type_name);
+            }
+        }
+    }
+    all
+}
+
 async fn run(
     c: &mut PoolConnection<sqlx::Sqlite>,
     sql: &str,
@@ -210,7 +227,7 @@ async fn run(
                 rs.is_query = true;
                 rs.rows_affected = None;
                 if rs.columns.is_empty() {
-                    rs.columns = row.columns().iter().map(column_info).collect();
+                    rs.columns = columns(&row);
                 }
                 if rs.rows.len() >= limit {
                     rs.truncated = true;
@@ -438,4 +455,41 @@ async fn lite_details(p: &sqlx::SqlitePool, schema: &str, name: &str) -> Result<
             .ok();
     }
     Ok(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn columns_the_driver_does_not_name_take_the_type_of_the_value() {
+        let p = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let row = sqlx::raw_sql(
+            "CREATE TABLE t (a NUMERIC, b DECIMAL(10,2), c TEXT, d NUMERIC);
+             INSERT INTO t VALUES (180, 1.5, 'x', NULL);
+             SELECT a, b, c, d, a + b AS e FROM t",
+        )
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        let got: Vec<(String, bool)> = columns(&row)
+            .into_iter()
+            .map(|c| (c.type_name, c.kind == ValueKind::Number))
+            .collect();
+        let is = |t: &str, n: bool| (t.to_string(), n);
+        assert_eq!(
+            got,
+            [
+                is("INTEGER", true),
+                is("REAL", true),
+                is("TEXT", false),
+                is("NULL", false),
+                is("REAL", true)
+            ]
+        );
+    }
 }
