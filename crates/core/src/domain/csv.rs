@@ -91,6 +91,30 @@ pub fn detect_delimiter(text: &str) -> char {
     best.0
 }
 
+/// The delimiter of a file that may start with titles: the one that gives the same number of fields in the
+/// most lines, whatever the first one has. The second value says how much of the lines agree, from 0 to 1.
+pub fn detect_delimiter_below_titles(text: &str) -> (char, f64) {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(60)
+        .collect();
+    let mut best = (',', 0usize, 0usize);
+    for d in [';', '\t', '|', ','] {
+        let mut times = std::collections::BTreeMap::new();
+        for n in lines.iter().map(|l| count_outside_quotes(l, d)) {
+            if n > 0 {
+                *times.entry(n).or_insert(0usize) += 1;
+            }
+        }
+        let common = times.into_iter().map(|(n, t)| (t, n)).max();
+        if let Some((t, n)) = common.filter(|&(t, n)| (t, n) > (best.1, best.2)) {
+            best = (d, t, n);
+        }
+    }
+    (best.0, best.1 as f64 / lines.len().max(1) as f64)
+}
+
 fn count_outside_quotes(line: &str, d: char) -> usize {
     let mut inside = false;
     line.chars()

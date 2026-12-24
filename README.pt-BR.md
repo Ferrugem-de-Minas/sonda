@@ -47,6 +47,14 @@ A interface segue o idioma do sistema: português ou inglês.
 - Resultado em grade, gráfico ou texto; fixe um para comparar com o próximo; mensagens do servidor na aba Saída.
 - Painéis: gráficos, números grandes e tabelas de consultas de várias conexões, atualizados sozinhos.
   O Claude no terminal pode criá-los e mudar um quadro por vez.
+- **Qualquer arquivo com dados, cruzado com o banco**: solte um arquivo na janela e o Claude escreve um pequeno programa
+  que o transforma em tabela no seu computador. Não precisa estar arrumado: pode ter títulos, totais, células mescladas,
+  números e datas no formato local, ou nem ter colunas, como um log, desde que cada linha seja um registro. Aceita CSV,
+  TSV, Excel (.xlsx, .xlsm, .xlsb, .xls), LibreOffice (.ods), JSON, JSONL, TXT e LOG. O arquivo é lido em blocos, até 2 GB
+  (30 MB em .xls, .xlsb e .ods). O Sonda compara cada valor com a linha do arquivo e deixa de fora, na tela, o que não
+  bate. Depois, procure cada linha numa tabela de qualquer banco: quais achou e quais faltam, mesmo com as chaves escritas
+  de jeitos diferentes. O próximo arquivo do mesmo formato nem precisa do Claude. Só aparece com o Claude Code instalado.
+  O método vem do [IDAE](https://github.com/carloseduardodb/idae).
 - **Relatórios para apresentar**: diga o que quer mostrar e o Claude desenha uma página, no assistente ou no terminal. O
   Sonda põe os números das suas consultas, então nenhum é digitado pela IA, e um clique atualiza tudo no mês seguinte.
   Escolha um estilo (Executivo, Editorial, Escuro para telão, Minimalista) ou deixe com o Claude, e troque depois.
@@ -367,6 +375,8 @@ os bancos pelo nome, e um arquivo que cresce demais precisa ser dividido; `src/a
   arquivos que ela ler nas pastas de conhecimento. Uma senha digitada só para a
   sessão (não salva) chega ao servidor do assistente num arquivo temporário,
   legível só pelo seu usuário e apagado ao ser lido.
+  De um arquivo transformado em tabela vão até 34 linhas de exemplo (e depois as que ele errou), com nomes e documentos trocados por outros de
+  mentira, a não ser que você diga o contrário; títulos, datas e valores vão como estão.
 - **Depurador** só funciona em servidores PostgreSQL com a extensão
   pldebugger instalada, `shared_preload_libraries = 'plugin_debugger'` no
   `postgresql.conf` e `CREATE EXTENSION pldbgapi` no banco, com um usuário

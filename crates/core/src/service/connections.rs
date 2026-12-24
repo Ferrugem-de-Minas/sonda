@@ -319,6 +319,34 @@ impl Service {
 
     // ------------------------------------------------------------ dispatch
 
+    /// Where the connections and everything beside them are kept.
+    pub(super) fn data_dir(&self) -> &std::path::Path {
+        self.connections
+            .path()
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+    }
+
+    /// The connection of the files kept as tables: a SQLite file only this user can read, made the
+    /// first time.
+    pub(super) fn sheets_connection(&self, project: &str) -> Result<SavedConnection> {
+        let path = std::path::absolute(self.data_dir().join("files.sqlite"))?;
+        if !path.exists() {
+            write_private(&path, "")?;
+        }
+        let file = Some(path.display().to_string());
+        if let Some(c) = self.load().iter().find(|c| c.file == file) {
+            return Ok(Self::public(c));
+        }
+        self.save_connection(ConnectionConfig {
+            name: crate::i18n::tr("Meus arquivos", "My files").into(),
+            driver: Dialect::Sqlite,
+            file,
+            project: project.into(),
+            ..Default::default()
+        })
+    }
+
     /// Takes care of saving a connection's password as asked.
     pub(super) fn save_connection(&self, mut cfg: ConnectionConfig) -> Result<SavedConnection> {
         let mut list = self.load();

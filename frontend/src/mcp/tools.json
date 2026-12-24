@@ -2282,6 +2282,106 @@
     }
   },
   {
+    "name": "load_file",
+    "description": "Turns any file with data into a table in a database of this computer (the connection 'My files'): it may have titles, totals, merged cells, numbers and dates in local formats, or no columns at all, like a log, as long as each line is a record. Files of up to 2 GB. Claude Code writes a program for the format, and every value is checked against its line of the file; a file of a format already known doesn't need it. Use it to cross a file with a database; to put a clean file into a table of a database, use import_file. The user confirms in the Sonda window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Absolute path of a CSV, TSV, XLSX, XLSM, XLSB, XLS, ODS, JSON, JSONL, NDJSON, TXT or LOG file."
+        },
+        "sheet": {
+          "type": "string",
+          "description": "Sheet of the spreadsheet. The first by default."
+        },
+        "table": {
+          "type": "string",
+          "description": "Name of the table. If it exists, its rows are replaced. Chosen from the content by default."
+        },
+        "instructions": {
+          "type": "string",
+          "description": "What to watch for in the file, in words: lines to ignore, columns to leave out, formats."
+        },
+        "hide_personal": {
+          "type": "boolean",
+          "description": "Swap names and documents for made up ones in the sample lines that Claude Code sees (true by default)."
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "cross_file",
+    "description": "Looks for the rows of a table made by load_file in a table of any other database, which is only read. Says how many have a match, opens the query in an editor and returns its first rows.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string",
+          "description": "Table made by load_file."
+        },
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection of the other database."
+        },
+        "schema": {
+          "type": "string",
+          "description": "Schema of the other table."
+        },
+        "other_table": {
+          "type": "string",
+          "description": "Table to look in."
+        },
+        "key": {
+          "type": "string",
+          "description": "Column of the file. Guessed from the names by default."
+        },
+        "other_key": {
+          "type": "string",
+          "description": "Column of the other table that has the same value."
+        },
+        "show": {
+          "type": "string",
+          "enum": [
+            "all",
+            "found",
+            "missing"
+          ],
+          "description": "All rows, saying which were found (default), or only one side."
+        },
+        "ignore_format": {
+          "type": "boolean",
+          "description": "Compare the keys without punctuation, spaces and zeros at the left. By default, only when it finds more."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Rows to return (50 by default)."
+        }
+      },
+      "required": [
+        "table",
+        "connection",
+        "schema",
+        "other_table"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "copy_tables",
     "description": "Copies tables to another schema or connection, even between different kinds of database. The user confirms in the Sonda window, where the exact SQL is shown.",
     "inputSchema": {

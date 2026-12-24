@@ -47,6 +47,14 @@ The interface follows the system language: Portuguese or English.
 - Results as a grid, a chart or text; pin one to compare it with the next; server messages in the Output tab.
 - Dashboards: charts, big numbers and tables from queries of several connections, refreshed by themselves.
   Claude in the terminal can create them and change one widget at a time.
+- **Any file with data, crossed with a database**: drop a file on the window and Claude writes a small program that turns
+  it into a table on your computer. It doesn't have to be tidy: titles, totals, merged cells and local numbers and dates
+  are fine, and so is a log with no columns, as long as each line is a record. Accepts CSV, TSV, Excel (.xlsx, .xlsm,
+  .xlsb, .xls), LibreOffice (.ods), JSON, JSONL, TXT and LOG. Files are read in blocks, up to 2 GB (30 MB for .xls, .xlsb
+  and .ods). Sonda compares every value with its line of the file and leaves out, on screen, what doesn't match. Then find
+  each line in a table of any database: which were found and which are missing, even when the keys are written in
+  different ways. The next file of the same format doesn't need Claude. It only appears when Claude Code is installed.
+  The method comes from [IDAE](https://github.com/carloseduardodb/idae).
 - **Reports to present**: say what you want to show and Claude designs a page, in the assistant or in the terminal. Sonda
   puts in the numbers from your queries, so none is typed by the AI, and one click updates them next month. Pick a look
   (Executive, Editorial, Dark for a big screen, Minimal) or let Claude choose, and change it later. Save it as a
@@ -369,6 +377,8 @@ databases by name, and a file that grows too much has to be split; `src/architec
   files it reads in the knowledge folders. A password typed only for the
   session (not saved) reaches the assistant's server in a temporary file,
   readable only by your user and deleted once read.
+  Of a file turned into a table, up to 34 sample lines go (and later the ones it got wrong), with names and documents swapped for
+  made up ones unless you say otherwise; titles, dates and amounts go as they are.
 - **Debugger** only works on PostgreSQL servers with the
   pldebugger extension installed, `shared_preload_libraries = 'plugin_debugger'` in
   `postgresql.conf` and `CREATE EXTENSION pldbgapi` in the database, with a

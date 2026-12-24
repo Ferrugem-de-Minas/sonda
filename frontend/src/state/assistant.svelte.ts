@@ -156,6 +156,28 @@ class Assistant {
     return { sessionId, failed: (msg.events ?? []).some((e) => e.kind === 'error') };
   }
 
+  /** One answer about a file, apart from the conversations: no tools and no database. */
+  async writeProgram(prompt: string, started: (stop: () => void) => void = () => {}): Promise<string> {
+    const { jobId } = await rpc('aiProgram', { prompt });
+    let stopped = false;
+    started(() => {
+      stopped = true;
+      void rpc('aiCancel', { jobId }).catch(() => {});
+    });
+    let events: AiMessage['events'] = [];
+    for (let from = 0; ; ) {
+      await new Promise((r) => setTimeout(r, 200));
+      const r = await rpc('aiPoll', { jobId, from });
+      events = [...events.slice(0, from), ...r.events];
+      from = r.next;
+      if (r.done) break;
+    }
+    if (stopped) throw new Error(tr('Você parou o Claude.', 'You stopped Claude.'));
+    const bad = events.find((e) => e.kind === 'error');
+    if (bad) throw new Error(bad.text);
+    return events.filter((e) => e.kind === 'text').map((e) => e.text).join('');
+  }
+
   /** Sends a message in the panel's conversation. */
   /** With `page`, the message says more than what is shown, and is about the person's own queries. */
   async ask(connId: string, text: string, page?: { prompt: string; given: Given }) {

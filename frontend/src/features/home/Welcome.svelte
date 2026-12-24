@@ -13,6 +13,7 @@
   import { environmentOf } from '../connections/environments';
   import { dashboards } from '../../state/dashboards.svelte';
   import { reports } from '../../state/reports.svelte';
+  import SheetCard from '../sheets/SheetCard.svelte';
   import QueryTogether from './QueryTogether.svelte';
   import Keys from '../../components/Keys.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -69,6 +70,7 @@
       </div>
     </section>
     <QueryTogether {recent} />
+    <SheetCard />
     {#if dashboards.list.filter((x) => projects.showsDashboard(x)).length}
       <section>
         <h2>{tr('Painéis', 'Dashboards')}</h2>
