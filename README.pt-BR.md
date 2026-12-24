@@ -114,8 +114,9 @@ A interface segue o idioma do sistema: português ou inglês.
   Dá para criar uma chave estrangeira arrastando de uma coluna até a coluna
   que ela referencia, e excluir uma com o botão direito na ligação; o SQL
   aparece antes de aplicar.
-- Administração por conexão: painel do servidor ao vivo, sessões, quem trava
-  quem, contas e papéis, permissões, e troca de senha.
+- Administração por conexão: painel do servidor ao vivo, sessões, as consultas que mais pesam
+  no servidor (tempo total, média, execuções e leitura, a um clique do plano; PostgreSQL, MySQL, ClickHouse,
+  Oracle e SQL Server), os gráficos de histórico do ClickHouse, quem trava quem, contas e papéis, permissões, e troca de senha.
 - **Backup com prova de que volta**, em um clique (PostgreSQL, MySQL e SQLite): o Sonda escolhe como copiar, restaura
   num banco temporário, compara as linhas de cada tabela e apaga. Antes de restaurar, ele examina o arquivo
   (outra versão, usuários ou extensões que faltam, falta de permissão) e sempre usa um banco novo; no PostgreSQL

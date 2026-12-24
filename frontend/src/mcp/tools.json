@@ -2660,6 +2660,12 @@
         "settings": {
           "type": "string",
           "description": "Show the server settings with this text in the name."
+        },
+        "history_minutes": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 10080,
+          "description": "ClickHouse only: also summarize its own metrics over this period, such as CPU, memory, queries per second and table parts."
         }
       },
       "required": [
@@ -2707,6 +2713,50 @@
         "connection": {
           "type": "string",
           "description": "Id or name of the connection."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_heavy_queries",
+    "description": "Lists the queries that cost the server most, as the server itself counts them: total time, average, executions and rows read. Values are usually replaced by ? or $1. When the server is not counting, says how to turn it on. For PostgreSQL, MySQL, ClickHouse, Oracle and SQL Server. To see why one is slow, use explain_sql.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "sort": {
+          "type": "string",
+          "enum": [
+            "total",
+            "average",
+            "calls",
+            "read"
+          ],
+          "description": "Default: total time."
+        },
+        "hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 720,
+          "description": "Period, default 24. Only in ClickHouse and in SQL Server with Query Store; the others count since the last reset."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Default 20."
         }
       },
       "required": [
@@ -3739,6 +3789,7 @@
             "dashboard",
             "sessions",
             "locks",
+            "heavy_queries",
             "users",
             "storage",
             "backup",

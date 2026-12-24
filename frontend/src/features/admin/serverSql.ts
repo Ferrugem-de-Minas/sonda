@@ -256,6 +256,64 @@ WHERE l.application_handle <> MON_GET_APPLICATION_HANDLE()
 GROUP BY l.application_handle, c.session_auth_id, t.tabschema, t.tabname, l.lock_object_type, l.lock_mode, l.lock_status`,
 };
 
+// The statements that cost the server most, counted by itself. Every engine answers with the same column names;
+// heavy.ts changes the order, the period and, in PostgreSQL, the schema of the extension.
+export const HEAVY: Record<string, string> = {
+  postgres: `SELECT s.queryid::text AS id, s.query AS consulta, NULL::text AS exemplo, s.calls AS vezes,
+  COALESCE(j->>'total_exec_time', j->>'total_time')::float8 AS total_ms, COALESCE(j->>'mean_exec_time', j->>'mean_time')::float8 AS media_ms,
+  COALESCE(j->>'max_exec_time', j->>'max_time')::float8 AS max_ms, s.rows AS linhas, s.shared_blks_hit + s.shared_blks_read AS lidas,
+  pg_get_userbyid(s.userid) AS usuario, d.datname AS banco, d.datname = current_database() AS aqui, NULL::text AS ultima
+FROM pg_stat_statements s CROSS JOIN LATERAL to_jsonb(s) j JOIN pg_database d ON d.oid = s.dbid
+ORDER BY total_ms DESC
+LIMIT 100`,
+  mysql: `SELECT CONCAT(COALESCE(SCHEMA_NAME, ''), ':', DIGEST) AS id, DIGEST_TEXT AS consulta, QUERY_SAMPLE_TEXT AS exemplo, COUNT_STAR AS vezes,
+  SUM_TIMER_WAIT / 1e9 AS total_ms, AVG_TIMER_WAIT / 1e9 AS media_ms, MAX_TIMER_WAIT / 1e9 AS max_ms,
+  SUM_ROWS_SENT + SUM_ROWS_AFFECTED AS linhas, SUM_ROWS_EXAMINED AS lidas, SUM_NO_INDEX_USED AS sem_indice, SUM_ERRORS AS erros,
+  SCHEMA_NAME AS banco, CAST(LAST_SEEN AS CHAR(19)) AS ultima
+FROM performance_schema.events_statements_summary_by_digest
+WHERE DIGEST_TEXT IS NOT NULL AND COALESCE(SCHEMA_NAME, '') NOT IN ('mysql', 'sys', 'performance_schema', 'information_schema')
+ORDER BY total_ms DESC
+LIMIT 100`,
+  clickhouse: `SELECT toString(normalized_query_hash) AS id, any(normalizeQuery(query)) AS consulta, argMax(query, query_duration_ms) AS exemplo, count() AS vezes,
+  toFloat64(sum(query_duration_ms)) AS total_ms, avg(query_duration_ms) AS media_ms, toFloat64(max(query_duration_ms)) AS max_ms,
+  sum(result_rows) AS linhas, sum(read_rows) AS lidas, max(memory_usage) AS memoria, countIf(exception_code != 0) AS erros,
+  arrayStringConcat(groupUniqArray(3)(user), ', ') AS usuario, any(current_database) AS banco, toString(max(event_time)) AS ultima
+FROM system.query_log
+WHERE event_date >= toDate(now() - INTERVAL 24 HOUR) AND event_time >= now() - INTERVAL 24 HOUR AND type != 'QueryStart' AND is_initial_query
+GROUP BY normalized_query_hash
+ORDER BY total_ms DESC
+LIMIT 100`,
+  oracle: `SELECT * FROM (SELECT q.sql_id AS id, MAX(q.sql_text) AS consulta, SUM(q.executions) AS vezes,
+  SUM(q.elapsed_time) / 1000 AS total_ms, SUM(q.elapsed_time) / 1000 / SUM(q.executions) AS media_ms, NULL AS max_ms,
+  SUM(q.rows_processed) AS linhas, SUM(q.buffer_gets) AS lidas, MAX(q.parsing_schema_name) AS usuario,
+  TO_CHAR(MAX(q.last_active_time), 'YYYY-MM-DD HH24:MI:SS') AS ultima
+FROM v$sql q WHERE q.executions > 0 AND q.parsing_schema_name <> 'SYS'
+GROUP BY q.sql_id
+ORDER BY total_ms DESC) WHERE ROWNUM <= 100`,
+  sqlserver: `SELECT TOP 100 CONVERT(varchar(20), s.query_hash, 1) AS id,
+  MAX(SUBSTRING(t.text, s.statement_start_offset / 2 + 1, (CASE s.statement_end_offset WHEN -1 THEN DATALENGTH(t.text) ELSE s.statement_end_offset END - s.statement_start_offset) / 2 + 1)) AS consulta,
+  SUM(s.execution_count) AS vezes, SUM(s.total_elapsed_time) / 1000.0 AS total_ms, SUM(s.total_elapsed_time) / 1000.0 / SUM(s.execution_count) AS media_ms,
+  MAX(s.max_elapsed_time) / 1000.0 AS max_ms, SUM(s.total_rows) AS linhas, SUM(s.total_logical_reads) AS lidas, MAX(DB_NAME(t.dbid)) AS banco,
+  CONVERT(varchar(19), MAX(s.last_execution_time), 120) AS ultima
+FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t
+GROUP BY s.query_hash
+ORDER BY total_ms DESC`,
+  // Query Store keeps the history on disk, for the databases where it is on.
+  sqlserver_store: `SELECT TOP 100 CONVERT(varchar(20), q.query_hash, 1) AS id, MAX(t.query_sql_text) AS consulta,
+  SUM(r.count_executions) AS vezes, SUM(r.avg_duration * r.count_executions) / 1000.0 AS total_ms,
+  SUM(r.avg_duration * r.count_executions) / 1000.0 / SUM(r.count_executions) AS media_ms, MAX(r.max_duration) / 1000.0 AS max_ms,
+  SUM(r.avg_rowcount * r.count_executions) AS linhas, SUM(r.avg_logical_io_reads * r.count_executions) AS lidas, DB_NAME() AS banco,
+  CONVERT(varchar(19), MAX(r.last_execution_time), 120) AS ultima
+FROM sys.query_store_query q
+JOIN sys.query_store_query_text t ON t.query_text_id = q.query_text_id
+JOIN sys.query_store_plan p ON p.query_id = q.query_id
+JOIN sys.query_store_runtime_stats r ON r.plan_id = p.plan_id
+JOIN sys.query_store_runtime_stats_interval i ON i.runtime_stats_interval_id = r.runtime_stats_interval_id
+WHERE i.end_time >= DATEADD(HOUR, -24, SYSDATETIMEOFFSET())
+GROUP BY q.query_hash
+ORDER BY total_ms DESC`,
+};
+
 /** How each server stops a query, or drops the whole session; what is missing, it can't do. */
 const END: Record<string, { query?: (id: string) => string; whole?: (id: string) => string }> = {
   postgres: { query: (id) => `SELECT pg_cancel_backend(${+id})`, whole: (id) => `SELECT pg_terminate_backend(${+id})` },
@@ -299,6 +357,9 @@ export function engineOf(c: { driver: string; jdbc?: { driver: string } | null }
 /** Databases whose sessions, or locks, Sonda knows how to read. */
 export const hasSessions = (engine: string) => engine in SESSIONS;
 export const hasLocks = (engine: string) => engine in WAITS || engine in HELD;
+export const hasHeavy = (engine: string) => engine in HEAVY;
+/** ClickHouse keeps its own metrics over time, and the queries that draw them. */
+export const hasCharts = (engine: string) => engine === 'clickhouse';
 
 // Kept equal to application/accounts.rs, by a test there.
 const ACCOUNTS = ['postgres', 'mysql', 'clickhouse', 'postgresql', 'oracle', 'sqlserver', 'h2', 'h2-server', 'hsqldb', 'firebird', 'yugabyte', 'opengauss', 'kingbase', 'redshift', 'hana', 'vertica', 'exasol', 'snowflake', 'db2'];

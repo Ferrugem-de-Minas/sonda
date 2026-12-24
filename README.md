@@ -114,8 +114,9 @@ The interface follows the system language: Portuguese or English.
   You can create a foreign key by dragging from a column to the column
   it references, and delete one by right-clicking the link; the SQL
   is shown before it is applied.
-- Administration per connection: live server dashboard, sessions, who is blocking
-  whom, accounts and roles, permissions, and password changes.
+- Administration per connection: live server dashboard, sessions, the queries that cost the server most
+  (total time, average, executions and reads, one click away from their plan; PostgreSQL, MySQL, ClickHouse,
+  Oracle and SQL Server), the history charts of ClickHouse, who is blocking whom, accounts and roles, permissions, and password changes.
 - **Backups that are proven to work**, in one click (PostgreSQL, MySQL and SQLite): Sonda picks how to make the copy, restores
   it into a temporary database, compares the rows of every table and drops it. Restoring first examines the file
   (another version, missing users or extensions, no permission) and always goes into a new database; in PostgreSQL

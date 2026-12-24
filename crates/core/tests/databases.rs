@@ -3867,3 +3867,55 @@ async fn safe_backup_in_mysql_and_sqlite_needs_no_program() {
         .await;
     assert_eq!(safe_wait(&lite, started).await["state"], "failed");
 }
+
+/// The heavy queries of the administration, taken from the screen's own file.
+fn heavy_sql(engine: &str) -> String {
+    let ts = include_str!("../../../frontend/src/features/admin/serverSql.ts");
+    let list = ts.split("export const HEAVY:").nth(1).unwrap();
+    let sql = list.split(&format!("\n  {engine}: `")).nth(1).unwrap();
+    sql[..sql.find('`').unwrap()].to_string()
+}
+
+#[tokio::test]
+async fn heavy_queries_are_counted_by_each_server() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    pg.rows(
+        "CREATE EXTENSION IF NOT EXISTS pg_stat_statements",
+        no_schema(),
+    )
+    .await;
+    let my = Db::open(json!({
+        "id": "", "name": "my", "driver": "mysql", "host": "127.0.0.1", "port": 53306,
+        "database": "loja", "user": "root", "password": "sonda", "savePassword": false,
+        "sslMode": "disable", "readOnly": false
+    }))
+    .await;
+    let ch = Db::clickhouse(false).await;
+    for (db, engine) in [(&pg, "postgres"), (&my, "mysql"), (&ch, "clickhouse")] {
+        db.rows("SELECT 41 + 1 AS sonda_heavy", no_schema()).await;
+        if engine == "clickhouse" {
+            db.run("SYSTEM FLUSH LOGS", no_schema()).await;
+        }
+        // A light query isn't among the first hundred of a server with others.
+        let sql = heavy_sql(engine).replace("LIMIT 100", "LIMIT 100000");
+        let rows = db.rows(&sql, json!({ "limit": 100000 })).await;
+        let ours = rows
+            .iter()
+            .any(|r| r[1].as_str().is_some_and(|q| q.contains("sonda_heavy")));
+        assert!(ours, "{engine}: {rows:?}");
+    }
+    pg.rows("DROP EXTENSION pg_stat_statements", no_schema())
+        .await;
+
+    // The charts the server describes itself.
+    let charts = ch
+        .rows(
+            "SELECT title, query FROM system.dashboards WHERE dashboard = 'Overview'",
+            no_schema(),
+        )
+        .await;
+    assert!(charts.len() > 10, "{charts:?}");
+}

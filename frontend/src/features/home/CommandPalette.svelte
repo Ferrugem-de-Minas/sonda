@@ -3,7 +3,7 @@
   import { tr } from '../../lib/i18n';
   import { app } from '../../state/app.svelte';
   import { databaseLabel } from '../../lib/dialects.svelte';
-  import { engineOf, hasSessions } from '../admin/serverSql';
+  import { engineOf, hasHeavy, hasSessions } from '../admin/serverSql';
   import { dashboards } from '../../state/dashboards.svelte';
   import { extensions } from '../../state/extensions.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -44,6 +44,7 @@
       act(tr(`Administração de ${live.name}`, `Administration of ${live.name}`), 'gear', () => app.openAdmin(live.id), undefined, 'painel dashboard servidor server');
       if (hasSessions(engineOf(live))) act(tr('Sessões e travas', 'Sessions and locks'), 'activity', () => app.openSessions(live.id), undefined, 'kill lock');
       act(tr('Montar consulta sem escrever SQL', 'Build a query without writing SQL'), 'group', () => app.openBuilder(live.id, (app.schemas[live.id] ?? []).find((s) => !s.system)?.name ?? ''), undefined, 'visual builder construtor join');
+      if (hasHeavy(engineOf(live))) act(tr('Consultas pesadas', 'Heavy queries'), 'flame', () => app.openAdmin(live.id, 'consultas'), undefined, 'lentas slow desempenho performance top');
       act(tr('Fazer backup', 'Back up'), 'save', () => app.openAdmin(live.id, 'backup'), undefined, 'dump restaurar restore');
       act(tr(`Desconectar de ${live.name}`, `Disconnect from ${live.name}`), 'unplug', () => app.disconnect(live.id));
     }

@@ -84,6 +84,17 @@ it('every described tool exists, and every backend method has a tool', () => {
   expect(methods.filter((m) => !new RegExp(`rpc\\('${m}'`).test(sources))).toEqual([]);
 });
 
+it('heavy queries are only read, and say what the server is missing', async () => {
+  db.rows = [[1, 'x']];
+  const call = testCall();
+  expect(await go('list_heavy_queries', { connection: 'shop' }, call)).toContain('postgresql-contrib');
+  expect(call.asked).toEqual([]);
+  expect(called('query')[0].sql).toBe('BEGIN READ ONLY');
+  db.connections = [conn('file', { driver: 'sqlite' })];
+  await app.loadConnections();
+  await expect(go('list_heavy_queries', { connection: 'file' })).rejects.toThrow('SQLite');
+});
+
 it('reads run in a read-only transaction, without asking, and hide secrets', async () => {
   db.rows = [[1, 'abc123']];
   const call = testCall();
