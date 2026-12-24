@@ -47,6 +47,10 @@ A interface segue o idioma do sistema: português ou inglês.
 - Resultado em grade, gráfico ou texto; fixe um para comparar com o próximo; mensagens do servidor na aba Saída.
 - Painéis: gráficos, números grandes e tabelas de consultas de várias conexões, atualizados sozinhos.
   O Claude no terminal pode criá-los e mudar um quadro por vez.
+- **Relatórios para apresentar**: diga o que quer mostrar e o Claude desenha uma página, no assistente ou no terminal. O
+  Sonda põe os números das suas consultas, então nenhum é digitado pela IA, e um clique atualiza tudo no mês seguinte.
+  Salve num arquivo HTML único, que abre em qualquer navegador sem internet, e gere o PDF a partir dele. A página roda
+  isolada: não alcança a internet, os seus bancos nem o app.
 - Histórico de todos os comandos, de todas as conexões, com busca (Ctrl+H).
 - No editor SQL, Ctrl+clique ou F12 abre a tabela ou função sob o cursor, passar o mouse mostra as colunas, os
   comandos se dobram, e Ctrl+Shift+O lista os do script.
@@ -320,7 +324,7 @@ navegador e protótipo usam o mesmo código de tela. Em `frontend/src`:
 - **Bancos por JDBC**: o que aparece depende do que cada driver informa. O editor de estrutura e
   a administração seguem o que cada produto aceita. Oracle, SQL Server, H2, DuckDB, HSQLDB, Derby e CSV são testados de verdade; o SQL dos outros
   bancos da lista segue a documentação deles e não foi experimentado num servidor.
-- Painéis, relações anotadas e o histórico ficam neste computador.
+- Painéis, relatórios, relações anotadas e o histórico ficam neste computador.
 - **Senhas salvas** ficam no chaveiro do sistema (Chaves no macOS,
   Gerenciador de Credenciais no Windows, GNOME Keyring ou KWallet no Linux).
   Se nenhum chaveiro responder, voltam ao arquivo `connections.json` da pasta

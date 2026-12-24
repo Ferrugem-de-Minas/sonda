@@ -5,6 +5,7 @@
   import { databaseLabel } from '../../lib/dialects.svelte';
   import { engineOf, hasHeavy, hasSessions } from '../admin/serverSql';
   import { dashboards } from '../../state/dashboards.svelte';
+  import { reports } from '../../state/reports.svelte';
   import { extensions } from '../../state/extensions.svelte';
   import Icon from '../../components/Icon.svelte';
 
@@ -49,6 +50,8 @@
       act(tr(`Desconectar de ${live.name}`, `Disconnect from ${live.name}`), 'unplug', () => app.disconnect(live.id));
     }
     for (const d of dashboards.list.filter((x) => app.showsDashboard(x))) out.push({ label: d.name, note: tr('Painel', 'Dashboard'), icon: 'chart', group: tr('Painéis', 'Dashboards'), run: () => app.openDashboard(d.id) });
+    for (const r of reports.list.filter((x) => app.showsReport(x))) out.push({ label: r.name, note: tr('Relatório', 'Report'), icon: 'report', group: tr('Relatórios', 'Reports'), run: () => app.openReport(r.id) });
+    act(tr('Novo relatório', 'New report'), 'report', () => app.newReport(live?.id), undefined, 'html pdf apresentar present report');
     act(tr('Novo painel', 'New dashboard'), 'chart', () => app.newDashboard(), undefined, 'dashboard grafico chart');
     act(tr('Histórico de comandos', 'Command history'), 'history', () => app.openHistory(), app.keys('history'), 'log query manager');
     act(tr('Versões dos scripts', 'Versions of the scripts'), 'undo', () => app.openGit(), undefined, 'git commit push pull');

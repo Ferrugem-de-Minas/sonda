@@ -7,7 +7,7 @@ export type Block =
   | { type: 'p'; parts: Inline[] }
   | { type: 'h'; parts: Inline[] }
   | { type: 'list'; ordered: boolean; items: Inline[][] }
-  | { type: 'code'; lang: string; text: string }
+  | { type: 'code'; lang: string; text: string; /** The answer already got to its end. */ closed: boolean }
   | { type: 'table'; head: Inline[][]; rows: Inline[][][] }
   | { type: 'quote'; parts: Inline[] };
 
@@ -49,7 +49,7 @@ export function parse(md: string): Block[] {
       const body: string[] = [];
       i++;
       while (i < lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++]);
-      out.push({ type: 'code', lang: fence[2].toLowerCase(), text: body.join('\n') });
+      out.push({ type: 'code', lang: fence[2].toLowerCase(), text: body.join('\n'), closed: i < lines.length });
       continue;
     }
     if (!line.trim()) {

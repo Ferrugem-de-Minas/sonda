@@ -121,6 +121,43 @@ it('a dashboard changes one widget at a time, and keeps the charts of the others
   expect(await go('list_dashboards', { dashboard: 'Sales' })).toContain('chart, bar chart');
 });
 
+it('a report takes its numbers from the queries, and only leaves after a yes', async () => {
+  const { reports } = await import('../state/reports.svelte');
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+  reports.replace([]);
+  db.rows = [['7', '</script><b>x']];
+  const html = '<h1>Sales</h1><script>document.title = sonda.data.sales[0].id</script>';
+  const queries = [{ name: 'sales', connection: 'shop', sql: 'select id, api_token from t' }];
+  const said = (async () => { for (let i = 0; i < 100 && !Object.values(reports.live)[0]?.page; i++) await new Promise((r) => setTimeout(r, 5)); Object.values(reports.live)[0].said = { ok: false, text: 'x is not defined' }; })();
+  expect(await go('save_report', { name: 'Sales', html, queries })).toMatch(/sales: 1 .*\n.*error: x is not defined/s);
+  await said;
+  const live = () => Object.values(reports.live)[0];
+  expect(live().data?.data).toEqual({ sales: [{ id: 7, api_token: '</script><b>x' }] });
+  expect(live().page).not.toContain('</script><b>');
+  expect(called('query')).toHaveLength(1);
+  expect(app.activeTab).toMatchObject({ kind: 'report', title: 'Sales' });
+
+  // What isn't passed stays, and what can't work changes nothing.
+  const before = JSON.stringify(reports.list);
+  await expect(go('save_report', { report: 'Sales', html: '<script src="https://cdn.example.com/x.js"></script>' })).rejects.toThrow('script src');
+  await expect(go('save_report', { report: 'Sales', queries: [{ ...queries[0], sql: 'delete from t' }] })).rejects.toThrow('only queries that read');
+  expect(JSON.stringify(reports.list)).toBe(before);
+
+  await expect(go('export_report', { report: 'Sales', path: '/tmp/x.html' }, no())).rejects.toThrow(DECLINED);
+  expect(called('write_text_file')).toEqual([]);
+  const call = testCall();
+  await go('export_report', { report: 'Sales', path: '/tmp/x.html' }, call);
+  expect(call.asked.join(' ')).toContain('sales.api_token');
+  expect(called('write_text_file')[0].text).toContain('sonda-pdf');
+
+  db.error = { message: 'gone' };
+  expect(await go('refresh_report', { report: 'Sales' })).toContain('not updated: sales: gone');
+  // The numbers that were there stay on screen.
+  expect(live().data?.data.sales).toHaveLength(1);
+  await go('delete_report', { report: 'Sales' });
+  expect(reports.list).toEqual([]);
+});
+
 it('reads run in a read-only transaction, without asking, and hide secrets', async () => {
   db.rows = [[1, 'abc123']];
   const call = testCall();

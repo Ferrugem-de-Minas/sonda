@@ -47,6 +47,10 @@ The interface follows the system language: Portuguese or English.
 - Results as a grid, a chart or text; pin one to compare it with the next; server messages in the Output tab.
 - Dashboards: charts, big numbers and tables from queries of several connections, refreshed by themselves.
   Claude in the terminal can create them and change one widget at a time.
+- **Reports to present**: say what you want to show and Claude designs a page, in the assistant or in the terminal. Sonda
+  puts in the numbers from your queries, so none is typed by the AI, and one click updates them next month. Save it as a
+  single HTML file that opens in any browser without internet, and make a PDF from it. The page runs isolated: it can't
+  reach the network, your databases or the app.
 - History of every command, of all connections, with search (Ctrl+H).
 - In the SQL editor, Ctrl+click or F12 opens the table or function under the cursor, hovering shows the columns,
   statements fold, and Ctrl+Shift+O lists the ones of the script.
@@ -322,7 +326,7 @@ and prototype use the same screen code. In `frontend/src`:
 - **Databases through JDBC**: what appears depends on what each driver tells. The structure editor and
   the administration follow what each product accepts. Oracle, SQL Server, H2, DuckDB, HSQLDB, Derby and CSV are tested against
   the real thing; the SQL for the other databases of the list follows their documentation and was not tried on a server.
-- Dashboards, noted relations and the history stay on this computer.
+- Dashboards, reports, noted relations and the history stay on this computer.
 - **Saved passwords** are kept in the system keychain (Keychain on macOS,
   Credential Manager on Windows, GNOME Keyring or KWallet on Linux).
   If no keychain responds, they go back to the `connections.json` file in the configuration

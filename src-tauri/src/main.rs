@@ -142,6 +142,50 @@ fn write_data_url(path: PathBuf, url: String) -> Result<(), String> {
     })
 }
 
+/// Opens a page saved by the app with the browser of the system.
+#[tauri::command]
+fn open_page(path: PathBuf) -> Result<(), String> {
+    let page = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("html"));
+    if !page || !path.is_absolute() || !path.is_file() {
+        return Err(sonda_core::i18n::tr(
+            "O arquivo não está mais lá.",
+            "The file is no longer there.",
+        )
+        .into());
+    }
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut c = std::process::Command::new(program);
+    c.arg(&path);
+    // The AppImage's own libraries would break the browser.
+    if std::env::var_os("APPIMAGE").is_some() {
+        for v in [
+            "LD_LIBRARY_PATH",
+            "GTK_PATH",
+            "GIO_MODULE_DIR",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GSETTINGS_SCHEMA_DIR",
+        ] {
+            c.env_remove(v);
+        }
+    }
+    let mut child = c.spawn().map_err(|e| {
+        sonda_core::trf!(
+            "Não consegui abrir o navegador: {e}",
+            "Couldn't open the browser: {e}"
+        )
+    })?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// `sonda --mcp-db --store <file> <id>`: the read-only database server the
 /// assistant's Claude Code process starts. Runs instead of the window.
 fn mcp_mode() -> bool {
@@ -176,6 +220,16 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("report", |_, _| {
+            tauri::http::Response::builder()
+                .header("Content-Type", "text/html; charset=utf-8")
+                .header(
+                    "Content-Security-Policy",
+                    sonda_core::domain::report::POLICY,
+                )
+                .body(sonda_core::domain::report::SHELL.as_bytes().to_vec())
+                .expect("a fixed answer")
+        })
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
@@ -220,6 +274,7 @@ fn main() {
             write_data_url,
             read_file,
             path_exists,
+            open_page,
             mcp::mcp_command,
             mcp::mcp_attention,
             mcp::mcp_ready,

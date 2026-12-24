@@ -3965,6 +3965,154 @@
     }
   },
   {
+    "name": "list_reports",
+    "description": "Lists the reports: pages with the numbers of saved queries. With one of them, its queries and the HTML of its page.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "report": {
+          "type": "string",
+          "description": "Id or name."
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "save_report",
+    "description": "Creates a report, or changes one: a page in HTML, CSS and JavaScript that you design, to present or send. Sonda runs the queries and gives the rows to the page, and the user can update the numbers later without you, so never type a number, a name or a conclusion that came from the data: read everything from sonda.data in the script, and write sentences that stay true when the numbers change. The rows are in sonda.data.<query name>, arrays of objects by column name (numbers as numbers); sonda.updatedAt is the ISO date of the reading and sonda.locale the language. The page is isolated: no network, libraries, storage, or attributes such as onclick; draw charts with SVG from the script, use system fonts and addEventListener, and put values in with textContent. Handle no rows and null. Queries only read, and should bring totals ready to show, not raw rows or personal data: whoever gets the file can read everything in it. Make it worth presenting: a clear title, the main finding first, few numbers highlighted, charts with labels and units, good contrast, fits a phone, and @media print for A4. The answer says if the page had an error: fix it before telling the user it is ready.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "report": {
+          "type": "string",
+          "description": "Id or name of the one to change; what is not passed stays."
+        },
+        "name": {
+          "type": "string"
+        },
+        "html": {
+          "type": "string",
+          "description": "The whole page, with its styles and scripts inside."
+        },
+        "queries": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "description": "Replaces all of them.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "description": "Its rows are in sonda.data.<name>."
+              },
+              "connection": {
+                "type": "string",
+                "description": "Id or name of the connection."
+              },
+              "schema": {
+                "type": "string"
+              },
+              "sql": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "connection",
+              "sql"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "refresh_report",
+    "description": "Runs the queries of a report again and puts the new numbers in its page. Says how many rows came and whether the page had an error.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "report": {
+          "type": "string",
+          "description": "Id or name."
+        }
+      },
+      "required": [
+        "report"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "export_report",
+    "description": "Saves a report, with numbers read now, as one HTML file that opens in any browser without internet and has a button to make a PDF. The user confirms the data that goes along.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "report": {
+          "type": "string",
+          "description": "Id or name."
+        },
+        "path": {
+          "type": "string",
+          "description": "Absolute path ending in .html."
+        }
+      },
+      "required": [
+        "report",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "delete_report",
+    "description": "Deletes a report. Files already saved and the databases don't change.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "report": {
+          "type": "string",
+          "description": "Id or name."
+        }
+      },
+      "required": [
+        "report"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "list_tabs",
     "description": "Lists the tabs open in the Sonda window.",
     "inputSchema": {
@@ -3999,6 +4147,7 @@
             "compare",
             "debug",
             "dashboard",
+            "report",
             "sessions",
             "locks",
             "heavy_queries",
@@ -4016,7 +4165,7 @@
             "drivers",
             "builder"
           ],
-          "description": "design without a name starts a new table; tree and scripts are the side panel; details is the panel that follows the selected row or table. builder assembles a query by picking tables; dashboard with a name opens one of list_dashboards."
+          "description": "design without a name starts a new table; tree and scripts are the side panel; details is the panel that follows the selected row or table. builder assembles a query by picking tables; dashboard with a name opens one of list_dashboards. report with a name opens one of list_reports."
         },
         "schema": {
           "type": "string"

@@ -209,7 +209,7 @@ export async function saveMadeFile(content: { text: string } | { dataUrl: string
     else await invoke('write_data_url', { path, url: content.dataUrl });
     return path;
   }
-  const blob = 'text' in content ? new Blob([content.text], { type: ext === 'svg' ? 'image/svg+xml;charset=utf-8' : 'text/plain;charset=utf-8' }) : await (await fetch(content.dataUrl)).blob();
+  const blob = 'text' in content ? new Blob([content.text], { type: ext === 'svg' ? 'image/svg+xml;charset=utf-8' : ext === 'html' ? 'text/html;charset=utf-8' : 'text/plain;charset=utf-8' }) : await (await fetch(content.dataUrl)).blob();
   download(blob, suggested);
   return suggested;
 }
@@ -256,4 +256,18 @@ export async function dumpToFile(req: { id: string } & DumpOptions, fileName: st
     other: num('x-sonda-other'),
     notes: notes ? (JSON.parse(decodeURIComponent(notes)) as string[]) : [],
   };
+}
+
+/** Where the frame of a report starts: apart from the app, whose own pages don't run scripts from outside. */
+export async function reportShell(): Promise<string | null> {
+  if (isDemo) return null;
+  if (!isTauri) return './report-shell';
+  const { convertFileSrc } = await import('@tauri-apps/api/core');
+  return convertFileSrc('shell', 'report');
+}
+
+/** Opens a page saved in the computer with the browser of the system. */
+export async function openPage(path: string): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('open_page', { path });
 }
