@@ -103,6 +103,37 @@ async fn read_file(path: PathBuf) -> Result<tauri::ipc::Response, String> {
     ))
 }
 
+/// A piece of a file the terminal asked for, so that a large one is never whole in the memory.
+#[tauri::command]
+async fn read_file_part(path: PathBuf, from: u64, to: u64) -> Result<tauri::ipc::Response, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let read = || {
+        let mut f = std::fs::File::open(&path)?;
+        f.seek(SeekFrom::Start(from))?;
+        let mut piece = vec![];
+        f.take(to.saturating_sub(from).min(16 << 20))
+            .read_to_end(&mut piece)?;
+        Ok::<_, std::io::Error>(piece)
+    };
+    read()
+        .map(tauri::ipc::Response::new)
+        .map_err(|e| cannot_open(&e))
+}
+
+#[tauri::command]
+fn file_size(path: PathBuf) -> Result<u64, String> {
+    std::fs::metadata(path)
+        .map(|m| m.len())
+        .map_err(|e| cannot_open(&e))
+}
+
+fn cannot_open(e: &std::io::Error) -> String {
+    sonda_core::trf!(
+        "Não consegui abrir o arquivo: {e}",
+        "Couldn't open the file: {e}"
+    )
+}
+
 /// Whether saving to `path` would replace something.
 #[tauri::command]
 fn path_exists(path: PathBuf) -> bool {
@@ -273,6 +304,8 @@ fn main() {
             write_text_file,
             write_data_url,
             read_file,
+            read_file_part,
+            file_size,
             path_exists,
             open_page,
             mcp::mcp_command,

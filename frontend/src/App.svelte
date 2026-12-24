@@ -18,6 +18,7 @@
   import SidePanel from './features/workspace/SidePanel.svelte';
   import TabBar from './features/workspace/TabBar.svelte';
   import TabView from './features/workspace/TabView.svelte';
+  import SheetDrop from './features/sheets/SheetDrop.svelte';
   import Toast from './features/workspace/Toast.svelte';
   import TopBar from './features/workspace/TopBar.svelte';
   import { followLook } from './features/workspace/look.svelte';
@@ -42,7 +43,8 @@
     try {
       void extensions.load().catch(() => {});
       await connections.load();
-      if (ui.aiOpen) void assistant.loadStatus();
+      // What Claude makes possible only appears while it is there.
+      void assistant.loadStatus();
       if (isDemo) {
         const first = connections.all[0];
         if (first && (await connections.connect(first.id))) {
@@ -107,6 +109,7 @@
 
 {#if ui.palette}<CommandPalette />{/if}
 <Dialogs />
+<SheetDrop />
 
 {#if isTauri && !isDemo && ready}<McpHost />{/if}
 

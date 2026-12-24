@@ -9,6 +9,7 @@ use crate::domain::extension::Extension;
 use crate::domain::git::{GitCommit, GitStatus};
 use crate::domain::native_backup::{NativeBackupArg, NativeRestoreArg};
 use crate::infrastructure::native_backup::NativeProgress;
+use crate::infrastructure::sheet_file;
 
 /// The server's own message, without sqlx's wrapper repeating it.
 pub(super) fn plain_error(e: anyhow::Error) -> anyhow::Error {
@@ -16,6 +17,15 @@ pub(super) fn plain_error(e: anyhow::Error) -> anyhow::Error {
         return anyhow!("{}", d.message());
     }
     e
+}
+
+/// Work on a file, away from the threads that answer the rest.
+async fn apart<T: Send + 'static>(
+    f: impl FnOnce() -> std::result::Result<T, String> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await?
+        .map_err(|e| anyhow!(e))
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T> {
@@ -117,6 +127,10 @@ rpc_methods! {
     }
     "aiAsk" => |s, a: AiAskArg| -> AiStarted {
         s.ai_ask(a).await?
+    }
+    // Writes the program that reads a file: no tools, no database.
+    "aiProgram" => |s, a: AiProgramArg| -> AiStarted {
+        s.ai_program(a.prompt)?
     }
     "aiPoll" => |s, a: AiPollArg| -> ai::AiPoll {
         let job = s.ai_job(&a.job_id)?;
@@ -356,6 +370,26 @@ rpc_methods! {
             }
         }
         .map_err(|e| anyhow!(e))?
+    }
+    // A spreadsheet goes to the disk in pieces and comes back in blocks: it is never whole in the memory.
+    "sheetUpload" => |s, a: SheetUploadArg| -> String {
+        let dir = s.data_dir().to_path_buf();
+        apart(move || sheet_file::upload(&dir, a.id.as_deref(), &a.base64)).await?
+    }
+    "sheetPrepare" => |s, a: SheetPrepareArg| -> sheet_file::SheetInfo {
+        let dir = s.data_dir().to_path_buf();
+        apart(move || sheet_file::prepare(&dir, &a.id, &a.name, a.sheet.as_deref())).await?
+    }
+    "sheetRows" => |s, a: SheetRowsArg| -> sheet_file::SheetBlock {
+        let dir = s.data_dir().to_path_buf();
+        apart(move || sheet_file::rows(&dir, &a.id, a.width, a.from)).await?
+    }
+    "sheetClose" => |s, a: SheetCloseArg| -> () {
+        sheet_file::close(s.data_dir(), &a.id).map_err(|e| anyhow!(e))?
+    }
+    // Where the files prepared by Claude are kept as tables.
+    "sheetsConnection" => |s, a: SheetsConnectionArg| -> SavedConnection {
+        s.sheets_connection(&a.project)?
     }
     "importCsv" => |s, a: transfer::ImportArg| -> transfer::TransferResult {
         let open = s.pool(&a.id).await?;

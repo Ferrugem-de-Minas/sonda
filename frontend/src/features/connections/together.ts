@@ -24,23 +24,28 @@ export function aliasesOf(list: SavedConnection[]) {
   return out;
 }
 
-/**
- * An editor where these databases can be used in the same query. The first time it creates the connection that
- * joins them, which only reads; if that fails, its dialog opens filled in, to be corrected.
- */
+/** An editor where these databases can be used in the same query. */
 export async function queryTogether(list: SavedConnection[]) {
+  const c = await joinTogether(list);
+  if (c) workspace.newSqlTab(c.id);
+}
+
+/**
+ * The open connection that joins these databases. The first time it is created, and only reads; if that
+ * fails, its dialog opens filled in, to be corrected.
+ */
+export async function joinTogether(list: SavedConnection[]): Promise<SavedConnection | null> {
   const joined = joinOf(list);
   if (joined) {
     connections.activeId = joined.id;
-    if (await connections.ensureConnected(joined.id)) workspace.newSqlTab(joined.id);
-    return;
+    return (await connections.ensureConnected(joined.id)) ? joined : null;
   }
   // A password that isn't saved is asked once, by its own connection.
   const locked = list.find((c) => connections.needsPassword(c.id) && !connections.servers[c.id]);
   if (locked) {
     ui.notify(tr(`Entre em ${locked.name} e escolha de novo “Consultar juntos”.`, `Sign in to ${locked.name} and choose “Query together” again.`), 'info');
     ui.dialog = { kind: 'password', connId: locked.id };
-    return;
+    return null;
   }
   const aliases = aliasesOf(list);
   const sources: JoinedConnection[] = list.map((c, i) => ({ alias: aliases[i], connectionId: c.id, writable: false }));
@@ -52,15 +57,13 @@ export async function queryTogether(list: SavedConnection[]) {
     if (!drivers.list.length) await drivers.load();
     await drivers.following('trevo', async () => {});
     made = await connections.save({ id: '', host: '', port: 0, user: '', password: null, database: '', file: null, savePassword: true, readOnly: false, ssh: null, folder: '', ...config } as ConnectionConfig);
-    if (await connections.connect(made.id)) {
-      workspace.newSqlTab(made.id);
-      return;
-    }
+    if (await connections.connect(made.id)) return made;
   } catch (e) {
     ui.notify(String((e as Error).message ?? e), 'error');
   }
   if (made) await connections.remove(made.id).catch(() => {});
   ui.dialog = { kind: 'connection', config };
+  return null;
 }
 
 /** The schema of a joined database that its short name, `alias.table`, reaches. */

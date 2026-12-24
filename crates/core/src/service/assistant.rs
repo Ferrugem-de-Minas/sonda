@@ -47,9 +47,7 @@ impl Service {
     /// Starts one assistant turn.
     pub(super) async fn ai_ask(&self, a: AiAskArg) -> Result<AiStarted> {
         let config = self.ai.config();
-        let claude = ai::find_claude(&config).ok_or_else(|| {
-            anyhow!("{}", crate::trf!("Não achei o Claude Code neste computador. Instale-o, entre com a sua conta rodando `claude` num terminal e tente de novo.", "Couldn't find Claude Code on this computer. Install it, log in to your account by running `claude` in a terminal and try again."))
-        })?;
+        let claude = self.claude(&config)?;
         let conn = self.find(&a.id)?;
         let driver = serde_json::to_value(conn.driver)?
             .as_str()
@@ -94,11 +92,7 @@ impl Service {
         if a.sql_only {
             message.push_str(crate::i18n::tr("\n\nResponda só com um bloco ```sql com o comando pedido, sem explicação. Se precisar avisar algo, use um comentário SQL dentro do bloco.", "\n\nAnswer only with one ```sql block containing the requested command, without an explanation. If you need to point something out, use an SQL comment inside the block."));
         }
-        let dir = self
-            .connections
-            .path()
-            .parent()
-            .unwrap_or(std::path::Path::new("."));
+        let dir = self.data_dir();
         let safe: String =
             a.id.chars()
                 .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
@@ -147,6 +141,36 @@ impl Service {
             resume: a.session_id,
             mcp,
         };
+        self.ai_start(turn)
+    }
+
+    fn claude(&self, config: &ai::AiConfig) -> Result<std::path::PathBuf> {
+        ai::find_claude(config).ok_or_else(|| {
+            anyhow!("{}", crate::trf!("Não achei o Claude Code neste computador. Instale-o, entre com a sua conta rodando `claude` num terminal e tente de novo.", "Couldn't find Claude Code on this computer. Install it, log in to your account by running `claude` in a terminal and try again."))
+        })
+    }
+
+    /// A turn that only writes the program that reads a file. It has no tools, and what it writes runs
+    /// isolated, in the interface.
+    pub(super) fn ai_program(&self, prompt: String) -> Result<AiStarted> {
+        let config = self.ai.config();
+        let claude = self.claude(&config)?;
+        let workdir = self.data_dir().join("assistente").join("planilhas");
+        std::fs::create_dir_all(&workdir)?;
+        self.ai_start(ai::Turn {
+            claude,
+            config,
+            workdir,
+            knowledge: ai::Knowledge::default(),
+            rules: ai::program_rules(),
+            no_tools: true,
+            message: prompt,
+            resume: None,
+            mcp: None,
+        })
+    }
+
+    fn ai_start(&self, turn: ai::Turn) -> Result<AiStarted> {
         let job = Arc::new(std::sync::Mutex::new(ai::Job::default()));
         ai::start(turn, job.clone())?;
         let id = uuid::Uuid::new_v4().to_string();

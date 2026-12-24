@@ -10,7 +10,8 @@ import { libraryTools } from './library';
 import { objects } from './objects';
 import { reportTools } from './reports';
 import { screen } from './screen';
+import { sheetTools } from './sheets';
 import { sql } from './sql';
 import { transfer } from './transfer';
 
-export const handlers: Record<string, Handler> = { ...connectionTools, ...drivers, ...explore, ...sql, ...objects, ...transfer, ...admin, ...libraryTools, ...extensionTools, ...debug, ...screen, ...reportTools, undo: undoLast };
+export const handlers: Record<string, Handler> = { ...connectionTools, ...drivers, ...explore, ...sql, ...objects, ...transfer, ...sheetTools, ...admin, ...libraryTools, ...extensionTools, ...debug, ...screen, ...reportTools, undo: undoLast };

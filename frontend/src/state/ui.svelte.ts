@@ -34,6 +34,8 @@ class Ui {
     | { kind: 'rowSecurity'; connId: string; schema: string; table: string }
     | { kind: 'maintenance'; connId: string; schema: string; tables: string[] }
     | { kind: 'import'; connId: string; schema: string; table: string | null }
+    | { kind: 'sheet'; file?: File }
+    | { kind: 'cross'; table: string }
     | { kind: 'copy'; connId: string; schema: string; tables: string[] }
     | ConfirmDialog
     | { kind: 'variables'; names: string[]; values: Record<string, string>; resolve: (v: Record<string, string> | null) => void }

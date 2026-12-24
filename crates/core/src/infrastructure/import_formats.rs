@@ -198,7 +198,7 @@ fn excel_date(serial: f64, with_time: bool) -> String {
     )
 }
 
-fn excel_cell(c: &Data) -> Option<String> {
+pub(super) fn excel_cell(c: &Data) -> Option<String> {
     match c {
         Data::Empty | Data::Error(_) => None,
         Data::String(s) => Some(s.clone()),
@@ -219,9 +219,12 @@ fn excel_cell(c: &Data) -> Option<String> {
     }
 }
 
-/// Reads one sheet of an .xlsx, .xls, .xlsb or .ods file; the first row is
-/// the header. With no sheet named, the first one that has data.
-pub fn from_excel(bytes: &[u8], sheet: Option<&str>) -> Result<Converted, String> {
+/// The sheets of an .xlsx, .xls, .xlsb or .ods file, the one that was read and its cells. With no sheet
+/// named, the first one that has data.
+pub(super) fn open_sheet(
+    bytes: &[u8],
+    sheet: Option<&str>,
+) -> Result<(Vec<String>, String, calamine::Range<Data>), String> {
     let mut book = open_workbook_auto_from_rs(Cursor::new(bytes.to_vec())).map_err(|e| {
         crate::trf!(
             "Não deu para abrir a planilha: {e}",
@@ -259,6 +262,12 @@ pub fn from_excel(bytes: &[u8], sheet: Option<&str>) -> Result<Converted, String
             "Couldn't read the sheet {pick}: {e}"
         )
     })?;
+    Ok((sheets, pick, range))
+}
+
+/// Reads one sheet; the first row is the header.
+pub fn from_excel(bytes: &[u8], sheet: Option<&str>) -> Result<Converted, String> {
+    let (sheets, pick, range) = open_sheet(bytes, sheet)?;
     let mut iter = range.rows();
     let head: Vec<String> = iter
         .next()

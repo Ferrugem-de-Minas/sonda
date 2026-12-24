@@ -101,6 +101,59 @@ pub struct ConvertImportArg {
 }
 
 #[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetUploadArg {
+    /// What the first piece answered; without it, a new file starts.
+    pub id: Option<String>,
+    /// The next piece of the file.
+    pub base64: String,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetPrepareArg {
+    pub id: String,
+    /// The name of the file: its extension says how to read it.
+    pub name: String,
+    pub sheet: Option<String>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetRowsArg {
+    pub id: String,
+    pub width: usize,
+    /// Zero, and then the `next` of the block before.
+    #[ts(type = "number")]
+    pub from: u64,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetCloseArg {
+    pub id: String,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProgramArg {
+    pub prompt: String,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetsConnectionArg {
+    /// The project where it is created.
+    pub project: String,
+}
+
+#[derive(Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptPathArg {

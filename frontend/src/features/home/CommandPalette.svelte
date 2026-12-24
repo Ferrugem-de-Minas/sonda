@@ -12,6 +12,7 @@
   import { databaseLabel } from '../../lib/dialects.svelte';
   import { engineOf, hasHeavy, hasSessions } from '../../lib/sql/serverSql';
   import { dashboards } from '../../state/dashboards.svelte';
+  import { sheets } from '../../state/sheets.svelte';
   import { reports } from '../../state/reports.svelte';
   import { extensions } from '../../state/extensions.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -58,6 +59,7 @@
     }
     for (const d of dashboards.list.filter((x) => projects.showsDashboard(x))) out.push({ label: d.name, note: tr('Painel', 'Dashboard'), icon: 'chart', group: tr('Painéis', 'Dashboards'), run: () => workspace.openDashboard(d.id) });
     for (const r of reports.list.filter((x) => projects.showsReport(x))) out.push({ label: r.name, note: tr('Relatório', 'Report'), icon: 'report', group: tr('Relatórios', 'Reports'), run: () => workspace.openReport(r.id) });
+    if (sheets.active) act(tr('Arquivo para tabela', 'File to table'), 'table', () => (ui.dialog = { kind: 'sheet' }), undefined, 'excel csv xlsx json jsonl txt log planilha cruzar importar arquivo spreadsheet file join cross');
     act(tr('Novo relatório', 'New report'), 'report', () => assistant.newReport(live?.id), undefined, 'html pdf apresentar present report');
     act(tr('Novo painel', 'New dashboard'), 'chart', () => workspace.newDashboard(), undefined, 'dashboard grafico chart');
     act(tr('Histórico de comandos', 'Command history'), 'history', () => workspace.openHistory(), prefs.keys('history'), 'log query manager');

@@ -15,6 +15,8 @@
   import VariablesDialog from '../sql/VariablesDialog.svelte';
   import SettingsDialog from '../settings/SettingsDialog.svelte';
   import ImportDialog from '../transfer/ImportDialog.svelte';
+  import SheetDialog from '../sheets/SheetDialog.svelte';
+  import CrossDialog from '../sheets/CrossDialog.svelte';
   import CopyDialog from '../transfer/CopyDialog.svelte';
 </script>
 
@@ -46,6 +48,10 @@
   <SettingsDialog start={ui.dialog.pane} />
 {:else if ui.dialog?.kind === 'import'}
   {#key ui.dialog}<ImportDialog connId={ui.dialog.connId} schema={ui.dialog.schema} table={ui.dialog.table} />{/key}
+{:else if ui.dialog?.kind === 'sheet'}
+  {#key ui.dialog}<SheetDialog given={ui.dialog.file} />{/key}
+{:else if ui.dialog?.kind === 'cross'}
+  {#key ui.dialog}<CrossDialog table={ui.dialog.table} />{/key}
 {:else if ui.dialog?.kind === 'copy'}
   {#key ui.dialog}<CopyDialog connId={ui.dialog.connId} schema={ui.dialog.schema} tables={ui.dialog.tables} />{/key}
 {/if}

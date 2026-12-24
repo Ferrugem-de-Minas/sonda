@@ -14,6 +14,7 @@ pub mod jdbc_drivers;
 pub mod native_backup;
 pub mod persistence;
 pub mod proxy;
+pub mod sheet_file;
 pub mod tunnel;
 pub mod vault;
 
