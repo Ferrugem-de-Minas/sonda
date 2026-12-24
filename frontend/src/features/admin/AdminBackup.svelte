@@ -3,6 +3,7 @@
   import { app, type SessionsTab } from '../../state/app.svelte';
   import { rpc, dumpToFile, openSqlFile, type DumpResult } from '../../api';
   import type { Dialect } from '../../api/generated/Dialect';
+  import SafeBackup from './SafeBackup.svelte';
   import NativeBackup from './NativeBackup.svelte';
   import Icon from '../../components/Icon.svelte';
 
@@ -11,6 +12,14 @@
   const conn = $derived(app.conn(tab.connId));
   const dialect = $derived((conn?.driver ?? 'postgres') as Dialect);
   const readOnly = $derived(!!conn?.readOnly);
+
+  /** Whether the one-step backup serves this database; null until it is known. */
+  let simple = $state<boolean | null>(null);
+  // Coming from a schema, what matters is choosing in it.
+  let manual = $state(false);
+  $effect(() => {
+    if (tab.schema) manual = true;
+  });
 
   // ------------------------------------------------------------ backup
 
@@ -222,6 +231,9 @@
 </script>
 
 <div class="backup scroll-thin">
+  <SafeBackup {tab} bind:supported={simple} />
+  {#if simple}<button class="more" aria-expanded={manual} onclick={() => (manual = !manual)}><span class="chev" class:open={manual}><Icon name="chevron" size={13} /></span>{tr('Outras opções: só algumas tabelas, script .sql, pg_dump com todas as opções', 'Other options: only some tables, .sql script, pg_dump with every option')}</button>{/if}
+  {#if simple === false || manual}
   <section class="card">
     <header>
       <span class="ic"><Icon name="save" size={16} /></span>
@@ -386,9 +398,34 @@
     {/if}
   </section>
   {#if (dialect === 'postgres' || dialect === 'mysql') && !conn?.jdbc}<NativeBackup {tab} schemas={schemas.map((s) => s.name)} />{/if}
+  {/if}
 </div>
 
 <style>
+  .more {
+    all: unset;
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .more:hover {
+    color: var(--ink);
+  }
+  .more:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+  .chev {
+    display: grid;
+    transition: transform 0.12s;
+  }
+  .chev.open {
+    transform: rotate(90deg);
+  }
   .backup {
     overflow: auto;
     padding: 20px;

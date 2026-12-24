@@ -115,9 +115,12 @@ The interface follows the system language: Portuguese or English.
   it references, and delete one by right-clicking the link; the SQL
   is shown before it is applied.
 - Administration per connection: live server dashboard, sessions, who is blocking
-  whom, accounts and roles, permissions, password changes, and `.sql` backups that
-  restore into the same database, all or nothing. For large databases, backups also run with the server's own
-  `pg_dump` and `mysqldump`.
+  whom, accounts and roles, permissions, and password changes.
+- **Backups that are proven to work**, in one click (PostgreSQL, MySQL and SQLite): Sonda picks how to make the copy, restores
+  it into a temporary database, compares the rows of every table and drops it. Restoring first examines the file
+  (another version, missing users or extensions, no permission) and always goes into a new database; in PostgreSQL
+  it can then take the place of the current one, which is kept under another name. For the rest there are still `.sql`
+  scripts, only some tables, and every option of `pg_dump` and `mysqldump`.
 - Viewers in the details panel (Shift+Enter on a cell): JSON as a tree,
   image, map for geometries (MySQL and PostGIS WKB/EWKB, WKT, GeoJSON),
   text and hexadecimal. The OpenStreetMap background is optional and only downloads
@@ -332,6 +335,10 @@ and prototype use the same screen code. In `frontend/src`:
   `USE` and `SET` last until you close the tab or it sits idle for an hour. Values
   appear in the same text as `clickhouse-client` (arrays as `['a','b']`).
   Constraints (`CONSTRAINT … CHECK`) appear only in the DDL.
+- The test of a backup needs a user that can create databases, and space for a second copy; without them the backup is
+  saved and marked as not tested. In production the test is off until you turn it on. Roles, passwords and server
+  settings aren't part of a backup.
+- PostgreSQL backups use the `pg_dump` of the computer when it isn't older than the server, and Sonda's own copy otherwise.
 - Backups made by Sonda itself, in SQL, suit small and medium databases and leave MySQL scheduled events out. The ones
   with `pg_dump` and `mysqldump` need these programs on the computer.
 - **Versions** need Git installed, and use the keys and passwords it already has.

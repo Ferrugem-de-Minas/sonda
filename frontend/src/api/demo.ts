@@ -311,6 +311,8 @@ const demoGit: GitStatus = {
     { path: 'Loja demo/Clientes sem pedido.sql', change: 'added', oldPath: null },
   ],
 };
+const demoBackup = (path: string, at: number, test: boolean) => ({ id: path, connId: 'demo', connName: 'Loja', driver: 'postgres', database: 'loja', server: 'PostgreSQL 16.4', path, kind: 'archive', bytes: 2_411_724, at, rows: { clientes: 1240, pedidos: 9800, itens: 28400, produtos: 860, cupons: 12, avaliacoes: 989 }, test: test ? { ok: true, place: 'sonda_teste', problem: null } : null, notes: [] });
+const demoBackups = [demoBackup('~/Documents/Sonda/Loja-2026-07-01-0900.dump', Date.UTC(2026, 6, 1, 12), true)];
 const demoLog: GitCommit[] = [
   { id: 'c3f1a2', message: 'Vendas por status', author: 'Ana', at: Date.now() - 7.2e6, files: ['Loja demo/Vendas por status.sql'] },
   { id: 'a81b09', message: 'Primeiros scripts', author: 'Ana', at: Date.now() - 1.9e8, files: ['Loja demo/Estoque baixo.sql', 'Loja demo/Vendas por status.sql'] },
@@ -651,6 +653,21 @@ export async function demoRpc(method: string, p: Record<string, any>): Promise<u
       const run = { at: Date.now(), ms: 480, ok: true, message: t?.job?.copy ? '2 tabelas e 1.240 linhas copiadas' : t?.job?.backup ? '6 tabelas e 41.301 linhas' : '312 linhas exportadas', file, scheduled: !!p.scheduled };
       t?.runs.unshift(run);
       return run;
+    }
+    case 'safePlan':
+      return { supported: true, folder: '~/Documents/Sonda', extension: 'dump', databases: ['loja'], cannotTest: null, backups: [...demoBackups] };
+    case 'safeBackup':
+      demoBackups.unshift(demoBackup(p.path, Date.now(), p.test));
+      return { jobId: 'backup' };
+    case 'safeCheck':
+      return { kind: 'archive', database: 'loja', server: 'PostgreSQL 16.4', tables: 6, backup: demoBackups.find((b) => b.path === p.path) ?? null, findings: [], withoutOwners: false, missingExtensions: [], suggested: 'loja_restaurado' };
+    case 'safeRestore':
+      return { jobId: `restore ${p.database}` };
+    case 'safeProgress': {
+      await wait(600);
+      const step = (id: string) => ({ id, state: 'done', detail: '' });
+      const restoring = p.jobId !== 'backup';
+      return { state: 'done', steps: ['save', 'restore', 'compare', 'clean'].slice(restoring ? 1 : 0, restoring ? 3 : 4).map(step), elapsedMs: 600, problem: null, backup: restoring ? null : demoBackups[0], restored: restoring ? { database: p.jobId.slice(8), tables: 6, rows: 41301, compared: true } : null };
     }
     case 'nativeTools':
       return { program: 'pg_dump', dump: null, restore: null, script: null, serverNewer: null };

@@ -115,9 +115,12 @@ A interface segue o idioma do sistema: português ou inglês.
   que ela referencia, e excluir uma com o botão direito na ligação; o SQL
   aparece antes de aplicar.
 - Administração por conexão: painel do servidor ao vivo, sessões, quem trava
-  quem, contas e papéis, permissões, troca de senha, e backup em `.sql` que
-  restaura no mesmo banco, tudo ou nada. Para bancos grandes, o backup também roda com o `pg_dump` e o `mysqldump`
-  do próprio servidor.
+  quem, contas e papéis, permissões, e troca de senha.
+- **Backup com prova de que volta**, em um clique (PostgreSQL, MySQL e SQLite): o Sonda escolhe como copiar, restaura
+  num banco temporário, compara as linhas de cada tabela e apaga. Antes de restaurar, ele examina o arquivo
+  (outra versão, usuários ou extensões que faltam, falta de permissão) e sempre usa um banco novo; no PostgreSQL
+  esse banco pode depois tomar o lugar do atual, que fica guardado com outro nome. Para o resto continuam os scripts
+  `.sql`, só algumas tabelas, e todas as opções do `pg_dump` e do `mysqldump`.
 - Visualizadores no painel de detalhes (Shift+Enter numa célula): JSON em árvore,
   imagem, mapa para geometrias (WKB/EWKB do MySQL e PostGIS, WKT, GeoJSON),
   texto e hexadecimal. O fundo do OpenStreetMap é opcional e só baixa
@@ -330,6 +333,10 @@ navegador e protótipo usam o mesmo código de tela. Em `frontend/src`:
   `USE` e `SET` valem até fechar a aba ou passar uma hora parada. Valores
   aparecem no mesmo texto do `clickhouse-client` (arrays como `['a','b']`).
   Restrições (`CONSTRAINT … CHECK`) aparecem só no DDL.
+- O teste de um backup precisa de um usuário que possa criar bancos e de espaço para uma segunda cópia; sem isso, o
+  backup é salvo e marcado como sem teste. Em produção o teste fica desligado até você ligar. Papéis, senhas e
+  configurações do servidor não entram no backup.
+- No PostgreSQL o backup usa o `pg_dump` do computador, se não for mais antigo que o servidor; senão, a cópia do próprio Sonda.
 - O backup feito pelo próprio Sonda, em SQL, serve para bancos pequenos e médios e deixa de fora os eventos agendados
   do MySQL. O que usa `pg_dump` e `mysqldump` precisa desses programas no computador.
 - As **Versões** precisam do Git instalado e usam as chaves e senhas que ele já tem.

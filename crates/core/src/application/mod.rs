@@ -5,6 +5,7 @@ pub mod backup;
 pub mod compare;
 pub mod debug;
 pub mod er;
+pub mod load;
 pub mod ports;
 pub mod rows;
 pub mod search;

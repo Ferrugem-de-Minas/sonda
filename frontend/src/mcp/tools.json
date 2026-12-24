@@ -2475,6 +2475,56 @@
     }
   },
   {
+    "name": "tested_backup",
+    "description": "The first choice for a backup: saves the whole database in one step, without setting anything up, and proves that it can be restored by restoring it into a temporary database, comparing the rows and dropping it. Restoring always goes into a new database, never over the current one. PostgreSQL, MySQL and SQLite. Restoring, replacing the current database and testing in production wait for the user to confirm.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "connection": {
+          "type": "string",
+          "description": "Id or name of the connection."
+        },
+        "action": {
+          "type": "string",
+          "description": "save by default. check examines a file before restoring; connect creates a connection to a restored database; replace_current puts it in the place of the current one, which is kept with another name (PostgreSQL only).",
+          "enum": [
+            "save",
+            "list",
+            "check",
+            "restore",
+            "connect",
+            "replace_current"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "Absolute path of the file. When saving, it is new and optional."
+        },
+        "database": {
+          "type": "string",
+          "description": "Which database to save, in MySQL."
+        },
+        "test": {
+          "type": "boolean",
+          "description": "Test it after saving (true by default when it is possible)."
+        },
+        "new_database": {
+          "type": "string",
+          "description": "Name of the restored database, or absolute path of the new file in SQLite. When restoring, a free name is chosen without it."
+        }
+      },
+      "required": [
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "native_backup",
     "description": "Saves or loads a backup with the programs of the database itself (pg_dump and pg_restore, or mysqldump and mysql), for big databases. They must be installed in this computer. Loading waits for the user to confirm in the Sonda window.",
     "inputSchema": {

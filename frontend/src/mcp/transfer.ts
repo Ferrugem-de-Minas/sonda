@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { decodeText, rpc } from '../api';
 import { tr } from '../lib/i18n';
 import { nativeBackups, reason } from '../state/nativeBackups.svelte';
+import { fileName, safeBackups, stamp } from '../state/safeBackups.svelte';
 import { app } from '../state/app.svelte';
 import type { CopyTableResult } from '../api/generated/CopyTableResult';
 import type { CsvOptions } from '../api/generated/CsvOptions';
@@ -176,6 +177,66 @@ export const transfer: Record<string, Handler> = {
     const s = await invoke<DumpSummary>('dump_file', { req, path });
     call.done(tr(`Backup de ${a.schema} em ${path}`, `Backup of ${a.schema} in ${path}`));
     return [`saved to ${path}: ${s.tables} table(s), ${s.rows} row(s), ${s.other} other object(s)`, ...s.notes].join('\n');
+  },
+
+  tested_backup: async (a, call) => {
+    const c = await open(a.connection, call);
+    const tools = safeBackups.tools();
+    const plan = await rpc('safePlan', { id: c.id, tools });
+    if (!plan.supported) throw new Error('only direct connections to PostgreSQL, MySQL and SQLite; use backup_schema');
+    call.onCancel(() => safeBackups.cancel(c.id));
+    const trouble = (t: { title: string; advice: string; raw: string } | null | undefined) => (t ? `${t.title} ${t.advice}\n${t.raw}` : 'failed');
+    const need = (key: string) => {
+      if (!a[key]) throw new Error(`"${key}" is required to ${a.action}`);
+      return String(a[key]);
+    };
+    switch (a.action) {
+      case 'list':
+        return plan.backups.map((b) => `${new Date(b.at).toISOString()} ${b.path}: ${b.database}, ${b.bytes} bytes, ${b.test ? (b.test.ok ? 'tested' : `test failed: ${b.test.problem?.title ?? ''}`) : 'not tested'}`).join('\n') || 'no backups of this connection';
+      case 'check': {
+        const r = await rpc('safeCheck', { id: c.id, path: absolute(need('path')), tools });
+        return JSON.stringify({ ...r, backup: undefined }, null, 1);
+      }
+      case 'restore': {
+        const path = absolute(need('path'));
+        const check = await rpc('safeCheck', { id: c.id, path, tools });
+        const stop = check.findings.find((f) => f.kind === 'blocks');
+        if (stop) throw new Error(`${stop.title} ${stop.advice}`);
+        const into = a.new_database ?? check.suggested;
+        await call.confirm(tr(`Restaurar em ${into}?`, `Restore to ${into}?`), [label(c), path, ...check.findings.map((f) => `${f.title} ${f.advice}`), tr('O banco atual não é tocado.', 'The current database is not touched.')], tr('Restaurar', 'Restore'));
+        const p = await safeBackups.restore(c.id, path, into, check.withoutOwners, check.missingExtensions);
+        if (p.state !== 'done' || !p.restored) throw new Error(p.state === 'cancelled' ? 'canceled' : trouble(p.problem));
+        call.done(tr(`Backup ${path} restaurado em ${into}`, `Backup ${path} restored to ${into}`));
+        return `restored to ${into}: ${p.restored.tables} tables, ${p.restored.rows} rows${p.problem ? `, but different from the original: ${p.problem.raw}` : p.restored.compared ? ', the same as when the backup was made' : ''}`;
+      }
+      case 'connect': {
+        const made = await safeBackups.connect(c.id, need('new_database'));
+        call.done(tr(`Conexão "${made.name}" criada`, `Connection "${made.name}" created`));
+        return `connection "${made.name}" created`;
+      }
+      case 'replace_current': {
+        writable(c);
+        const made = need('new_database');
+        const current = c.database || 'postgres';
+        await call.ask(tr(`Trocar ${current} por ${made}?`, `Replace ${current} with ${made}?`), [label(c), tr('O atual fica guardado com outro nome. Quem estiver conectado cai.', 'The current one is kept with another name. Whoever is connected is disconnected.')], tr('Trocar', 'Replace'), [{ key: 'name', label: tr(`Digite ${current} para confirmar`, `Type ${current} to confirm`), match: current }]);
+        const old = await safeBackups.swap(c.id, made);
+        call.done(tr(`${current} trocado por ${made}`, `${current} replaced with ${made}`));
+        return `done; the old database is now ${old}`;
+      }
+      default: {
+        const path = a.path ? absolute(a.path) : `${plan.folder}/${fileName(c.name, c.driver === 'mysql' ? (a.database ?? plan.databases[0] ?? '') : '', stamp())}.${plan.extension}`;
+        const test = a.test ?? !plan.cannotTest;
+        if (test && plan.cannotTest) throw new Error(`${plan.cannotTest} Use "test": false`);
+        // The test creates and drops a database on that server.
+        if (test && c.environment === 'production' && c.driver !== 'sqlite') await call.confirm(tr(`Testar o backup em ${c.name}?`, `Test the backup on ${c.name}?`), [label(c), tr('Cria um banco temporário na produção, restaura nele e apaga.', 'Creates a temporary database in production, restores into it and drops it.')], tr('Fazer e testar', 'Back up and test'));
+        const p = await safeBackups.backup(c.id, path, a.database ?? (c.driver === 'mysql' ? plan.databases[0] : null), test);
+        if (p.state !== 'done' || !p.backup) throw new Error(p.state === 'cancelled' ? 'canceled' : trouble(p.problem));
+        call.done(tr(`Backup de "${c.name}" em ${path}`, `Backup of "${c.name}" in ${path}`));
+        const t = p.backup.test;
+        const rows = Object.values(p.backup.rows);
+        return `saved to ${path}: ${p.backup.bytes} bytes, ${rows.length} tables, ${rows.reduce((x: number, n) => x + (n ?? 0), 0)} rows; ${t ? (t.ok ? 'tested: it can be restored' : `THE TEST FAILED: ${trouble(t.problem)}`) : 'not tested'}${p.backup.notes.length ? `\n${p.backup.notes.join('\n')}` : ''}`;
+      }
+    }
   },
 
   native_backup: async (a, call) => {

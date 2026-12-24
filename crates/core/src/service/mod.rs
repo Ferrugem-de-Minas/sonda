@@ -11,6 +11,7 @@ mod jdbc;
 mod native_backup;
 mod query;
 mod rpc;
+mod safe_backup;
 
 pub use args::*;
 pub use rpc::rpc_typescript;
@@ -110,6 +111,8 @@ pub struct Service {
     /// Every connection opens read-only (the assistant's database server).
     force_read_only: bool,
     /// `pg_dump` and the like running now, by id.
+    safe_jobs: std::sync::Mutex<HashMap<String, Arc<safe_backup::SafeJob>>>,
+    backups: crate::infrastructure::persistence::backups_file::Backups,
     native_jobs:
         std::sync::Mutex<HashMap<String, Arc<crate::infrastructure::native_backup::NativeJob>>>,
     /// Assistant conversations running now, by id.
@@ -139,6 +142,7 @@ impl Service {
         let scripts = Scripts::new(dir);
         let extensions = Extensions::new(dir);
         let tasks = Tasks::new(dir);
+        let backups = crate::infrastructure::persistence::backups_file::Backups::new(dir);
         let ai = ai::Store::new(dir);
         let progress = Progress::default();
         let drivers = JdbcDrivers::new(dir, &data, progress.clone());
@@ -164,6 +168,8 @@ impl Service {
             vault: Vault::file(),
             in_transaction: Default::default(),
             force_read_only: false,
+            safe_jobs: Default::default(),
+            backups,
             native_jobs: Default::default(),
             ai_jobs: Default::default(),
             mcp_command: None,

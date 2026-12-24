@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import tools from './tools.json';
 
 // A small stand-in for what the Rust side does.
-const db = vi.hoisted(() => ({ calls: [] as [string, any][], connections: [] as any[], scripts: {} as Record<string, string>, tasks: [] as any[], rows: [] as any[], error: null as any, exists: false, bundled: false, inTransaction: false, invoke: null as any }));
+const db = vi.hoisted(() => ({ calls: [] as [string, any][], connections: [] as any[], scripts: {} as Record<string, string>, tasks: [] as any[], rows: [] as any[], error: null as any, exists: false, bundled: false, inTransaction: false, findings: [] as any[], invoke: null as any }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: db.invoke }));
 db.invoke = async (cmd: string, args: any) => {
@@ -47,6 +47,10 @@ db.invoke = async (cmd: string, args: any) => {
       case 'driverClasses': return ['org.x.Driver'];
       case 'saveDriver': return { ...a, id: 'mine' };
       case 'path_exists': return db.exists;
+      case 'safePlan': return { supported: true, folder: '/home/u/Backups', extension: 'dump', databases: ['shop'], cannotTest: null, backups: [] };
+      case 'safeCheck': return { kind: 'archive', database: 'shop', server: 'PostgreSQL 16', tables: 2, backup: null, findings: db.findings, withoutOwners: true, missingExtensions: ['postgis'], suggested: 'shop_restored' };
+      case 'safeBackup': case 'safeRestore': return { jobId: 'j1' };
+      case 'safeProgress': return { state: 'done', steps: [], elapsedMs: 1, problem: null, backup: { path: '/x', bytes: 9, rows: { a: 2, b: 3 }, test: { ok: false, place: 't', problem: { title: 'Lost rows.', advice: 'Do it again.', raw: 'a: 2, 1' } }, notes: [] }, restored: { database: 'shop_restored', tables: 2, rows: 5, compared: true } };
       case 'export_file': return 3;
     }
 };
@@ -57,7 +61,7 @@ const { app } = await import('../state/app.svelte');
 const { handlers } = await import('./handle');
 const { DECLINED, HIDDEN, history, run, testCall } = await import('./bridge');
 const text = async (files: Record<string, () => Promise<unknown>>) => (await Promise.all(Object.values(files).map((f) => f()))).join('\n');
-const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob(['../state/app.svelte.ts', '../state/drivers.svelte.ts', '../state/nativeBackups.svelte.ts', '../state/git.svelte.ts', '../state/extensions.svelte.ts'], { query: '?raw', import: 'default' })));
+const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob(['../state/app.svelte.ts', '../state/drivers.svelte.ts', '../state/nativeBackups.svelte.ts', '../state/safeBackups.svelte.ts', '../state/git.svelte.ts', '../state/extensions.svelte.ts'], { query: '?raw', import: 'default' })));
 const rpcTypes = await text(import.meta.glob('../api/generated/rpc.ts', { query: '?raw', import: 'default' }));
 
 const go = (name: string, args: any = {}, call = testCall()) => run(handlers, name, args, call);
@@ -66,7 +70,7 @@ const called = (m: string) => db.calls.filter(([c]) => c === m).map(([, a]) => a
 const conn = (id: string, extra = {}) => ({ id, name: id, driver: 'postgres', host: 'db.example.com', port: 5432, database: 'shop', user: 'ana', password: 'p', savePassword: true, sslMode: 'prefer', file: null, color: null, readOnly: false, ssh: null, ...extra });
 
 beforeEach(async () => {
-  Object.assign(db, { calls: [], connections: [conn('shop'), conn('prod', { readOnly: true })], scripts: {}, tasks: [], rows: [], error: null, exists: false, bundled: false, inTransaction: false });
+  Object.assign(db, { calls: [], connections: [conn('shop'), conn('prod', { readOnly: true })], scripts: {}, tasks: [], rows: [], error: null, exists: false, bundled: false, inTransaction: false, findings: [] });
   Object.assign(app, { servers: {}, schemas: {}, objects: {}, tabs: [], tableCache: {}, tasks: [], scripts: [] });
   await app.loadConnections();
   history.set([]);
@@ -245,4 +249,22 @@ it('scripts, tasks and preferences come back with undo', async () => {
   expect(db.scripts).toEqual({ 'a.sql': 'select 1' });
   expect(db.tasks).toEqual([]);
   expect(app.settings.rowLimit).toBe(row);
+});
+
+it('a tested backup says when the test failed, and restoring asks and goes into a new database', async () => {
+  const call = testCall();
+  const out = await go('tested_backup', { connection: 'shop' }, call);
+  expect(call.asked).toEqual([]);
+  expect(called('safeBackup')[0]).toMatchObject({ test: true });
+  expect(out).toContain('2 tables, 5 rows');
+  expect(out).toContain('THE TEST FAILED: Lost rows.');
+  // In production, the temporary database has to be allowed.
+  app.conn('prod')!.environment = 'production';
+  await expect(go('tested_backup', { connection: 'prod' }, no())).rejects.toThrow(DECLINED);
+  await expect(go('tested_backup', { connection: 'shop', action: 'restore', path: '/b.dump' }, no())).rejects.toThrow(DECLINED);
+  expect(called('safeRestore')).toEqual([]);
+  await go('tested_backup', { connection: 'shop', action: 'restore', path: '/b.dump' }, testCall());
+  expect(called('safeRestore')[0]).toMatchObject({ database: 'shop_restored', withoutOwners: true, skipExtensions: ['postgis'] });
+  db.findings = [{ kind: 'blocks', title: 'Other kind.', advice: '' }];
+  await expect(go('tested_backup', { connection: 'shop', action: 'restore', path: '/b.dump' }, testCall())).rejects.toThrow('Other kind.');
 });

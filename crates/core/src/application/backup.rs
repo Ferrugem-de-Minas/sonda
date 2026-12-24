@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::application::ports::{Database, RowSink};
+use crate::application::ports::{Database, RowSink, Session};
 use crate::application::rows::{rows, text};
 use crate::domain::model::{ColumnInfo, TableDetails};
 use crate::domain::sql::ddl::pg_table_ddl;
@@ -52,6 +52,10 @@ pub struct DumpSummary {
     pub rows: u64,
     pub other: usize,
     pub notes: Vec<String>,
+    /// Rows written of each table.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub counts: BTreeMap<String, u64>,
 }
 
 /// Rows per `INSERT`: big enough to load fast, small enough for any server.
@@ -334,6 +338,18 @@ pub fn by_dependency(tables: &[TableDetails]) -> Vec<usize> {
 pub async fn dump<W: Write + Send>(
     pool: &dyn Database,
     o: &DumpOptions,
+    w: W,
+) -> Result<DumpSummary> {
+    let mut conn = pool.acquire().await?;
+    dump_on(pool, &mut conn, o, w).await
+}
+
+/// The same, reading the rows on a connection that the caller prepared, such
+/// as one that sees a single moment of the database.
+pub async fn dump_on<W: Write + Send>(
+    pool: &dyn Database,
+    conn: &mut Session,
+    o: &DumpOptions,
     mut w: W,
 ) -> Result<DumpSummary> {
     let d = pool.dialect();
@@ -417,7 +433,6 @@ pub async fn dump<W: Write + Send>(
         }
     }
     let order = by_dependency(&tables);
-    let mut conn = pool.acquire().await?;
     if d == Dialect::Postgres {
         // A row policy would quietly leave rows out; this way the server
         // refuses to read the table, and the copy says so.
@@ -431,7 +446,7 @@ pub async fn dump<W: Write + Send>(
     if d == Dialect::Postgres {
         let lit = string_literal(schema, d);
         for r in rows(
-            &mut conn,
+            conn,
             &format!(
                 "SELECT c.relname::text, p.relname::text, pg_catalog.pg_get_expr(c.relpartbound, c.oid)
                  FROM pg_catalog.pg_inherits i
@@ -446,7 +461,7 @@ pub async fn dump<W: Write + Send>(
             partitions.insert(text(r.first()), (text(r.get(1)), text(r.get(2))));
         }
         for r in rows(
-            &mut conn,
+            conn,
             &format!(
                 "SELECT c.relname::text, pg_catalog.pg_get_partkeydef(c.oid)
                  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -576,7 +591,7 @@ pub async fn dump<W: Write + Send>(
 
     if d == Dialect::Postgres && o.structure {
         let ext = rows(
-            &mut conn,
+            conn,
             "SELECT extname::text FROM pg_catalog.pg_extension WHERE extname <> 'plpgsql' ORDER BY 1",
         )
         .await;
@@ -600,7 +615,7 @@ pub async fn dump<W: Write + Send>(
         }
         let lit = string_literal(schema, d);
         let types = rows(
-            &mut conn,
+            conn,
             &format!(
                 "SELECT t.typname::text, t.typtype::text,
                    CASE t.typtype
@@ -667,7 +682,7 @@ pub async fn dump<W: Write + Send>(
         }
         if o.tables.is_empty() {
             for r in rows(
-                &mut conn,
+                conn,
                 &format!(
                     "SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname)
                      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -685,7 +700,7 @@ pub async fn dump<W: Write + Send>(
         let mut seen = HashSet::new();
         for seq in wanted_seqs {
             let r = rows(
-                &mut conn,
+                conn,
                 &format!(
                     "SELECT format('CREATE SEQUENCE IF NOT EXISTS %s AS %s INCREMENT BY %s MINVALUE %s MAXVALUE %s START WITH %s CACHE %s%s;',
                             {l}::regclass, s.data_type, s.increment_by, s.min_value, s.max_value, s.start_value, s.cache_size,
@@ -908,7 +923,9 @@ pub async fn dump<W: Write + Send>(
                 )
             })?;
             sink.flush()?;
-            sum.rows += sink.rows;
+            let copied = sink.rows;
+            sum.rows += copied;
+            sum.counts.insert(t.name.clone(), copied);
             if numbered {
                 let name = target(schema, &t.name, d);
                 writeln!(w, "SET IDENTITY_INSERT {name} OFF;")?;
@@ -967,7 +984,7 @@ pub async fn dump<W: Write + Send>(
             }) {
                 let full = target(schema, &t.name, d);
                 let r = rows(
-                    &mut conn,
+                    conn,
                     &format!(
                         "SELECT s.last_value FROM pg_catalog.pg_sequences s
                          WHERE (quote_ident(s.schemaname) || '.' || quote_ident(s.sequencename))::regclass
@@ -1044,7 +1061,7 @@ pub async fn dump<W: Write + Send>(
         let names: Vec<String> = tables.iter().map(|t| string_literal(&t.name, d)).collect();
         if !names.is_empty() {
             for r in rows(
-                &mut conn,
+                conn,
                 &format!(
                     "SELECT pg_catalog.pg_get_triggerdef(tg.oid, true)
                      FROM pg_catalog.pg_trigger tg
@@ -1063,7 +1080,7 @@ pub async fn dump<W: Write + Send>(
         }
     }
     if d == Dialect::Postgres && o.structure {
-        write_policies(&mut conn, schema, &tables, &mut w, &mut sum).await?;
+        write_policies(conn, schema, &tables, &mut w, &mut sum).await?;
     }
     if !triggers.is_empty() {
         writeln!(
