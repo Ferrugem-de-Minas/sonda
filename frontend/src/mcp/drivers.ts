@@ -1,7 +1,7 @@
 /** JDBC drivers, and the connections kept by DBeaver. */
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app } from '../state/app.svelte';
+import { connections } from '../state/connections.svelte';
 import { drivers as state, megabytes } from '../state/drivers.svelte';
 import type { DriverFile } from '../api/generated/DriverFile';
 import type { DriverStatus } from '../api/generated/DriverStatus';
@@ -63,7 +63,7 @@ export const drivers: Record<string, Handler> = {
   delete_driver: async (a, call) => {
     const d = await driver(a.driver);
     if (d.bundled) throw new Error(`"${d.name}" comes with Sonda and can't be deleted`);
-    const users = app.connections.filter((c) => c.jdbc?.driver === d.id).map((c) => c.name);
+    const users = connections.all.filter((c) => c.jdbc?.driver === d.id).map((c) => c.name);
     await call.confirm(
       d.custom ? tr(`Excluir o driver ${d.name}?`, `Delete the driver ${d.name}?`) : tr(`Apagar os arquivos de ${d.name}?`, `Delete the files of ${d.name}?`),
       [d.custom ? (users.length ? tr(`Estas conexões param de funcionar: ${users.join(', ')}.`, `These connections will stop working: ${users.join(', ')}.`) : tr('Nenhuma conexão usa este driver.', 'No connection uses this driver.')) : tr('O Sonda baixa de novo quando uma conexão precisar.', 'Sonda downloads them again when a connection needs them.')],
@@ -85,9 +85,9 @@ export const drivers: Record<string, Handler> = {
     const passwords = a.passwords ?? true;
     await call.confirm(tr(`Trazer ${list.length} conexões do DBeaver?`, `Bring ${list.length} connections from DBeaver?`), [...list.map((c) => `${c.name} (${c.address})`), passwords ? tr('As senhas salvas vêm junto.', 'The saved passwords come along.') : tr('As senhas não vêm.', "The passwords don't come.")], tr('Trazer', 'Bring'));
     const saved = await rpc('importDbeaver', { folder, ids: list.map((c) => c.id), passwords });
-    await app.loadConnections();
+    await connections.load();
     call.done(tr(`${saved.length} conexões do DBeaver`, `${saved.length} connections from DBeaver`), async () => {
-      for (const c of saved) await app.deleteConnection(c.id);
+      for (const c of saved) await connections.remove(c.id);
       return true;
     });
     return `brought: ${saved.map((c) => c.name).join(', ')}`;

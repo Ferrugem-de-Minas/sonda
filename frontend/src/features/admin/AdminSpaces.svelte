@@ -1,15 +1,18 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
   import { rpc } from '../../api';
-  import { app, formatBytes, type SessionsTab } from '../../state/app.svelte';
+  import { formatBytes } from '../../lib/units';
+  import { connections } from '../../state/connections.svelte';
+  import type { SessionsTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
   import Icon from '../../components/Icon.svelte';
   import { runAll } from '../objects/create';
-  import { recipes, placeOf } from '../objects/newObject';
-  import { engineOf } from './serverSql';
-  import { dropSpaceSql, DROP_NOTE, SPACES } from './spaces';
+  import { recipes, placeOf } from '../../lib/sql/newObject';
+  import { engineOf } from '../../lib/sql/serverSql';
+  import { areFilegroups, dropSpaceSql, DROP_NOTE, SPACES } from '../../lib/sql/spaces';
 
   let { tab }: { tab: SessionsTab } = $props();
-  const conn = $derived(app.conn(tab.connId));
+  const conn = $derived(connections.get(tab.connId));
   const engine = $derived(engineOf(conn));
   const canCreate = $derived(!!conn && !conn.readOnly && recipes(placeOf(conn, '')).some((r) => r.kind === 'tablespace'));
 
@@ -28,7 +31,7 @@
   async function load() {
     error = null;
     try {
-      await app.ensureConnected(tab.connId);
+      await connections.ensureConnected(tab.connId);
       const rs = (await rpc('query', { id: tab.connId, session: tab.id, sql: SPACES[engine], mode: 'exact', limit: 1000 })).results[0];
       if (rs?.error) throw new Error(rs.error.message);
       const n = (v: unknown) => (v == null ? null : Number(v));
@@ -45,13 +48,13 @@
     const run = (contents: boolean) => async () => {
       try {
         await runAll(conn, [dropSpaceSql(engine, conn.driver, s.name, contents)]);
-        app.notify(tr(`${s.name} foi excluído.`, `${s.name} was deleted.`), 'ok');
+        ui.notify(tr(`${s.name} foi excluído.`, `${s.name} was deleted.`), 'ok');
         await load();
       } catch (e) {
-        app.notify(String((e as Error).message ?? e), 'error');
+        ui.notify(String((e as Error).message ?? e), 'error');
       }
     };
-    app.confirm({
+    ui.confirm({
       title: tr(`Excluir o tablespace ${s.name}?`, `Delete the tablespace ${s.name}?`),
       body: DROP_NOTE(),
       sql: dropSpaceSql(engine, conn.driver, s.name) + ';',
@@ -62,9 +65,9 @@
 
 <div class="spaces scroll-thin">
   <div class="bar">
-    <p>{engine === 'sqlserver' ? tr('Os grupos de arquivos do banco aberto.', 'The filegroups of the open database.') : tr('Onde o servidor guarda as tabelas no disco.', 'Where the server keeps the tables on disk.')}</p>
+    <p>{areFilegroups(engine) ? tr('Os grupos de arquivos do banco aberto.', 'The filegroups of the open database.') : tr('Onde o servidor guarda as tabelas no disco.', 'Where the server keeps the tables on disk.')}</p>
     <button class="btn" onclick={load}><Icon name="refresh" size={14} />{tr('Atualizar', 'Refresh')}</button>
-    {#if canCreate}<button class="btn primary" onclick={() => (app.dialog = { kind: 'newObject', connId: tab.connId, schema: '', what: 'tablespace', done: load })}><Icon name="plus" size={14} />Tablespace</button>{/if}
+    {#if canCreate}<button class="btn primary" onclick={() => (ui.dialog = { kind: 'newObject', connId: tab.connId, schema: '', what: 'tablespace', done: load })}><Icon name="plus" size={14} />Tablespace</button>{/if}
   </div>
   {#if error}
     <div class="empty err"><Icon name="warn" size={16} /><p>{error}</p></div>

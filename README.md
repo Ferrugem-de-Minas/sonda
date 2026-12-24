@@ -321,11 +321,16 @@ and prototype use the same screen code. In `frontend/src`:
 | Folder | Contents |
 |---|---|
 | `api/` | The calls to the core; `api/generated` holds the TypeScript types and method list generated from Rust with `npm run types` (CI fails if they are out of date) |
-| `state/` | The app's state: connections, tabs and settings |
+| `state/` | The app's state, one store per subject: connections, tabs, objects read, saved scripts, tasks, settings and so on |
 | `features/` | One folder per subject: `sql`, `table`, `sidebar`, `admin`, `assistant`, `compare`, `transfer`, `tasks` and so on |
 | `components/` | Pieces shared by several screens: the result grid, menus, icons |
-| `lib/` | Small helpers with no screen: translations, formats, themes |
+| `lib/` | What needs no screen: translations, formats, what each database can do (`traits.ts`) and the SQL the app writes (`sql/`) |
 | `mcp/` | The terminal tools (MCP) |
+
+Dependencies also point one way here: `features` → `components` → `state` → `lib`. Only `lib/` knows the
+databases by name, and a file that grows too much has to be split; `src/architecture.test.ts` checks it.
+`frontend/e2e` opens the real app in Chrome and uses it as a person would:
+`npm run build && cargo build -p sonda-server`, then `npm run test:e2e`.
 
 ## Known limitations
 

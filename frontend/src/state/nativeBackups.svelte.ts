@@ -2,7 +2,10 @@
 import { rpc } from '../api';
 import type { NativeProgress } from '../api/generated/NativeProgress';
 import { tr } from '../lib/i18n';
-import { app, formatBytes } from './app.svelte';
+import { formatBytes } from '../lib/units';
+import { catalog } from './catalog.svelte';
+import { connections } from './connections.svelte';
+import { ui } from './ui.svelte';
 
 export interface NativeRun {
   jobId: string;
@@ -24,7 +27,7 @@ class NativeBackups {
       if (now?.jobId === run.jobId) now.progress = p;
       if (p.state !== 'running') {
         if (p.state === 'done') {
-          app.notify(run.kind === 'backup' ? tr(`Backup salvo: ${formatBytes(p.bytes)}.`, `Backup saved: ${formatBytes(p.bytes)}.`) : tr('Backup carregado.', 'Backup loaded.'), 'ok');
+          ui.notify(run.kind === 'backup' ? tr(`Backup salvo: ${formatBytes(p.bytes)}.`, `Backup saved: ${formatBytes(p.bytes)}.`) : tr('Backup carregado.', 'Backup loaded.'), 'ok');
           if (run.kind === 'restore') await this.reload(run.connId);
         }
         return p;
@@ -35,9 +38,9 @@ class NativeBackups {
 
   /** What was loaded shows up in the tree. */
   private async reload(id: string) {
-    if (!app.servers[id]) return;
-    await app.loadSchemas(id);
-    for (const k of Object.keys(app.objects)) if (k.startsWith(`${id}|`)) void app.loadObjects(id, k.slice(id.length + 1));
+    if (!connections.servers[id]) return;
+    await catalog.loadSchemas(id);
+    for (const k of Object.keys(catalog.objects)) if (k.startsWith(`${id}|`)) void catalog.loadObjects(id, k.slice(id.length + 1));
   }
 
   cancel(connId: string) {

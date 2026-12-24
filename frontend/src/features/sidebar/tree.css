@@ -1,0 +1,289 @@
+/* The rows of the tree, shared by its branches. Sidebar.svelte marks the tree with .sidetree. */
+.sidetree .pin {
+  all: unset;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+}
+.sidetree .node:hover .pin,
+.sidetree .pin:focus-visible,
+.sidetree .pin.on {
+  opacity: 1;
+}
+.sidetree .pin.on {
+  color: var(--accent);
+}
+.sidetree .pin:hover {
+  color: var(--ink);
+  background: var(--panel-3);
+}
+.sidetree .pin:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sidetree .first {
+  padding: 24px 10px;
+  color: var(--muted);
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.sidetree .first p {
+  margin: 0;
+}
+.sidetree .node {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+.sidetree .row {
+  all: unset;
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding-right: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.sidetree .row:hover {
+  background: var(--panel-3);
+  color: var(--ink);
+}
+.sidetree .row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sidetree .lvl0 .row {
+  height: 32px;
+  color: var(--ink);
+  font-weight: 500;
+  padding-left: 2px;
+}
+.sidetree .node.picked {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.sidetree .picked .row,
+.sidetree .picked .row:hover {
+  background: none;
+  color: var(--ink);
+  font-weight: 500;
+}
+.sidetree .lvl0.chosen .row,
+.sidetree .lvl0.chosen.active .row {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.sidetree .lvl0.active .row {
+  background: var(--accent-soft);
+}
+.sidetree .lvl1 .row, .sidetree .lvl1.sys { padding-left: 16px; }
+.sidetree .lvl2 .row, .sidetree .hint.lvl2 { padding-left: 30px; }
+.sidetree .lvl3 .row { padding-left: 44px; }
+.sidetree .lvl4, .sidetree .hint.lvl4 { padding-left: 76px; }
+.sidetree .chev {
+  width: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+  transition: transform 0.12s;
+  flex: none;
+}
+.sidetree .chev.open {
+  transform: rotate(90deg);
+}
+.sidetree .chev.hide {
+  visibility: hidden;
+}
+.sidetree .badge {
+  flex: none;
+  font: 600 9.5px/1 var(--mono);
+  letter-spacing: 0.02em;
+  width: 24px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: color-mix(in srgb, var(--b) 70%, var(--ink));
+  background: color-mix(in srgb, var(--b) 24%, var(--panel));
+  position: relative;
+}
+.sidetree .branch,
+.sidetree .folder {
+  margin-left: calc(var(--d, 0) * 13px);
+}
+.sidetree .folder .ico {
+  color: var(--muted);
+}
+.sidetree .folder.over .row {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.sidetree .env {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: 600 9.5px var(--font);
+  letter-spacing: 0.03em;
+  color: color-mix(in srgb, var(--e) 78%, var(--ink));
+  background: color-mix(in srgb, var(--e) 18%, transparent);
+}
+.sidetree .badge::after {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 3px;
+  bottom: 3px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--tag);
+}
+.sidetree .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sidetree .note {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.sidetree .args {
+  color: var(--faint);
+  font-size: 12px;
+}
+.sidetree .count {
+  font: 11px var(--mono);
+  color: var(--faint);
+}
+.sidetree .tag {
+  font-size: 10.5px;
+  color: var(--faint);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.sidetree .group .name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+.sidetree .ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.sidetree .ico.schema { color: var(--accent); }
+.sidetree .k-table, .sidetree .k-partitioned { color: var(--teal); }
+.sidetree .k-view, .sidetree .k-matview { color: #8f9cff; }
+.sidetree .k-function, .sidetree .k-procedure { color: var(--yellow); }
+.sidetree .k-sequence, .sidetree .k-trigger { color: #e7a6ff; }
+.sidetree .k-event { color: var(--teal); }
+.sidetree .k-extension { color: var(--green); }
+.sidetree .ico.acc { color: var(--ink-2); }
+.sidetree .col {
+  gap: 6px;
+  height: 24px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  padding-right: 8px;
+}
+.sidetree .col .ico { color: var(--faint); }
+.sidetree .col .ico.pk { color: var(--yellow); }
+.sidetree .col .ico.fk { color: var(--teal); }
+.sidetree .type {
+  font: 11px var(--mono);
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 45%;
+}
+.sidetree .live {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 22%, transparent);
+}
+.sidetree .bad {
+  color: var(--red);
+  font-weight: 700;
+}
+.sidetree .ro { color: var(--muted); display: grid; }
+.sidetree .more {
+  all: unset;
+  position: absolute;
+  right: 4px;
+  display: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  cursor: pointer;
+  color: var(--muted);
+  background: var(--panel-3);
+}
+.sidetree .lvl0:hover .more, .sidetree .more:focus-visible { display: grid; }
+.sidetree .lvl0:hover .live, .sidetree .lvl0:hover .ro { visibility: hidden; }
+.sidetree .more:hover { color: var(--ink); }
+.sidetree .hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+.sidetree .hint.err {
+  color: var(--red);
+  height: auto;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.sidetree .sys {
+  all: unset;
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 0 6px 38px;
+  cursor: pointer;
+}
+.sidetree .sys:hover { color: var(--accent); }
+.sidetree .confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  margin: 2px 0 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  font-size: 12.5px;
+}
+.sidetree .confirm span { flex: 1; }
+.sidetree .spin {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--teal);
+  animation: sidetree-turn 0.7s linear infinite;
+}
+@keyframes sidetree-turn { to { transform: sidetree-turnate(360deg); } }

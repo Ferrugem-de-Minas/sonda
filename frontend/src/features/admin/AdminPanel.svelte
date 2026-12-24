@@ -1,12 +1,14 @@
 <script lang="ts">
   import { locale, tr } from '../../lib/i18n';
-  import { app, type SessionsTab } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import type { SessionsTab } from '../../state/types';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc } from '../../api';
   import type { ServerStats } from '../../api/generated/ServerStats';
   import type { Metric } from '../../api/generated/Metric';
   import Icon from '../../components/Icon.svelte';
   import AdminCharts from './AdminCharts.svelte';
-  import { engineOf, hasCharts } from './serverSql';
+  import { engineOf, hasCharts } from '../../lib/sql/serverSql';
 
   let { tab }: { tab: SessionsTab } = $props();
 
@@ -28,7 +30,7 @@
     if (busy) return;
     busy = true;
     try {
-      await app.ensureConnected(tab.connId);
+      await connections.ensureConnected(tab.connId);
       const s = await rpc('serverStats', { id: tab.connId });
       stats = s;
       error = null;
@@ -44,7 +46,7 @@
 
   // Reads now, then every 2 s while this tab and section are on screen.
   $effect(() => {
-    if (app.activeTabId !== tab.id || paused) return;
+    if (workspace.activeTabId !== tab.id || paused) return;
     void load();
     const t = setInterval(() => void load(), EVERY);
     return () => clearInterval(t);
@@ -235,7 +237,7 @@
       {/if}
     </div>
 
-    {#if hasCharts(engineOf(app.conn(tab.connId)))}<AdminCharts {tab} />{/if}
+    {#if hasCharts(engineOf(connections.get(tab.connId)))}<AdminCharts {tab} />{/if}
 
     {#if stats.notes.length}
       <ul class="notes">

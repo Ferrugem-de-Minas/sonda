@@ -2,14 +2,19 @@
   import { focus } from '../../lib/focus';
   import { untrack } from 'svelte';
   import { locale, tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { library } from '../../state/library.svelte';
+  import { projects } from '../../state/projects.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc, isDemo } from '../../api';
   import type { ScriptInfo } from '../../api/generated/ScriptInfo';
   import { git } from '../../state/git.svelte';
   import Icon from '../../components/Icon.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
 
-  const filter = $derived(app.filter.trim().toLowerCase());
+  const filter = $derived(catalog.filter.trim().toLowerCase());
   let menu = $state<{ x: number; y: number; items: (MenuItem | '-')[] } | null>(null);
   let renaming = $state<string | null>(null);
   let renameText = $state('');
@@ -18,14 +23,14 @@
   let folder = $state('');
 
   $effect(() => {
-    void app.loadScripts();
-    const project = app.project;
+    void library.loadScripts();
+    const project = projects.current;
     untrack(() => void git.refresh(project).catch(() => {}));
     if (!isDemo) rpc('scriptsFolder', {}).then((f) => (folder = f), () => {});
   });
 
   const shown = $derived(
-    app.shownScripts.filter((s) => !filter || s.name.toLowerCase().includes(filter) || s.folder.toLowerCase().includes(filter)),
+    projects.shownScripts.filter((s) => !filter || s.name.toLowerCase().includes(filter) || s.folder.toLowerCase().includes(filter)),
   );
   const favorites = $derived(shown.filter((s) => s.favorite));
   const groups = $derived.by(() => {
@@ -37,9 +42,9 @@
     }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], locale));
   });
-  const openPaths = $derived(new Set(app.tabs.filter((t) => t.kind === 'sql' && t.scriptPath).map((t) => (t as { scriptPath: string }).scriptPath)));
+  const openPaths = $derived(new Set(workspace.tabs.filter((t) => t.kind === 'sql' && t.scriptPath).map((t) => (t as { scriptPath: string }).scriptPath)));
   const activePath = $derived.by(() => {
-    const t = app.activeTab;
+    const t = workspace.activeTab;
     return t?.kind === 'sql' ? t.scriptPath : null;
   });
 
@@ -54,17 +59,17 @@
   }
 
   function connOf(s: ScriptInfo) {
-    return s.connId ? app.conn(s.connId) : undefined;
+    return s.connId ? connections.get(s.connId) : undefined;
   }
 
   function newScript() {
-    const conn = app.activeConnId ?? app.mine[0]?.id;
+    const conn = connections.activeId ?? projects.mine[0]?.id;
     if (!conn) {
-      app.dialog = { kind: 'connection', config: null };
+      ui.dialog = { kind: 'connection', config: null };
       return;
     }
     // The file appears as soon as something is typed.
-    app.newSqlTab(conn);
+    workspace.newSqlTab(conn);
   }
 
   function startRename(s: ScriptInfo) {
@@ -76,14 +81,14 @@
     const to = renameText.trim();
     renaming = null;
     if (!to || to === (s.folder ? `${s.folder}/${s.name}` : s.name)) return;
-    await app.renameScript(s, to);
+    await library.renameScript(s, to);
   }
 
   function scriptMenu(e: MouseEvent, s: ScriptInfo) {
     e.preventDefault();
     const items: (MenuItem | '-')[] = [
-      { label: tr('Abrir', 'Open'), icon: 'sql', action: () => app.openScript(s) },
-      { label: s.favorite ? tr('Tirar dos favoritos', 'Remove from favorites') : tr('Adicionar aos favoritos', 'Add to favorites'), icon: 'star', action: () => app.setScriptMeta(s, { favorite: !s.favorite }) },
+      { label: tr('Abrir', 'Open'), icon: 'sql', action: () => library.openScript(s) },
+      { label: s.favorite ? tr('Tirar dos favoritos', 'Remove from favorites') : tr('Adicionar aos favoritos', 'Add to favorites'), icon: 'star', action: () => library.setScriptMeta(s, { favorite: !s.favorite }) },
       { label: tr('Renomear ou mover…', 'Rename or move…'), icon: 'edit', action: () => startRename(s) },
       { label: tr('Copiar caminho', 'Copy path'), icon: 'copy', action: () => navigator.clipboard?.writeText(folder ? `${folder}/${s.path}` : s.path).catch(() => {}) },
       '-',
@@ -101,19 +106,19 @@
     </form>
   {:else}
     <div class="node" class:active={activePath === s.path} role="treeitem" aria-selected={activePath === s.path}>
-      <button class="row" onclick={() => app.openScript(s)} oncontextmenu={(e) => scriptMenu(e, s)} title={[s.path, c ? tr(`Conexão: ${c.name}`, `Connection: ${c.name}`) : tr('Sem conexão', 'No connection'), `${s.size} bytes`].join('\n')}>
+      <button class="row" onclick={() => library.openScript(s)} oncontextmenu={(e) => scriptMenu(e, s)} title={[s.path, c ? tr(`Conexão: ${c.name}`, `Connection: ${c.name}`) : tr('Sem conexão', 'No connection'), `${s.size} bytes`].join('\n')}>
         <span class="ico" class:open={openPaths.has(s.path)}><Icon name="script" size={15} /></span>
         <span class="name">{s.name}</span>
         <span class="dot" style:background={c?.color ?? (c ? 'var(--muted)' : 'transparent')} style:border-color={c ? 'transparent' : 'var(--faint)'} title={c ? c.name : tr('Sem conexão', 'No connection')}></span>
         <span class="when">{ago(s.modified)}</span>
       </button>
-      <button class="star" class:on={s.favorite} aria-label={s.favorite ? tr('Tirar dos favoritos', 'Remove from favorites') : tr('Adicionar aos favoritos', 'Add to favorites')} aria-pressed={s.favorite} onclick={() => app.setScriptMeta(s, { favorite: !s.favorite })}><Icon name="star" size={13} /></button>
+      <button class="star" class:on={s.favorite} aria-label={s.favorite ? tr('Tirar dos favoritos', 'Remove from favorites') : tr('Adicionar aos favoritos', 'Add to favorites')} aria-pressed={s.favorite} onclick={() => library.setScriptMeta(s, { favorite: !s.favorite })}><Icon name="star" size={13} /></button>
     </div>
   {/if}
   {#if confirming === s.path}
     <div class="confirm">
       <span>{tr('Excluir “', 'Delete “')}{s.name}”?</span>
-      <button class="btn sm danger" onclick={() => { confirming = null; void app.deleteScript(s); }}>{tr('Excluir', 'Delete')}</button>
+      <button class="btn sm danger" onclick={() => { confirming = null; void library.deleteScript(s); }}>{tr('Excluir', 'Delete')}</button>
       <button class="btn sm ghost" onclick={() => (confirming = null)}>{tr('Cancelar', 'Cancel')}</button>
     </div>
   {/if}
@@ -122,19 +127,19 @@
 <div class="panel">
   <div class="bar">
     <button class="btn sm" onclick={newScript} title={tr('Novo editor SQL; vira script ao digitar', 'New SQL editor; becomes a script as you type')}><Icon name="plus" size={13} />{tr('Novo script', 'New script')}</button>
-    <button class="btn sm ghost" title={tr('Versões dos scripts, com o Git', 'Versions of the scripts, with Git')} onclick={() => app.openGit()}>{tr('Versões', 'Versions')}{#if git.status[app.project]?.files.length}<span class="n">{git.status[app.project]!.files.length}</span>{/if}</button>
-    <button class="btn icon sm ghost" title={tr('Atualizar', 'Refresh')} aria-label={tr('Atualizar lista de scripts', 'Refresh script list')} onclick={() => app.loadScripts()}><Icon name="refresh" size={14} /></button>
+    <button class="btn sm ghost" title={tr('Versões dos scripts, com o Git', 'Versions of the scripts, with Git')} onclick={() => workspace.openGit()}>{tr('Versões', 'Versions')}{#if git.status[projects.current]?.files.length}<span class="n">{git.status[projects.current]!.files.length}</span>{/if}</button>
+    <button class="btn icon sm ghost" title={tr('Atualizar', 'Refresh')} aria-label={tr('Atualizar lista de scripts', 'Refresh script list')} onclick={() => library.loadScripts()}><Icon name="refresh" size={14} /></button>
   </div>
 
   <div class="list scroll-thin" role="tree">
-    {#if app.shownScripts.length === 0}
+    {#if projects.shownScripts.length === 0}
       <div class="empty">
         <Icon name="script" size={22} />
         <p>{tr('Tudo o que você digita no editor SQL fica salvo aqui, numa pasta por conexão.', 'Everything you type in the SQL editor is saved here, in one folder per connection.')}</p>
         <p class="sub">{tr('Feche e abra o Sonda à vontade: os scripts abertos voltam.', 'Close and open Sonda as you like: open scripts come back.')}</p>
       </div>
     {:else if shown.length === 0}
-      <p class="none">{tr('Nenhum script com “', 'No scripts with “')}{app.filter}”.</p>
+      <p class="none">{tr('Nenhum script com “', 'No scripts with “')}{catalog.filter}”.</p>
     {/if}
 
     {#if favorites.length}

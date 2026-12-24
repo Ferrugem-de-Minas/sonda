@@ -1,7 +1,12 @@
 <script lang="ts">
   import { focus } from '../../lib/focus';
   import { locale, tr } from '../../lib/i18n';
-  import { app, type TasksTab } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { projects } from '../../state/projects.svelte';
+  import { runner } from '../../state/runner.svelte';
+  import { tasks } from '../../state/tasks.svelte';
+  import type { TasksTab } from '../../state/types';
   import { FORMATS, isTauri, pickFolder } from '../../api';
   import type { Task } from '../../api/generated/Task';
   import type { ExportFormat } from '../../api/generated/ExportFormat';
@@ -36,7 +41,7 @@
     }
   });
 
-  const firstConn = () => app.activeConnId ?? app.mine[0]?.id ?? '';
+  const firstConn = () => connections.activeId ?? projects.mine[0]?.id ?? '';
 
   function blank(kind: Kind): Task {
     const id = firstConn();
@@ -48,7 +53,7 @@
       base.job.backup = { id, schema: '', tables: [], structure: true, data: true, drop: false, code: true };
       base.fileName = 'backup-{data}.sql';
     } else {
-      base.job.copy = { sourceId: id, sourceSchema: '', tables: [], targetId: app.connections.find((c) => c.id !== id)?.id ?? id, targetSchema: '', mode: 'create', dryRun: false };
+      base.job.copy = { sourceId: id, sourceSchema: '', tables: [], targetId: connections.all.find((c) => c.id !== id)?.id ?? id, targetSchema: '', mode: 'create', dryRun: false };
     }
     return base;
   }
@@ -65,7 +70,7 @@
     saving = true;
     error = null;
     try {
-      const saved = await app.saveTask($state.snapshot(editing) as Task);
+      const saved = await tasks.save($state.snapshot(editing) as Task);
       tab.selected = saved.id;
       editing = null;
     } catch (e) {
@@ -77,17 +82,17 @@
 
   // Schemas and tables for whichever connections the form names.
   function ensureSchemas(id: string | undefined) {
-    if (!id || app.schemas[id]) return;
-    void app.ensureConnected(id).then((ok) => {
-      if (ok) void app.loadSchemas(id);
+    if (!id || catalog.schemas[id]) return;
+    void connections.ensureConnected(id).then((ok) => {
+      if (ok) void catalog.loadSchemas(id);
     });
   }
   function schemasOf(id: string | undefined) {
-    return (id ? (app.schemas[id] ?? []) : []).filter((s) => !s.system);
+    return (id ? (catalog.schemas[id] ?? []) : []).filter((s) => !s.system);
   }
   function tablesOf(id: string | undefined, schema: string | undefined) {
     if (!id || !schema) return [];
-    const v = app.objects[`${id}|${schema}`];
+    const v = catalog.objects[`${id}|${schema}`];
     return Array.isArray(v) ? v.filter((o) => o.kind === 'table' || o.kind === 'partitioned') : [];
   }
   $effect(() => {
@@ -97,17 +102,17 @@
     ensureSchemas(j.backup?.id);
     ensureSchemas(j.copy?.sourceId);
     ensureSchemas(j.copy?.targetId);
-    if (j.backup?.id && j.backup.schema && app.servers[j.backup.id]) void app.loadObjects(j.backup.id, j.backup.schema);
-    if (j.copy?.sourceId && j.copy.sourceSchema && app.servers[j.copy.sourceId]) void app.loadObjects(j.copy.sourceId, j.copy.sourceSchema);
+    if (j.backup?.id && j.backup.schema && connections.servers[j.backup.id]) void catalog.loadObjects(j.backup.id, j.backup.schema);
+    if (j.copy?.sourceId && j.copy.sourceSchema && connections.servers[j.copy.sourceId]) void catalog.loadObjects(j.copy.sourceId, j.copy.sourceSchema);
   });
   // Pick the connection's main schema when none is chosen.
   $effect(() => {
     const j = editing?.job;
     if (!j) return;
-    const main = (id: string) => app.sqlSchema({ connId: id }) ?? '';
-    if (j.backup && !j.backup.schema && app.schemas[j.backup.id]) j.backup.schema = main(j.backup.id);
-    if (j.copy && !j.copy.sourceSchema && app.schemas[j.copy.sourceId]) j.copy.sourceSchema = main(j.copy.sourceId);
-    if (j.copy && !j.copy.targetSchema && app.schemas[j.copy.targetId]) j.copy.targetSchema = main(j.copy.targetId);
+    const main = (id: string) => runner.sqlSchema({ connId: id }) ?? '';
+    if (j.backup && !j.backup.schema && catalog.schemas[j.backup.id]) j.backup.schema = main(j.backup.id);
+    if (j.copy && !j.copy.sourceSchema && catalog.schemas[j.copy.sourceId]) j.copy.sourceSchema = main(j.copy.sourceId);
+    if (j.copy && !j.copy.targetSchema && catalog.schemas[j.copy.targetId]) j.copy.targetSchema = main(j.copy.targetId);
   });
 
   function toggleTable(list: string[], name: string) {
@@ -161,10 +166,10 @@
 
   // ------------------------------------------------------------ list
 
-  const selected = $derived(app.tasks.find((t) => t.id === tab.selected) ?? null);
+  const selected = $derived(tasks.all.find((t) => t.id === tab.selected) ?? null);
 
   function connName(id: string | undefined) {
-    return (id && app.conn(id)?.name) || tr('conexão removida', 'removed connection');
+    return (id && connections.get(id)?.name) || tr('conexão removida', 'removed connection');
   }
 
   function summary(t: Task) {
@@ -214,7 +219,7 @@
       <button class="btn sm primary" onclick={() => { editing = blank('export'); error = null; }}><Icon name="plus" size={14} />{tr('Nova tarefa', 'New task')}</button>
     </header>
 
-    {#if app.shownTasks.length === 0 && !editing}
+    {#if projects.shownTasks.length === 0 && !editing}
       <div class="empty">
         <span class="big"><Icon name="event" size={22} /></span>
         <p>{tr('Nenhuma tarefa ainda.', 'No tasks yet.')}</p>
@@ -223,10 +228,10 @@
     {/if}
 
     <ul>
-      {#each app.shownTasks as t (t.id)}
+      {#each projects.shownTasks as t (t.id)}
         {@const k = kindOf(t)}
         {@const last = t.runs[0]}
-        {@const running = !!app.taskRunning[t.id]}
+        {@const running = !!tasks.running[t.id]}
         <li class:sel={tab.selected === t.id}>
           <button class="card" onclick={() => (tab.selected = t.id)} aria-pressed={tab.selected === t.id}>
             <span class="ic k-{k}"><Icon name={KINDS.find((x) => x.id === k)!.icon} size={16} /></span>
@@ -242,21 +247,21 @@
             </span>
           </button>
           <div class="acts">
-            <button class="btn sm" disabled={running} onclick={() => app.runTask(t.id)}><Icon name="play" size={12} />{tr('Rodar', 'Run')}</button>
+            <button class="btn sm" disabled={running} onclick={() => tasks.run(t.id)}><Icon name="play" size={12} />{tr('Rodar', 'Run')}</button>
             <button class="btn icon sm ghost" aria-label={tr(`Editar ${t.name}`, `Edit ${t.name}`)} title={tr('Editar', 'Edit')} onclick={() => { editing = $state.snapshot(t) as Task; error = null; }}><Icon name="edit" size={14} /></button>
             <button class="btn icon sm ghost" aria-label={tr(`Excluir ${t.name}`, `Delete ${t.name}`)} title={tr('Excluir', 'Delete')} onclick={() => (confirmDelete = t.id)}><Icon name="trash" size={14} /></button>
           </div>
           {#if confirmDelete === t.id}
             <div class="confirm">
               <span>{tr('Excluir “', 'Delete “')}{t.name}{tr('” e o histórico? Os arquivos já gravados ficam.', '” and its history? Files already written stay.')}</span>
-              <button class="btn sm danger" onclick={() => { confirmDelete = null; if (tab.selected === t.id) tab.selected = null; void app.deleteTask(t.id); }}>{tr('Excluir', 'Delete')}</button>
+              <button class="btn sm danger" onclick={() => { confirmDelete = null; if (tab.selected === t.id) tab.selected = null; void tasks.remove(t.id); }}>{tr('Excluir', 'Delete')}</button>
               <button class="btn sm ghost" onclick={() => (confirmDelete = null)}>{tr('Cancelar', 'Cancel')}</button>
             </div>
           {/if}
         </li>
       {/each}
     </ul>
-    {#if app.tasks.some((t) => t.everyMinutes)}
+    {#if tasks.all.some((t) => t.everyMinutes)}
       <p class="foot"><Icon name="info" size={12} />{tr('As tarefas com intervalo rodam sozinhas enquanto o Sonda estiver aberto.', 'Tasks with an interval run by themselves while Sonda is open.')}</p>
     {/if}
   </section>
@@ -282,7 +287,7 @@
           {@const ex = editing.job.export}
           <div class="row2">
             <label class="f">{tr('Conexão', 'Connection')}
-              <select class="input" bind:value={ex.id}>{#each app.choices(ex.id) as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select>
+              <select class="input" bind:value={ex.id}>{#each projects.choices(ex.id) as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select>
             </label>
             <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" value={ex.schema ?? ''} onchange={(e) => (ex.schema = (e.target as HTMLSelectElement).value || null)}>
@@ -304,7 +309,7 @@
           {@const ts = tablesOf(b.id, b.schema)}
           <div class="row2">
             <label class="f">{tr('Conexão', 'Connection')}
-              <select class="input" bind:value={b.id} onchange={() => { b.schema = ''; b.tables = []; }}>{#each app.choices(b.id) as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select>
+              <select class="input" bind:value={b.id} onchange={() => { b.schema = ''; b.tables = []; }}>{#each projects.choices(b.id) as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</select>
             </label>
             <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" bind:value={b.schema} onchange={() => (b.tables = [])}>{#each schemasOf(b.id) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}</select>
@@ -331,7 +336,7 @@
           {@const ts = tablesOf(c.sourceId, c.sourceSchema)}
           <div class="row2">
             <label class="f">{tr('De', 'From')}
-              <select class="input" bind:value={c.sourceId} onchange={() => { c.sourceSchema = ''; c.tables = []; }}>{#each app.connections as x (x.id)}<option value={x.id}>{x.name}</option>{/each}</select>
+              <select class="input" bind:value={c.sourceId} onchange={() => { c.sourceSchema = ''; c.tables = []; }}>{#each connections.all as x (x.id)}<option value={x.id}>{x.name}</option>{/each}</select>
             </label>
             <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" bind:value={c.sourceSchema} onchange={() => (c.tables = [])}>{#each schemasOf(c.sourceId) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}</select>
@@ -349,7 +354,7 @@
           </div>
           <div class="row2">
             <label class="f">{tr('Para', 'To')}
-              <select class="input" bind:value={c.targetId} onchange={() => (c.targetSchema = '')}>{#each app.choices(c.targetId) as x (x.id)}<option value={x.id}>{x.name}</option>{/each}</select>
+              <select class="input" bind:value={c.targetId} onchange={() => (c.targetSchema = '')}>{#each projects.choices(c.targetId) as x (x.id)}<option value={x.id}>{x.name}</option>{/each}</select>
             </label>
             <label class="f">{tr('Esquema', 'Schema')}
               <select class="input" bind:value={c.targetSchema}>{#each schemasOf(c.targetId) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}</select>

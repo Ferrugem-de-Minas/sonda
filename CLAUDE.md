@@ -22,6 +22,8 @@ Don't rewrite old commits or translate existing code comments just to change the
 - Follow the layers described in the README: dependencies point inward, from `service/` and `infrastructure/` to `application/` and `domain/` in `crates/core/src`. `domain/` and `application/` never use sqlx, reqwest, russh, the keychain, the disk or processes directly; they reach databases through the traits in `application/ports.rs`. `crates/core/tests/architecture.rs` checks it.
 - Concrete implementations are chosen only in `service/`. A new RPC method is declared once in `service/rpc.rs`; its parameters live in `service/args.rs` or next to the use case.
 - In the interface, screens call the backend only through `frontend/src/api/`, and each screen lives in its folder in `frontend/src/features/`.
+- Imports go one way: `features` → `components` → `state` → `lib`. What differs from one database to another is a trait in `lib/traits.ts` or a function in `lib/sql/`, never a comparison with the name of a database in a screen. Rules that need no screen (what a change saves, the SQL written) are pure modules with their own tests. `frontend/src/architecture.test.ts` checks it, and the size of the files.
+- A new flow that a person would notice breaking gets a browser test in `frontend/e2e`.
 
 ## Terminal tools (MCP)
 

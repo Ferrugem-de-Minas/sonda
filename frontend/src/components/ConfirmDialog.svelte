@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tr } from '../lib/i18n';
-  import { app, type ConfirmDialog } from '../state/app.svelte';
+  import type { ConfirmDialog } from '../state/types';
+  import { ui } from '../state/ui.svelte';
 
   let { d }: { d: ConfirmDialog } = $props();
   // svelte-ignore state_referenced_locally
@@ -22,7 +23,7 @@
   function close() {
     // Closing the dialog clears the `d` prop.
     const cancel = d.cancel;
-    app.dialog = null;
+    ui.dialog = null;
     cancel?.();
   }
 
@@ -35,7 +36,7 @@
     const input = value.trim();
     const picked = choice;
     try {
-      app.dialog = null;
+      ui.dialog = null;
       await action(input, picked);
     } finally {
       busy = false;

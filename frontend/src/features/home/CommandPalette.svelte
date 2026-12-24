@@ -1,9 +1,16 @@
 <script lang="ts">
   import { focus } from '../../lib/focus';
   import { tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { assistant } from '../../state/assistant.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { library } from '../../state/library.svelte';
+  import { prefs } from '../../state/prefs.svelte';
+  import { projects } from '../../state/projects.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { databaseLabel } from '../../lib/dialects.svelte';
-  import { engineOf, hasHeavy, hasSessions } from '../admin/serverSql';
+  import { engineOf, hasHeavy, hasSessions } from '../../lib/sql/serverSql';
   import { dashboards } from '../../state/dashboards.svelte';
   import { reports } from '../../state/reports.svelte';
   import { extensions } from '../../state/extensions.svelte';
@@ -22,13 +29,13 @@
   let query = $state('');
   let at = $state(0);
   let list: HTMLDivElement | undefined = $state();
-  const conn = $derived(app.conn(app.activeTab?.connId || app.activeConnId) ?? app.mine.find((c) => app.servers[c.id]) ?? null);
-  const live = $derived(conn && app.servers[conn.id] ? conn : null);
+  const conn = $derived(connections.get(workspace.activeTab?.connId || connections.activeId) ?? projects.mine.find((c) => connections.servers[c.id]) ?? null);
+  const live = $derived(conn && connections.servers[conn.id] ? conn : null);
 
   // The names of every schema, so a table is found without opening the tree.
   $effect(() => {
     if (!live) return;
-    for (const s of (app.schemas[live.id] ?? []).filter((s) => !s.system).slice(0, 40)) void app.loadObjects(live.id, s.name).catch(() => {});
+    for (const s of (catalog.schemas[live.id] ?? []).filter((s) => !s.system).slice(0, 40)) void catalog.loadObjects(live.id, s.name).catch(() => {});
   });
 
   const TAB = tr('Abas abertas', 'Open tabs');
@@ -36,56 +43,56 @@
   const OBJ = tr('Tabelas e objetos', 'Tables and objects');
   const items = $derived.by((): Item[] => {
     const out: Item[] = [];
-    for (const t of app.shownTabs) if (t.id !== app.activeTabId) out.push({ label: t.title, note: app.conn(t.connId)?.name, icon: t.kind === 'table' ? 'table' : 'sql', group: TAB, run: () => (app.activeTabId = t.id) });
+    for (const t of projects.shownTabs) if (t.id !== workspace.activeTabId) out.push({ label: t.title, note: connections.get(t.connId)?.name, icon: t.kind === 'table' ? 'table' : 'sql', group: TAB, run: () => (workspace.activeTabId = t.id) });
     const act = (label: string, icon: string, run: () => unknown, keys?: string, words?: string) => out.push({ label, icon, run, keys, words, group: DO, note: undefined });
-    act(tr('Novo editor SQL', 'New SQL editor'), 'sql', () => app.newSqlTab(conn?.id), app.keys('new_editor'));
-    act(tr('Nova conexão', 'New connection'), 'plus', () => (app.dialog = { kind: 'connection', config: null }));
+    act(tr('Novo editor SQL', 'New SQL editor'), 'sql', () => workspace.newSqlTab(conn?.id), prefs.keys('new_editor'));
+    act(tr('Nova conexão', 'New connection'), 'plus', () => (ui.dialog = { kind: 'connection', config: null }));
     if (live) {
-      act(tr(`Buscar em ${live.name}`, `Search ${live.name}`), 'search', () => app.openSearch(live.id), app.keys('search'));
-      act(tr(`Administração de ${live.name}`, `Administration of ${live.name}`), 'gear', () => app.openAdmin(live.id), undefined, 'painel dashboard servidor server');
-      if (hasSessions(engineOf(live))) act(tr('Sessões e travas', 'Sessions and locks'), 'activity', () => app.openSessions(live.id), undefined, 'kill lock');
-      act(tr('Montar consulta sem escrever SQL', 'Build a query without writing SQL'), 'group', () => app.openBuilder(live.id, (app.schemas[live.id] ?? []).find((s) => !s.system)?.name ?? ''), undefined, 'visual builder construtor join');
-      if (hasHeavy(engineOf(live))) act(tr('Consultas pesadas', 'Heavy queries'), 'flame', () => app.openAdmin(live.id, 'consultas'), undefined, 'lentas slow desempenho performance top');
-      act(tr('Fazer backup', 'Back up'), 'save', () => app.openAdmin(live.id, 'backup'), undefined, 'dump restaurar restore');
-      act(tr(`Desconectar de ${live.name}`, `Disconnect from ${live.name}`), 'unplug', () => app.disconnect(live.id));
+      act(tr(`Buscar em ${live.name}`, `Search ${live.name}`), 'search', () => workspace.openSearch(live.id), prefs.keys('search'));
+      act(tr(`Administração de ${live.name}`, `Administration of ${live.name}`), 'gear', () => workspace.openAdmin(live.id), undefined, 'painel dashboard servidor server');
+      if (hasSessions(engineOf(live))) act(tr('Sessões e travas', 'Sessions and locks'), 'activity', () => workspace.openSessions(live.id), undefined, 'kill lock');
+      act(tr('Montar consulta sem escrever SQL', 'Build a query without writing SQL'), 'group', () => workspace.openBuilder(live.id, (catalog.schemas[live.id] ?? []).find((s) => !s.system)?.name ?? ''), undefined, 'visual builder construtor join');
+      if (hasHeavy(engineOf(live))) act(tr('Consultas pesadas', 'Heavy queries'), 'flame', () => workspace.openAdmin(live.id, 'consultas'), undefined, 'lentas slow desempenho performance top');
+      act(tr('Fazer backup', 'Back up'), 'save', () => workspace.openAdmin(live.id, 'backup'), undefined, 'dump restaurar restore');
+      act(tr(`Desconectar de ${live.name}`, `Disconnect from ${live.name}`), 'unplug', () => connections.disconnect(live.id));
     }
-    for (const d of dashboards.list.filter((x) => app.showsDashboard(x))) out.push({ label: d.name, note: tr('Painel', 'Dashboard'), icon: 'chart', group: tr('Painéis', 'Dashboards'), run: () => app.openDashboard(d.id) });
-    for (const r of reports.list.filter((x) => app.showsReport(x))) out.push({ label: r.name, note: tr('Relatório', 'Report'), icon: 'report', group: tr('Relatórios', 'Reports'), run: () => app.openReport(r.id) });
-    act(tr('Novo relatório', 'New report'), 'report', () => app.newReport(live?.id), undefined, 'html pdf apresentar present report');
-    act(tr('Novo painel', 'New dashboard'), 'chart', () => app.newDashboard(), undefined, 'dashboard grafico chart');
-    act(tr('Histórico de comandos', 'Command history'), 'history', () => app.openHistory(), app.keys('history'), 'log query manager');
-    act(tr('Versões dos scripts', 'Versions of the scripts'), 'undo', () => app.openGit(), undefined, 'git commit push pull');
-    act(tr('Tarefas', 'Tasks'), 'event', () => app.openTasks(), undefined, 'agendar schedule');
-    act(tr('Drivers JDBC', 'JDBC drivers'), 'plug', () => (app.dialog = { kind: 'drivers' }), undefined, 'oracle jar');
-    act(tr('Trazer conexões do DBeaver', 'Bring connections from DBeaver'), 'download', () => (app.dialog = { kind: 'importConnections' }), undefined, 'importar import');
-    act(tr('Detalhes da linha ou da tabela', 'Details of the row or table'), 'record', () => app.toggleDetails(), app.keys('details'), 'painel panel inspector valor value');
-    act(tr('Assistente', 'Assistant'), 'sparkle', () => app.toggleAi(), app.keys('assistant'), 'claude ia ai');
-    act(tr('Aparência e preferências', 'Appearance and preferences'), 'gear', () => (app.dialog = { kind: 'settings' }), app.keys('settings'), 'tema theme');
-    act(tr('Extensões', 'Extensions'), 'extension', () => (app.dialog = { kind: 'settings', pane: 'extensions' }), undefined, 'plugin');
+    for (const d of dashboards.list.filter((x) => projects.showsDashboard(x))) out.push({ label: d.name, note: tr('Painel', 'Dashboard'), icon: 'chart', group: tr('Painéis', 'Dashboards'), run: () => workspace.openDashboard(d.id) });
+    for (const r of reports.list.filter((x) => projects.showsReport(x))) out.push({ label: r.name, note: tr('Relatório', 'Report'), icon: 'report', group: tr('Relatórios', 'Reports'), run: () => workspace.openReport(r.id) });
+    act(tr('Novo relatório', 'New report'), 'report', () => assistant.newReport(live?.id), undefined, 'html pdf apresentar present report');
+    act(tr('Novo painel', 'New dashboard'), 'chart', () => workspace.newDashboard(), undefined, 'dashboard grafico chart');
+    act(tr('Histórico de comandos', 'Command history'), 'history', () => workspace.openHistory(), prefs.keys('history'), 'log query manager');
+    act(tr('Versões dos scripts', 'Versions of the scripts'), 'undo', () => workspace.openGit(), undefined, 'git commit push pull');
+    act(tr('Tarefas', 'Tasks'), 'event', () => workspace.openTasks(), undefined, 'agendar schedule');
+    act(tr('Drivers JDBC', 'JDBC drivers'), 'plug', () => (ui.dialog = { kind: 'drivers' }), undefined, 'oracle jar');
+    act(tr('Trazer conexões do DBeaver', 'Bring connections from DBeaver'), 'download', () => (ui.dialog = { kind: 'importConnections' }), undefined, 'importar import');
+    act(tr('Detalhes da linha ou da tabela', 'Details of the row or table'), 'record', () => ui.toggleDetails(), prefs.keys('details'), 'painel panel inspector valor value');
+    act(tr('Assistente', 'Assistant'), 'sparkle', () => ui.toggleAi(), prefs.keys('assistant'), 'claude ia ai');
+    act(tr('Aparência e preferências', 'Appearance and preferences'), 'gear', () => (ui.dialog = { kind: 'settings' }), prefs.keys('settings'), 'tema theme');
+    act(tr('Extensões', 'Extensions'), 'extension', () => (ui.dialog = { kind: 'settings', pane: 'extensions' }), undefined, 'plugin');
     if (live) for (const { extension, command } of extensions.commands('connection', live)) act(command.title, 'extension', () => extensions.run(extension.id, command.id, { connId: live.id }), undefined, extension.manifest!.name);
-    act(tr('Atalhos do teclado', 'Keyboard shortcuts'), 'gear', () => (app.dialog = { kind: 'settings', pane: 'keys' }), undefined, 'keys teclas shortcuts');
-    for (const p of app.projects) if (p !== app.project) out.push({ label: p, note: tr('Projeto', 'Project'), icon: 'folder', group: tr('Projetos', 'Projects'), run: () => app.openProject(p) });
-    if (app.project) act(tr('Ver todos os projetos', 'See every project'), 'folder', () => app.openProject(''));
-    for (const c of app.mine) {
+    act(tr('Atalhos do teclado', 'Keyboard shortcuts'), 'gear', () => (ui.dialog = { kind: 'settings', pane: 'keys' }), undefined, 'keys teclas shortcuts');
+    for (const p of projects.all) if (p !== projects.current) out.push({ label: p, note: tr('Projeto', 'Project'), icon: 'folder', group: tr('Projetos', 'Projects'), run: () => projects.open(p) });
+    if (projects.current) act(tr('Ver todos os projetos', 'See every project'), 'folder', () => projects.open(''));
+    for (const c of projects.mine) {
       out.push({
         label: c.name,
         note: `${c.folder ? c.folder + ' · ' : ''}${databaseLabel(c)}`,
         icon: 'db',
         group: tr('Conexões', 'Connections'),
         run: async () => {
-          app.activeConnId = c.id;
-          if (await app.ensureConnected(c.id)) app.expanded[`c:${c.id}`] = true;
+          connections.activeId = c.id;
+          if (await connections.ensureConnected(c.id)) catalog.expanded[`c:${c.id}`] = true;
         },
       });
     }
-    for (const s of app.shownScripts) out.push({ label: s.name, note: 'Script', icon: 'script', group: 'Scripts', run: () => app.openScript(s) });
-    for (const [key, objs] of Object.entries(app.objects)) {
+    for (const s of projects.shownScripts) out.push({ label: s.name, note: 'Script', icon: 'script', group: 'Scripts', run: () => library.openScript(s) });
+    for (const [key, objs] of Object.entries(catalog.objects)) {
       if (!Array.isArray(objs)) continue;
       const i = key.indexOf('|');
       const [id, schema] = [key.slice(0, i), key.slice(i + 1)];
-      const c = app.conn(id);
-      if (!c || !app.servers[id]) continue;
-      for (const o of objs) out.push({ label: o.name, note: `${c.name} · ${schema}`, icon: o.kind === 'system' ? 'table' : o.kind, group: OBJ, run: () => app.openTable(id, schema, o.name, o.kind) });
+      const c = connections.get(id);
+      if (!c || !connections.servers[id]) continue;
+      for (const o of objs) out.push({ label: o.name, note: `${c.name} · ${schema}`, icon: o.kind === 'system' ? 'table' : o.kind, group: OBJ, run: () => workspace.openTable(id, schema, o.name, o.kind) });
     }
     return out;
   });
@@ -127,11 +134,11 @@
 
   function go(it: Item | undefined) {
     if (!it) return;
-    app.palette = false;
+    ui.palette = false;
     void it.run();
   }
   function key(e: KeyboardEvent) {
-    if (e.key === 'Escape') app.palette = false;
+    if (e.key === 'Escape') ui.palette = false;
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       at = (at + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % Math.max(1, found.length);
       list?.querySelectorAll('[role=option]')[at]?.scrollIntoView({ block: 'nearest' });
@@ -141,7 +148,7 @@
   }
 </script>
 
-<div class="modal-backdrop" role="presentation" onclick={() => (app.palette = false)}></div>
+<div class="modal-backdrop" role="presentation" onclick={() => (ui.palette = false)}></div>
 <div class="palette" role="dialog" aria-modal="true" aria-label={tr('Ir para', 'Go to')}>
   <div class="q">
     <Icon name="search" size={16} />

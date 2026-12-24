@@ -9,7 +9,11 @@ import { tr } from '../lib/i18n';
 import { added, make, type Base } from '../lib/themes.svelte';
 import { qualified, quoteIdent } from '../lib/dialects.svelte';
 import { read } from '../mcp/common';
-import { app } from './app.svelte';
+import { catalog } from './catalog.svelte';
+import { connections } from './connections.svelte';
+import { journal } from './journal.svelte';
+import { ui } from './ui.svelte';
+import { workspace } from './workspace.svelte';
 import { drivers } from './drivers.svelte';
 
 /** Where a command was called. */
@@ -53,7 +57,7 @@ class Extensions {
   }
   async remove(id: string) {
     const mine = this.list.find((e) => e.id === id)?.manifest?.drivers ?? [];
-    const used = mine.filter((d) => app.connections.some((c) => c.jdbc?.driver === d.id));
+    const used = mine.filter((d) => connections.all.some((c) => c.jdbc?.driver === d.id));
     if (used.length) throw new Error(tr(`Há conexões que usam ${used.map((d) => d.name).join(', ')}. Mude o driver delas primeiro.`, `Some connections use ${used.map((d) => d.name).join(', ')}. Change their driver first.`));
     await drivers.load();
     for (const d of mine) if (drivers.get(d.id)) await drivers.remove(d.id);
@@ -66,7 +70,7 @@ class Extensions {
   }
   /** Ready to go in a menu. */
   menu(on: ExtensionPlace, connId: string, target: () => Omit<Target, 'connId'>) {
-    return this.commands(on, app.conn(connId)).map(({ extension, command }) => ({ label: command.title, icon: 'extension', hint: extension.manifest!.name, action: () => void this.run(extension.id, command.id, { connId, ...target() }) }));
+    return this.commands(on, connections.get(connId)).map(({ extension, command }) => ({ label: command.title, icon: 'extension', hint: extension.manifest!.name, action: () => void this.run(extension.id, command.id, { connId, ...target() }) }));
   }
 
   /** From a menu: what goes wrong shows up as a notice. */
@@ -74,19 +78,19 @@ class Extensions {
     try {
       await this.start(id, command, t);
     } catch (e) {
-      app.notify(`${this.list.find((x) => x.id === id)?.manifest?.name ?? id}: ${String((e as Error).message ?? e)}`, 'error');
+      ui.notify(`${this.list.find((x) => x.id === id)?.manifest?.name ?? id}: ${String((e as Error).message ?? e)}`, 'error');
     }
   }
 
-  async start(id: string, command: string, t: Target, notes: (text: string) => void = (text) => app.notify(text, 'info')): Promise<void> {
+  async start(id: string, command: string, t: Target, notes: (text: string) => void = (text) => ui.notify(text, 'info')): Promise<void> {
     const m = this.on.find((e) => e.id === id)?.manifest;
     const c = m?.commands.find((x) => x.id === command);
-    const conn = app.conn(t.connId);
+    const conn = connections.get(t.connId);
     if (!m || !c || !conn) throw new Error(tr('A extensão está desligada.', 'The extension is off.'));
     const quotedTable = t.table ? qualified(t.schema ?? '', t.table, conn.driver) : '';
     if (c.sql != null) {
       const values: Record<string, string> = { table: quotedTable, schema: t.schema ? quoteIdent(t.schema, conn.driver) : '', name: t.table ?? '', sql: t.sql ?? '' };
-      app.newSqlTab(conn.id, c.sql.replace(/\$\{(table|schema|name|sql)\}/g, (_, k: string) => values[k]) + '\n', t.schema ?? null);
+      workspace.newSqlTab(conn.id, c.sql.replace(/\$\{(table|schema|name|sql)\}/g, (_, k: string) => values[k]) + '\n', t.schema ?? null);
       return;
     }
     const may = (p: 'read' | 'write') => {
@@ -99,15 +103,15 @@ class Extensions {
     let stopped = false;
     const calls: Record<string, (...a: unknown[]) => Promise<unknown>> = {
       columns: async (schema, table) => {
-        await app.ensureConnected(conn.id);
-        const d = await app.tableDetails(conn.id, typeof schema === 'string' ? schema : '', text(table, 'table'));
+        await connections.ensureConnected(conn.id);
+        const d = await catalog.tableDetails(conn.id, typeof schema === 'string' ? schema : '', text(table, 'table'));
         const kind = (type: string) => (/int|numeric|decimal|float|double|real|serial|number|money/i.test(type) && !/interval|point/i.test(type) ? 'number' : /^bool/i.test(type) ? 'bool' : /json/i.test(type) ? 'json' : /\[\]$|^array/i.test(type) ? 'array' : /date|time/i.test(type) ? 'date' : 'text');
         return d.columns.map((x) => ({ name: x.name, type: x.dataType, kind: kind(x.dataType), nullable: x.nullable, primaryKey: x.primaryKey, comment: x.comment }));
       },
       query: async (sql, o) => {
         may('read');
         const q = text(sql, 'sql');
-        await app.ensureConnected(conn.id);
+        await connections.ensureConnected(conn.id);
         if (!(await rpc('onlyReads', { sql: q, dialect: conn.driver }))) throw new Error('sonda.query only reads; use sonda.execute to change something');
         const limit = Math.min(10_000, Math.max(1, Number((o as { limit?: number } | undefined)?.limit) || 1000));
         const all = await read(conn, q, { onCancel: () => {}, cancelled: () => stopped } as unknown as Parameters<typeof read>[2], { schema: t.schema ?? undefined, limit });
@@ -119,20 +123,20 @@ class Extensions {
         may('write');
         const q = text(sql, 'sql');
         if (conn.readOnly) throw new Error(`${conn.name} is read-only`);
-        await app.ensureConnected(conn.id);
+        await connections.ensureConnected(conn.id);
         if (!(await this.ask({ title: tr(`${m.name} quer alterar ${conn.name}`, `${m.name} wants to change ${conn.name}`), body: tr('Confira o SQL antes de deixar.', 'Check the SQL before letting it.'), sql: q }))) throw new Error('the user said no');
         const session = `extension:${crypto.randomUUID()}`;
         try {
           const { results } = await rpc('query', { id: conn.id, session, sql: q, mode: 'all', schema: t.schema ?? null, limit: 100 });
           const bad = results.find((r) => r.error);
-          for (const r of results) app.remember({ sql: r.statement, connId: conn.id, at: Date.now(), ms: r.durationMs, ok: !r.error });
+          for (const r of results) journal.remember({ sql: r.statement, connId: conn.id, at: Date.now(), ms: r.durationMs, ok: !r.error });
           if (bad) throw new Error(bad.error!.message);
           return { rowsAffected: results.reduce((n, r) => n + (r.rowsAffected ?? 0), 0) };
         } finally {
           void rpc('closeSession', { id: conn.id, session }).catch(() => {});
         }
       },
-      openEditor: async (sql) => void app.newSqlTab(conn.id, text(sql, 'sql'), t.schema ?? null),
+      openEditor: async (sql) => void workspace.newSqlTab(conn.id, text(sql, 'sql'), t.schema ?? null),
       notify: async (x) => notes(text(x, 'text').slice(0, 500)),
       copy: async (x) => navigator.clipboard.writeText(text(x, 'text')),
       save: async (name, x) => !!(await saveMadeFile({ text: String(x) }, text(name, 'name').replace(/[\\/:*?"<>|]/g, '-').slice(0, 120), m.name)),
@@ -156,15 +160,15 @@ class Extensions {
 
   /** A dialog may already be open: this one waits for its turn. */
   private async free() {
-    while (app.dialog) await new Promise((ok) => setTimeout(ok, 200));
+    while (ui.dialog) await new Promise((ok) => setTimeout(ok, 200));
   }
   private async ask(d: { title: string; body: string; sql: string }): Promise<boolean> {
     await this.free();
-    return new Promise((ok) => app.confirm({ ...d, cancel: () => ok(false), buttons: [{ label: tr('Rodar', 'Run'), tone: 'danger', action: () => ok(true) }] }));
+    return new Promise((ok) => ui.confirm({ ...d, cancel: () => ok(false), buttons: [{ label: tr('Rodar', 'Run'), tone: 'danger', action: () => ok(true) }] }));
   }
   private async askText(title: string, label: string, value: string): Promise<string | null> {
     await this.free();
-    return new Promise((ok) => app.confirm({ title, body: '', input: { label, value }, cancel: () => ok(null), buttons: [{ label: 'OK', tone: 'primary', action: (x) => ok(x) }] }));
+    return new Promise((ok) => ui.confirm({ title, body: '', input: { label, value }, cancel: () => ok(null), buttons: [{ label: 'OK', tone: 'primary', action: (x) => ok(x) }] }));
   }
 }
 export const extensions = new Extensions();

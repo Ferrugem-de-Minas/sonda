@@ -9,12 +9,13 @@
   import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
   import { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput, codeFolding, foldGutter, foldKeymap, foldService } from '@codemirror/language';
   import { tags as t } from '@lezer/highlight';
-  import { app } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { prefs } from '../../state/prefs.svelte';
   import { extensions } from '../../state/extensions.svelte';
   import { keysOf } from '../../lib/shortcuts';
   import { rpc, isDemo } from '../../api';
   import { blankCommands, commands } from '../../lib/script';
-  import { joinSpot, type JoinHint } from './joins';
+  import { joinSpot, type JoinHint } from '../../lib/sql/joins';
   import type { Dialect, Statement } from '../../api/types';
 
   let {
@@ -393,11 +394,11 @@
       definition: (v) => define(v.state.selection.main.head),
       ...Object.fromEntries((['outline', 'save', 'open', 'format', 'explain'] as const).map((c) => [c, () => (onCommand?.(c), true)])),
     };
-    const custom = app.settings.shortcuts;
+    const custom = prefs.settings.shortcuts;
     return keymap.of(Object.entries(does).flatMap(([id, f]) => (keysOf(id, custom) ? [{ key: keysOf(id, custom), run: f }] : [])));
   }
   $effect(() => {
-    void app.settings.shortcuts;
+    void prefs.settings.shortcuts;
     view?.dispatch({ effects: keys.reconfigure(Prec.highest(editorKeys())) });
   });
 
@@ -429,15 +430,15 @@
           hover,
           EditorView.domEventHandlers({
             dragover: (e) => {
-              if (!app.draggedTable) return false;
+              if (!catalog.draggedTable) return false;
               e.preventDefault();
               return true;
             },
             drop: (e, v) => {
-              if (!app.draggedTable) return false;
+              if (!catalog.draggedTable) return false;
               e.preventDefault();
               const text = onDropTable?.();
-              app.draggedTable = null;
+              catalog.draggedTable = null;
               if (!text) return true;
               const at = v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? v.state.doc.length;
               const before = v.state.sliceDoc(Math.max(0, at - 1), at);
@@ -456,7 +457,7 @@
             },
           }),
           errorField,
-          placeholder(app.keys('run') ? tr(`Escreva SQL aqui. ${app.keys('run')} executa o comando sob o cursor.`, `Write SQL here. ${app.keys('run')} runs the command under the cursor.`) : tr('Escreva SQL aqui.', 'Write SQL here.')),
+          placeholder(prefs.keys('run') ? tr(`Escreva SQL aqui. ${prefs.keys('run')} executa o comando sob o cursor.`, `Write SQL here. ${prefs.keys('run')} runs the command under the cursor.`) : tr('Escreva SQL aqui.', 'Write SQL here.')),
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...foldKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) {

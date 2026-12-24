@@ -15,6 +15,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::replace_file::replace_file;
+
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -134,11 +136,7 @@ impl Scripts {
     }
 
     fn write_index(&self, idx: &BTreeMap<String, Meta>) -> Result<()> {
-        std::fs::create_dir_all(&self.root)?;
-        let tmp = self.root.join(".index.json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(idx)?)?;
-        std::fs::rename(tmp, self.index_path())?;
-        Ok(())
+        replace_file(&self.index_path(), &serde_json::to_string_pretty(idx)?)
     }
 
     fn info(&self, rel: &str, idx: &BTreeMap<String, Meta>) -> Option<ScriptInfo> {
@@ -214,12 +212,7 @@ impl Scripts {
     /// Writes the text; `conn_id` (when given) becomes the script's connection.
     pub fn save(&self, rel: &str, text: &str, conn_id: Option<&str>) -> Result<ScriptInfo> {
         let p = self.resolve(rel)?;
-        if let Some(dir) = p.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = p.with_extension("sql.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, &p)?;
+        replace_file(&p, text)?;
         let mut idx = self.index();
         if let Some(c) = conn_id {
             let m = idx.entry(rel.to_string()).or_default();

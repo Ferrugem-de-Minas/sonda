@@ -1,18 +1,19 @@
 <script lang="ts">
   /** On the home screen: pick two or more databases and open an editor that reads all of them. */
+  import { projects } from '../../state/projects.svelte';
   import { tr } from '../../lib/i18n';
-  import { badge, databaseLabel } from '../../lib/dialects.svelte';
-  import { app } from '../../state/app.svelte';
+  import { badge, databaseLabel, isJoined } from '../../lib/dialects.svelte';
+  import { connections } from '../../state/connections.svelte';
   import { drivers } from '../../state/drivers.svelte';
   import type { SavedConnection } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
   import { colorOf } from '../connections/databases';
-  import { aliasesOf, isJoined, queryTogether } from '../connections/together';
+  import { aliasesOf, queryTogether } from '../connections/together';
 
   let { recent }: { recent: SavedConnection[] } = $props();
 
   // The ones used last come first; the home screen only brings some of them.
-  const all = $derived([...recent, ...app.mine.filter((c) => !recent.includes(c))].filter((c) => !isJoined(c)));
+  const all = $derived([...recent, ...projects.mine.filter((c) => !recent.includes(c))].filter((c) => !isJoined(c)));
   // The two used last, until the user picks others.
   let picked = $state<string[] | null>(null);
   const ids = $derived((picked ?? all.slice(0, 2).map((c) => c.id)).filter((id) => all.some((c) => c.id === id)));
@@ -25,7 +26,7 @@
     const found = all.filter((c) => !ids.includes(c.id) && (!f || `${c.name} ${databaseLabel(c)} ${c.folder ?? ''}`.toLowerCase().includes(f)));
     return [...all.filter((c) => ids.includes(c.id)), ...found.slice(0, Math.max(4, MANY - ids.length))];
   });
-  const chosen = $derived(ids.flatMap((id) => app.conn(id) ?? []));
+  const chosen = $derived(ids.flatMap((id) => connections.get(id) ?? []));
   const names = $derived(aliasesOf(chosen));
   let busy = $state(false);
 

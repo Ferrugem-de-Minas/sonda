@@ -2,10 +2,12 @@
   import { onDestroy, untrack } from 'svelte';
   import { locale, tr } from '../../lib/i18n';
   import type { ResultSet } from '../../api/types';
-  import { app } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { closeWidget, dashboards, readWidget, type Dashboard, type Widget } from '../../state/dashboards.svelte';
   import ChartView from '../sql/ChartView.svelte';
-  import { guess, type ChartKind } from '../sql/chartData';
+  import { guess, type ChartKind } from '../../lib/chartData';
   import Icon from '../../components/Icon.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
 
@@ -15,7 +17,7 @@
   let loading = $state(false);
   let at = $state(0);
   let menu = $state<{ x: number; y: number; items: (MenuItem | '-')[] } | null>(null);
-  const conn = $derived(app.conn(widget.connId));
+  const conn = $derived(connections.get(widget.connId));
 
   /** What was asked for during a reading, which may already be old. */
   let again = false;
@@ -25,7 +27,7 @@
     loading = true;
     try {
       // A timer must not open a password window: it waits for someone to connect.
-      if (!app.servers[conn.id] && (app.needsPassword(conn.id) || !(await app.connect(conn.id)))) throw new Error(tr(`Conecte em ${conn.name} para ver este gráfico.`, `Connect to ${conn.name} to see this chart.`));
+      if (!connections.servers[conn.id] && (connections.needsPassword(conn.id) || !(await connections.connect(conn.id)))) throw new Error(tr(`Conecte em ${conn.name} para ver este gráfico.`, `Connect to ${conn.name} to see this chart.`));
       rs = await readWidget(widget, conn.driver);
       error = null;
       at = Date.now();
@@ -46,7 +48,7 @@
   });
   // Someone connected, and this one was waiting for it.
   $effect(() => {
-    if (app.servers[widget.connId] && visible) untrack(() => error && void load());
+    if (connections.servers[widget.connId] && visible) untrack(() => error && void load());
   });
   onDestroy(() => void closeWidget(widget));
 
@@ -82,8 +84,8 @@
         ...(i > 0 ? [{ label: tr('Mover para antes', 'Move before'), action: go(-1) }] : []),
         ...(i < board.widgets.length - 1 ? [{ label: tr('Mover para depois', 'Move after'), action: go(1) }] : []),
         '-',
-        { label: tr('Renomear…', 'Rename…'), icon: 'edit', action: () => app.confirm({ title: tr('Renomear', 'Rename'), body: '', input: { label: tr('Título', 'Title'), value: widget.title }, buttons: [{ label: tr('Renomear', 'Rename'), tone: 'primary', action: (t) => change(() => (widget.title = t))() }] }) },
-        { label: tr('Abrir o SQL', 'Open the SQL'), icon: 'sql', action: () => app.newSqlTab(widget.connId, widget.sql, widget.schema) },
+        { label: tr('Renomear…', 'Rename…'), icon: 'edit', action: () => ui.confirm({ title: tr('Renomear', 'Rename'), body: '', input: { label: tr('Título', 'Title'), value: widget.title }, buttons: [{ label: tr('Renomear', 'Rename'), tone: 'primary', action: (t) => change(() => (widget.title = t))() }] }) },
+        { label: tr('Abrir o SQL', 'Open the SQL'), icon: 'sql', action: () => workspace.newSqlTab(widget.connId, widget.sql, widget.schema) },
         { label: tr('Tirar do painel', 'Remove from the dashboard'), icon: 'trash', danger: true, action: change(() => board.widgets.splice(i, 1)) },
       ],
     };

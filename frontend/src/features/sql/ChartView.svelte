@@ -1,9 +1,9 @@
 <script lang="ts">
   import { locale, tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { ui } from '../../state/ui.svelte';
   import type { Cell, ColumnInfo } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
-  import { build, guess, MAX_SERIES, ticks, type ChartKind, type ChartSpec, type Summary } from './chartData';
+  import { build, guess, MAX_SERIES, ticks, type ChartKind, type ChartSpec, type Summary } from '../../lib/chartData';
 
   let { columns, rows, truncated = false, title = '', spec = $bindable(null), bare = false }: { columns: ColumnInfo[]; rows: Cell[][]; truncated?: boolean; title?: string; spec?: ChartSpec | null; bare?: boolean } = $props();
 
@@ -182,9 +182,9 @@
       g.drawImage(img, 0, top, w, h);
       const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/png'));
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob! })]);
-      app.notify(tr('Gráfico copiado como imagem.', 'Chart copied as an image.'), 'ok');
+      ui.notify(tr('Gráfico copiado como imagem.', 'Chart copied as an image.'), 'ok');
     } catch {
-      app.notify(tr('Não consegui copiar a imagem.', "Couldn't copy the image."), 'error');
+      ui.notify(tr('Não consegui copiar a imagem.', "Couldn't copy the image."), 'error');
     }
   }
 </script>

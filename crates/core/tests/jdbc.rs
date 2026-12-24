@@ -857,7 +857,7 @@ GO").await;
 
 /// The queries the administration screens use, taken from where they are.
 fn screen_sql(list: &str, engine: &str) -> Option<String> {
-    let ts = include_str!("../../../frontend/src/features/admin/serverSql.ts");
+    let ts = include_str!("../../../frontend/src/lib/sql/serverSql.ts");
     let list = ts.split(&format!("export const {list}:")).nth(1)?;
     let list = &list[..list.find("\n};")?];
     let sql = list.split(&format!("\n  {engine}: `")).nth(1)?;

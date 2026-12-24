@@ -1,28 +1,29 @@
 <script lang="ts">
   /** With tabs of more than one database open, says which ones, goes from one to the other and joins them. */
   import { tr } from '../../lib/i18n';
-  import { badge } from '../../lib/dialects.svelte';
-  import { app } from '../../state/app.svelte';
+  import { badge, isJoined } from '../../lib/dialects.svelte';
+  import { projects } from '../../state/projects.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import type { SavedConnection } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
-  import { isJoined, joinOf, queryTogether } from '../connections/together';
+  import { joinOf, queryTogether } from '../connections/together';
   import { colorOf } from '../connections/databases';
   import { environmentOf } from '../connections/environments';
 
   let { list }: { list: SavedConnection[] } = $props();
 
-  const here = $derived(app.activeTab?.connId);
+  const here = $derived(workspace.activeTab?.connId);
   // The tab each database was on, to go back to it.
   const last: Record<string, string> = {};
   $effect(() => {
-    if (app.activeTab?.connId) last[app.activeTab.connId] = app.activeTab.id;
+    if (workspace.activeTab?.connId) last[workspace.activeTab.connId] = workspace.activeTab.id;
   });
   function go(id: string) {
-    const tabs = app.shownTabs.filter((t) => t.connId === id);
+    const tabs = projects.shownTabs.filter((t) => t.connId === id);
     const t = tabs.find((x) => x.id === last[id]) ?? tabs[0];
-    if (t) app.activeTabId = t.id;
+    if (t) workspace.activeTabId = t.id;
   }
-  const count = (id: string) => app.shownTabs.filter((t) => t.connId === id).length;
+  const count = (id: string) => projects.shownTabs.filter((t) => t.connId === id).length;
 
   const single = $derived(list.filter((c) => !isJoined(c)));
   /** A connection that already puts all of them together. */

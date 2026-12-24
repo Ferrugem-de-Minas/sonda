@@ -1,15 +1,19 @@
 <script lang="ts">
   import { locale, tr } from '../../lib/i18n';
-  import { app, type HistoryTab } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { journal } from '../../state/journal.svelte';
+  import type { HistoryTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import Icon from '../../components/Icon.svelte';
 
   let { tab }: { tab: HistoryTab } = $props();
   let open = $state<number | null>(null);
   const shown = $derived.by(() => {
     const q = tab.filter.trim().toLowerCase();
-    return app.history.filter((h) => (!tab.connId || h.connId === tab.connId) && (!tab.onlyErrors || !h.ok) && (!q || h.sql.toLowerCase().includes(q)));
+    return journal.all.filter((h) => (!tab.connId || h.connId === tab.connId) && (!tab.onlyErrors || !h.ok) && (!q || h.sql.toLowerCase().includes(q)));
   });
-  const used = $derived([...new Set(app.history.map((h) => h.connId))].flatMap((id) => app.conn(id) ?? []));
+  const used = $derived([...new Set(journal.all.map((h) => h.connId))].flatMap((id) => connections.get(id) ?? []));
   let most = $state(200);
   const day = (at: number) => new Date(at).toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' });
   const took = (ms: number) => (ms < 1000 ? `${ms.toFixed(ms < 10 ? 1 : 0)} ms` : `${(ms / 1000).toFixed(1)} s`);
@@ -25,7 +29,7 @@
     </select>
     <label><input type="checkbox" bind:checked={tab.onlyErrors} />{tr('Só com erro', 'Only errors')}</label>
     <span class="grow"></span>
-    <button class="btn ghost" disabled={!app.history.length} onclick={() => app.confirm({ title: tr('Limpar o histórico?', 'Clear the history?'), body: tr('Os comandos guardados neste computador somem. Os scripts ficam.', 'The commands kept on this computer are gone. The scripts stay.'), buttons: [{ label: tr('Limpar', 'Clear'), tone: 'danger', action: () => app.clearHistory() }] })}>{tr('Limpar', 'Clear')}</button>
+    <button class="btn ghost" disabled={!journal.all.length} onclick={() => ui.confirm({ title: tr('Limpar o histórico?', 'Clear the history?'), body: tr('Os comandos guardados neste computador somem. Os scripts ficam.', 'The commands kept on this computer are gone. The scripts stay.'), buttons: [{ label: tr('Limpar', 'Clear'), tone: 'danger', action: () => journal.clear() }] })}>{tr('Limpar', 'Clear')}</button>
   </header>
   <div class="list scroll-thin">
     {#each shown.slice(0, most) as h, i (h.at + ':' + i)}
@@ -34,20 +38,20 @@
         <button class="line" aria-expanded={open === i} onclick={() => (open = open === i ? null : i)}>
           <time>{new Date(h.at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</time>
           <code>{h.sql.replace(/\s+/g, ' ').slice(0, 300)}</code>
-          <span class="c">{app.conn(h.connId)?.name ?? tr('conexão excluída', 'deleted connection')}</span>
+          <span class="c">{connections.get(h.connId)?.name ?? tr('conexão excluída', 'deleted connection')}</span>
           <span class="ms">{h.ok ? took(h.ms) : tr('erro', 'error')}</span>
         </button>
         {#if open === i}
           <pre>{h.sql}</pre>
           {#if h.error}<p>{h.error}</p>{/if}
           <div class="acts">
-            <button class="btn sm" onclick={() => app.newSqlTab(app.conn(h.connId) ? h.connId : undefined, h.sql)}><Icon name="sql" size={13} />{tr('Abrir no editor', 'Open in editor')}</button>
-            <button class="btn sm ghost" onclick={() => (navigator.clipboard?.writeText(h.sql), app.notify(tr('SQL copiado.', 'SQL copied.'), 'ok'))}>{tr('Copiar', 'Copy')}</button>
+            <button class="btn sm" onclick={() => workspace.newSqlTab(connections.get(h.connId) ? h.connId : undefined, h.sql)}><Icon name="sql" size={13} />{tr('Abrir no editor', 'Open in editor')}</button>
+            <button class="btn sm ghost" onclick={() => (navigator.clipboard?.writeText(h.sql), ui.notify(tr('SQL copiado.', 'SQL copied.'), 'ok'))}>{tr('Copiar', 'Copy')}</button>
           </div>
         {/if}
       </div>
     {:else}
-      <p class="none">{app.history.length ? tr('Nenhum comando com esse filtro.', 'No commands with this filter.') : tr('Os comandos que você rodar aparecem aqui, de todas as conexões.', 'The commands you run appear here, from every connection.')}</p>
+      <p class="none">{journal.all.length ? tr('Nenhum comando com esse filtro.', 'No commands with this filter.') : tr('Os comandos que você rodar aparecem aqui, de todas as conexões.', 'The commands you run appear here, from every connection.')}</p>
     {/each}
     {#if shown.length > most}<button class="btn" onclick={() => (most += 300)}>{tr('Mostrar mais', 'Show more')}</button>{/if}
   </div>

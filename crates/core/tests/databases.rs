@@ -3870,7 +3870,7 @@ async fn safe_backup_in_mysql_and_sqlite_needs_no_program() {
 
 /// The heavy queries of the administration, taken from the screen's own file.
 fn heavy_sql(engine: &str) -> String {
-    let ts = include_str!("../../../frontend/src/features/admin/serverSql.ts");
+    let ts = include_str!("../../../frontend/src/lib/sql/serverSql.ts");
     let list = ts.split("export const HEAVY:").nth(1).unwrap();
     let sql = list.split(&format!("\n  {engine}: `")).nth(1).unwrap();
     sql[..sql.find('`').unwrap()].to_string()

@@ -2,7 +2,10 @@
   import { focus } from '../../lib/focus';
   import { tr } from '../../lib/i18n';
   import { onDestroy } from 'svelte';
-  import { app, type DebugTab } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { prefs } from '../../state/prefs.svelte';
+  import type { DebugTab } from '../../state/types';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc } from '../../api';
   import type { DebugSupport } from '../../api/generated/DebugSupport';
   import type { DebugTarget } from '../../api/generated/DebugTarget';
@@ -28,13 +31,13 @@
   const target = $derived(targets[pick] ?? null);
   const inputs = $derived((target?.args ?? []).filter((a) => a.mode !== 'out' && a.mode !== 'table'));
   const running = $derived(!!st && !st.finished);
-  const readOnly = $derived(!!app.conn(tab.connId)?.readOnly);
+  const readOnly = $derived(!!connections.get(tab.connId)?.readOnly);
   const lines = $derived((st?.source ?? '').split('\n'));
 
   $effect(() => {
     void (async () => {
       try {
-        if (!(await app.ensureConnected(tab.connId))) return;
+        if (!(await connections.ensureConnected(tab.connId))) return;
         support = await rpc('debugSupport', { id: tab.connId });
         targets = await rpc('debugTargets', { id: tab.connId, schema: tab.schema, name: tab.name });
         if (!targets.length) error = tr(`${tab.name} não é uma função em PL/pgSQL: o depurador só entra nessas.`, `${tab.name} is not a PL/pgSQL function: the debugger can only step into those.`);
@@ -49,8 +52,8 @@
 
   function remember(s: DebugState) {
     st = s;
-    if (s.finished) delete app.debugRuns[tab.id];
-    else app.debugRuns[tab.id] = s.debugId;
+    if (s.finished) delete workspace.debugRuns[tab.id];
+    else workspace.debugRuns[tab.id] = s.debugId;
   }
 
   async function start() {
@@ -88,7 +91,7 @@
     } catch {
       /* already gone */
     }
-    delete app.debugRuns[tab.id];
+    delete workspace.debugRuns[tab.id];
     st = { ...st, finished: true, error: tr('Parada. O que a função tinha feito foi desfeito.', 'Stopped. What the function had done was undone.') };
   }
 
@@ -113,8 +116,8 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (app.activeTabId !== tab.id || !running) return;
-    const id = match('debug', pressed(e), app.settings.shortcuts);
+    if (workspace.activeTabId !== tab.id || !running) return;
+    const id = match('debug', pressed(e), prefs.settings.shortcuts);
     if (!id) return;
     if (id === 'stop') stop();
     else step(id === 'step_over' ? 'over' : id === 'step_into' ? 'into' : 'continue');
@@ -147,15 +150,15 @@
       <span class="ic"><Icon name="bug" size={18} /></span>
       <div>
         <h2>{tr('Depurar', 'Debug')} <span class="mono">{tab.schema}.{tab.name}</span></h2>
-        <p>{app.conn(tab.connId)?.name ?? ''} {tr('· PL/pgSQL, pela extensão pldebugger', '· PL/pgSQL, through the pldebugger extension')}</p>
+        <p>{connections.get(tab.connId)?.name ?? ''} {tr('· PL/pgSQL, pela extensão pldebugger', '· PL/pgSQL, through the pldebugger extension')}</p>
       </div>
     </div>
     {#if running}
       <div class="ctl" role="toolbar" aria-label={tr('Passos', 'Steps')}>
-        <button class="btn sm" onclick={() => step('over')} disabled={busy} title={tr('Passar por cima', 'Step over') + app.hint('step_over')}><Icon name="stepover" size={14} />{tr('Passar', 'Step over')}</button>
-        <button class="btn sm" onclick={() => step('into')} disabled={busy} title={tr('Entrar na chamada', 'Step into the call') + app.hint('step_into')}><Icon name="stepinto" size={14} />{tr('Entrar', 'Step into')}</button>
-        <button class="btn sm primary" onclick={() => step('continue')} disabled={busy} title={tr('Continuar até a próxima parada', 'Continue to the next breakpoint') + app.hint('continue')}><Icon name="play" size={13} />{tr('Continuar', 'Continue')}</button>
-        <button class="btn sm danger" onclick={stop} title={tr('Parar e desfazer', 'Stop and undo') + app.hint('stop')}><Icon name="stop" size={13} />{tr('Parar', 'Stop')}</button>
+        <button class="btn sm" onclick={() => step('over')} disabled={busy} title={tr('Passar por cima', 'Step over') + prefs.hint('step_over')}><Icon name="stepover" size={14} />{tr('Passar', 'Step over')}</button>
+        <button class="btn sm" onclick={() => step('into')} disabled={busy} title={tr('Entrar na chamada', 'Step into the call') + prefs.hint('step_into')}><Icon name="stepinto" size={14} />{tr('Entrar', 'Step into')}</button>
+        <button class="btn sm primary" onclick={() => step('continue')} disabled={busy} title={tr('Continuar até a próxima parada', 'Continue to the next breakpoint') + prefs.hint('continue')}><Icon name="play" size={13} />{tr('Continuar', 'Continue')}</button>
+        <button class="btn sm danger" onclick={stop} title={tr('Parar e desfazer', 'Stop and undo') + prefs.hint('stop')}><Icon name="stop" size={13} />{tr('Parar', 'Stop')}</button>
       </div>
     {/if}
   </header>

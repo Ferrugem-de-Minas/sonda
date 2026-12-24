@@ -1,16 +1,21 @@
 <script lang="ts">
+  import { traits } from '../../lib/traits';
   import { locale, tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { loader } from '../../state/loader.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc, pickFile, decodeText } from '../../api';
   import type { CsvPreview } from '../../api/generated/CsvPreview';
   import type { TransferResult } from '../../api/generated/TransferResult';
   import type { TableDetails } from '../../api/generated/TableDetails';
-  import { COLUMN_TYPES } from '../../lib/dialects.svelte';
+  import { IMPORT_TYPES } from '../../lib/columnTypes';
   import Icon from '../../components/Icon.svelte';
 
   let { connId, schema, table }: { connId: string; schema: string; table: string | null } = $props();
 
-  const conn = $derived(app.conn(connId));
+  const conn = $derived(connections.get(connId));
   const driver = $derived(conn?.driver ?? 'postgres');
   // svelte-ignore state_referenced_locally
   const existing = table;
@@ -68,12 +73,12 @@
 
   $effect(() => {
     if (existing) {
-      app.tableDetails(connId, schema, existing).then((d) => (details = d)).catch((e) => (error = String(e?.message ?? e)));
+      catalog.tableDetails(connId, schema, existing).then((d) => (details = d)).catch((e) => (error = String(e?.message ?? e)));
     }
   });
 
   function close() {
-    app.dialog = null;
+    ui.dialog = null;
   }
 
   function cleanName(n: string) {
@@ -211,10 +216,10 @@
       const r = await rpc('importCsv', request(false));
       result = r;
       if (!r.error) {
-        app.notify(`${r.rows.toLocaleString(locale)} ${r.rows === 1 ? tr('linha importada', 'row imported') : tr('linhas importadas', 'rows imported')} em ${tableName}`, 'ok');
-        void app.loadObjects(connId, schema, true);
-        for (const t of app.tabs) {
-          if (t.kind === 'table' && t.connId === connId && t.schema === schema && t.name === tableName.trim()) void app.refreshTable(t);
+        ui.notify(`${r.rows.toLocaleString(locale)} ${r.rows === 1 ? tr('linha importada', 'row imported') : tr('linhas importadas', 'rows imported')} em ${tableName}`, 'ok');
+        void catalog.loadObjects(connId, schema, true);
+        for (const t of workspace.tabs) {
+          if (t.kind === 'table' && t.connId === connId && t.schema === schema && t.name === tableName.trim()) void loader.refreshTable(t);
         }
         close();
       }
@@ -241,13 +246,6 @@
     return n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
   }
 
-  const TYPES: Record<string, string[]> = {
-    postgres: ['text', 'varchar(255)', 'bigint', 'integer', 'numeric', 'numeric(12,2)', 'boolean', 'date', 'timestamp', 'timestamptz', 'jsonb', 'uuid'],
-    mysql: ['varchar(255)', 'text', 'longtext', 'bigint', 'int', 'decimal(12,2)', 'double', 'boolean', 'date', 'datetime(6)', 'json'],
-    sqlite: ['TEXT', 'INTEGER', 'REAL', 'NUMERIC', 'BLOB'],
-    clickhouse: ['String', 'Int64', 'Int32', 'Float64', 'Decimal(18, 2)', 'Bool', 'Date32', 'DateTime64(6)', 'UUID', 'LowCardinality(String)'],
-    ...COLUMN_TYPES,
-  };
   const GUESS_LABEL: Record<string, string> = {
     integer: tr('inteiro', 'integer'),
     decimal: 'decimal',
@@ -396,7 +394,7 @@
             {/each}
           </div>
           <datalist id="imp-types">
-            {#each TYPES[driver] ?? [] as t (t)}<option value={t}></option>{/each}
+            {#each IMPORT_TYPES[driver] ?? [] as t (t)}<option value={t}></option>{/each}
           </datalist>
         </section>
 
@@ -426,7 +424,7 @@
 
     <footer>
       <span class="muted small">
-        {#if driver === 'clickhouse'}{tr('O ClickHouse não desfaz: se der erro no meio, as linhas anteriores ficam.', "ClickHouse can't undo: if there is an error midway, the earlier rows stay.")}{:else}{tr('Tudo numa transação: se uma linha falhar, nada é gravado.', 'All in one transaction: if a row fails, nothing is saved.')}{/if}
+        {#if !traits(driver).transactions}{tr('O ClickHouse não desfaz: se der erro no meio, as linhas anteriores ficam.', "ClickHouse can't undo: if there is an error midway, the earlier rows stay.")}{:else}{tr('Tudo numa transação: se uma linha falhar, nada é gravado.', 'All in one transaction: if a row fails, nothing is saved.')}{/if}
       </span>
       <button class="btn ghost" onclick={close} disabled={running}>{tr('Cancelar', 'Cancel')}</button>
       <button class="btn primary" onclick={run} disabled={running || !preview || problems.length > 0}>

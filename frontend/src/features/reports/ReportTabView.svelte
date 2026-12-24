@@ -2,11 +2,14 @@
   import { untrack } from 'svelte';
   import { openPage, saveMadeFile, isTauri } from '../../api';
   import { locale, tr } from '../../lib/i18n';
-  import { app, type ReportTab } from '../../state/app.svelte';
+  import { assistant } from '../../state/assistant.svelte';
+  import type { ReportTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { reports, sourceOf } from '../../state/reports.svelte';
   import Icon from '../../components/Icon.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
-  import { compose, contents, MAX_ROWS, personal } from './page';
+  import { compose, contents, MAX_ROWS, personal } from '../../lib/reportPage';
   import ReportFrame from './ReportFrame.svelte';
 
   let { tab }: { tab: ReportTab } = $props();
@@ -32,7 +35,7 @@
     const { name, html } = report;
     const data = $state.snapshot(live.data);
     const who = personal(data);
-    app.confirm({
+    ui.confirm({
       title: tr('Salvar o relatório num arquivo?', 'Save the report to a file?'),
       body:
         tr('Quem receber o arquivo consegue ler tudo o que está nele, mesmo o que não aparece na página. Vão estes dados:', 'Whoever gets the file can read everything in it, even what the page does not show. This data goes along:') +
@@ -47,7 +50,7 @@
               const file = `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || tr('relatório', 'report')}.html`;
               saved = await saveMadeFile({ text: compose(html, name, data, true) }, file, 'HTML');
             } catch (e) {
-              app.notify(String((e as Error).message ?? e), 'error');
+              ui.notify(String((e as Error).message ?? e), 'error');
             }
           },
         },
@@ -56,17 +59,17 @@
   }
   function more(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    menu = { x: r.left, y: r.bottom + 4, items: [{ label: tr('Consultas…', 'Queries…'), icon: 'sql', action: () => (app.dialog = { kind: 'reportQueries', report: tab.report }) }, { label: tr('Renomear…', 'Rename…'), icon: 'edit', action: rename }, { label: tr('Excluir…', 'Delete…'), icon: 'trash', danger: true, action: remove }] };
+    menu = { x: r.left, y: r.bottom + 4, items: [{ label: tr('Consultas…', 'Queries…'), icon: 'sql', action: () => (ui.dialog = { kind: 'reportQueries', report: tab.report }) }, { label: tr('Renomear…', 'Rename…'), icon: 'edit', action: rename }, { label: tr('Excluir…', 'Delete…'), icon: 'trash', danger: true, action: remove }] };
   }
   function rename() {
     if (!report) return;
     const { id, name } = report;
-    app.confirm({ title: tr('Renomear relatório', 'Rename report'), body: '', input: { label: tr('Nome', 'Name'), value: name }, buttons: [{ label: tr('Renomear', 'Rename'), tone: 'primary', action: (n) => reports.rename(id, n) }] });
+    ui.confirm({ title: tr('Renomear relatório', 'Rename report'), body: '', input: { label: tr('Nome', 'Name'), value: name }, buttons: [{ label: tr('Renomear', 'Rename'), tone: 'primary', action: (n) => reports.rename(id, n) }] });
   }
   function remove() {
     if (!report) return;
     const { id, name } = report;
-    app.confirm({ title: tr(`Excluir o relatório ${name}?`, `Delete the report ${name}?`), body: tr('Os arquivos já salvos continuam onde estão, e os bancos não mudam.', 'Files already saved stay where they are, and the databases do not change.'), buttons: [{ label: tr('Excluir', 'Delete'), tone: 'danger', action: () => (reports.remove(id), app.closeTab(tab.id)) }] });
+    ui.confirm({ title: tr(`Excluir o relatório ${name}?`, `Delete the report ${name}?`), body: tr('Os arquivos já salvos continuam onde estão, e os bancos não mudam.', 'Files already saved stay where they are, and the databases do not change.'), buttons: [{ label: tr('Excluir', 'Delete'), tone: 'danger', action: () => (reports.remove(id), workspace.closeTab(tab.id)) }] });
   }
 </script>
 
@@ -78,7 +81,7 @@
       <span class="grow"></span>
       <button class="btn sm" disabled={live?.loading} onclick={() => reports.refresh(tab.report)}>{#if live?.loading}<span class="spin sm"></span>{:else}<Icon name="refresh" size={13} />{/if}{tr('Atualizar números', 'Update numbers')}</button>
       <button class="btn sm primary" disabled={!live?.data} onclick={save}><Icon name="save" size={13} />{tr('Salvar HTML', 'Save HTML')}</button>
-      <button class="btn sm ghost" onclick={() => app.changeReport(tab.report)}><Icon name="sparkle" size={13} />{tr('Pedir mudança', 'Ask for a change')}</button>
+      <button class="btn sm ghost" onclick={() => assistant.changeReport(tab.report)}><Icon name="sparkle" size={13} />{tr('Pedir mudança', 'Ask for a change')}</button>
       <button class="btn sm icon ghost" aria-label={tr('Mais opções', 'More options')} onclick={more}><Icon name="dots" size={14} /></button>
     </header>
     {#if live?.error}<p class="note bad" role="alert"><Icon name="warn" size={14} />{live.data ? tr('Os números não foram atualizados.', "The numbers weren't updated.") : tr('Não deu para ler os números.', "Couldn't read the numbers.")} {live.error}</p>{/if}
@@ -86,7 +89,7 @@
     {#if live?.cut.length}<p class="note"><Icon name="info" size={14} />{tr(`Só as primeiras ${MAX_ROWS.toLocaleString(locale)} linhas entraram em: ${live.cut.join(', ')}.`, `Only the first ${MAX_ROWS.toLocaleString(locale)} rows went into: ${live.cut.join(', ')}.`)}</p>{/if}
     {#if saved}
       <p class="note ok"><Icon name="check" size={14} /><span>{tr('Salvo em', 'Saved to')} <span class="mono">{saved}</span>. {tr('Para PDF, abra no navegador e clique em “Salvar em PDF”.', 'For a PDF, open it in the browser and click “Save as PDF”.')}</span>
-        {#if isTauri}<button class="btn sm" onclick={() => openPage(saved!).catch((e) => app.notify(String(e), 'error'))}>{tr('Abrir no navegador', 'Open in the browser')}</button>{/if}
+        {#if isTauri}<button class="btn sm" onclick={() => openPage(saved!).catch((e) => ui.notify(String(e), 'error'))}>{tr('Abrir no navegador', 'Open in the browser')}</button>{/if}
         <button class="btn sm icon ghost" aria-label={tr('Fechar aviso', 'Close notice')} onclick={() => (saved = null)}><Icon name="close" size={12} /></button>
       </p>
     {/if}

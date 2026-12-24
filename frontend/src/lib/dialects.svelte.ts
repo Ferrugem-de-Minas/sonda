@@ -13,6 +13,9 @@ interface Reached {
   jdbc?: { driver: string } | null;
 }
 
+/** Several databases joined in one, through Trevo. */
+export const isJoined = (c: Reached | null | undefined) => c?.jdbc?.driver === 'trevo';
+
 /** Names of the JDBC drivers, filled in once the list is read. */
 export const driverNames: Record<string, string> = $state({});
 
@@ -115,11 +118,3 @@ export const FORMATTER = { postgres: 'postgresql', mysql: 'mysql', sqlite: 'sqli
 
 /** Objects whose tab shows their code, not rows. */
 export const CODE_KINDS = ['function', 'procedure', 'trigger', 'sequence', 'event', 'extension', 'package', 'synonym', 'type'];
-
-/** Column types offered when creating a table or importing a file. */
-export const COLUMN_TYPES: Partial<Record<Dialect, string[]>> = {
-  oracle: ['NUMBER(10)', 'NUMBER(19)', 'NUMBER(18,2)', 'BINARY_DOUBLE', 'VARCHAR2(255 CHAR)', 'NVARCHAR2(255)', 'CLOB', 'DATE', 'TIMESTAMP(6)', 'TIMESTAMP(6) WITH TIME ZONE', 'CHAR(1)', 'RAW(16)', 'BLOB'],
-  sqlserver: ['int', 'bigint', 'int identity', 'bigint identity', 'decimal(18,2)', 'float', 'bit', 'nvarchar(255)', 'nvarchar(max)', 'varchar(255)', 'date', 'datetime2', 'datetimeoffset', 'uniqueidentifier', 'varbinary(max)'],
-  ansi: ['INTEGER', 'BIGINT', 'SMALLINT', 'DECIMAL(18,2)', 'DOUBLE PRECISION', 'BOOLEAN', 'VARCHAR(255)', 'CHAR(1)', 'DATE', 'TIME', 'TIMESTAMP'],
-  hive: ['INT', 'BIGINT', 'DECIMAL(18,2)', 'DOUBLE', 'BOOLEAN', 'STRING', 'DATE', 'TIMESTAMP', 'BINARY'],
-};

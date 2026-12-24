@@ -1,13 +1,14 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
   import { rpc } from '../../api';
-  import { app } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { ui } from '../../state/ui.svelte';
   import Icon from '../../components/Icon.svelte';
   import { runAll } from './create';
-  import { dropPolicySql, POLICIES_SQL, policiesOf, STATE_SQL, switchSql, type Policy, type Switch } from './rowSecurity';
+  import { dropPolicySql, POLICIES_SQL, policiesOf, STATE_SQL, switchSql, type Policy, type Switch } from '../../lib/sql/rowSecurity';
 
   let { connId, schema, table }: { connId: string; schema: string; table: string } = $props();
-  const conn = $derived(app.conn(connId));
+  const conn = $derived(connections.get(connId));
   const session = `rls-${Date.now()}`;
   let on = $state(false);
   let forced = $state(false);
@@ -24,7 +25,7 @@
   async function load() {
     error = null;
     try {
-      await app.ensureConnected(connId);
+      await connections.ensureConnected(connId);
       const [state] = await ask(STATE_SQL(schema, table));
       on = state?.[0] === true;
       forced = state?.[1] === true;
@@ -60,13 +61,13 @@
     }
   }
   function add() {
-    const back = () => (app.dialog = { kind: 'rowSecurity', connId, schema, table });
-    app.dialog = { kind: 'newObject', connId, schema, what: 'policy', values: { table, enable: !on }, done: back };
+    const back = () => (ui.dialog = { kind: 'rowSecurity', connId, schema, table });
+    ui.dialog = { kind: 'newObject', connId, schema, what: 'policy', values: { table, enable: !on }, done: back };
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && !running && (app.dialog = null)} />
-<div class="modal-backdrop" role="presentation" onclick={() => !running && (app.dialog = null)}></div>
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !running && (ui.dialog = null)} />
+<div class="modal-backdrop" role="presentation" onclick={() => !running && (ui.dialog = null)}></div>
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rlstitle" style:--w="640px">
   <h2 id="rlstitle">{tr('Segurança por linha', 'Row security')} · {table}</h2>
   {#if policies}
@@ -99,7 +100,7 @@
     </div>
   {/if}
   {#if error}<p class="err" role="alert">{error}</p>{/if}
-  <div class="actions"><button class="btn" onclick={() => (app.dialog = null)} disabled={running}>{tr('Fechar', 'Close')}</button></div>
+  <div class="actions"><button class="btn" onclick={() => (ui.dialog = null)} disabled={running}>{tr('Fechar', 'Close')}</button></div>
 </div>
 
 <style>

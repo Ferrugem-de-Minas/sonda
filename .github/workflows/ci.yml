@@ -42,6 +42,10 @@ jobs:
       - run: npm test --prefix frontend
       - run: npm run build --prefix frontend
       - run: cargo check --locked -p sonda
+      - name: Telas no navegador, com o servidor de verdade
+        run: |
+          cargo build --locked -p sonda-server
+          npm run test:e2e --prefix frontend
       - name: Testes com bancos de verdade
         run: |
           sh dev/tls/make.sh

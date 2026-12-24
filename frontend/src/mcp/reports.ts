@@ -1,9 +1,10 @@
 /** Pages with the numbers of saved queries, to present or to send as a file. */
 import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '../api';
-import { compose, contents, personal } from '../features/reports/page';
+import { compose, contents, personal } from '../lib/reportPage';
 import { tr } from '../lib/i18n';
-import { app } from '../state/app.svelte';
+import { connections } from '../state/connections.svelte';
+import { workspace } from '../state/workspace.svelte';
 import { reports, type Live, type Report, type ReportQuery } from '../state/reports.svelte';
 import { absolute, find, hideText, restore, show, type Call, type Handler } from './bridge';
 import { connection, noHidden, open, plain, target } from './common';
@@ -14,7 +15,7 @@ const undo = (before: Report[]) => restore(async () => plain(reports.list), plai
 /** Reads the numbers again; a connection may ask for its password in the window. */
 async function fill(r: Report, call: Call): Promise<Live> {
   for (const id of new Set(r.queries.map((q) => q.connId))) {
-    if (!app.conn(id)) throw new Error('a connection of this report was deleted; pass its queries again');
+    if (!connections.get(id)) throw new Error('a connection of this report was deleted; pass its queries again');
     await open(id, call);
   }
   const live = await reports.refresh(r.id);
@@ -36,7 +37,7 @@ export const reportTools: Record<string, Handler> = {
   list_reports: async (a) => {
     if (!a.report) return reports.list.map((r) => show({ id: r.id, name: r.name, queries: r.queries.map((q) => q.name).join(', ') })).join('\n') || 'There are no reports.';
     const r = named(a.report);
-    return hideText([`${r.id} ${r.name}`, ...r.queries.map((q) => `query ${q.name} in ${app.conn(q.connId)?.name ?? 'deleted connection'}${q.schema ? `, schema ${q.schema}` : ''}:\n${q.sql}`), 'page:', r.html].join('\n\n'));
+    return hideText([`${r.id} ${r.name}`, ...r.queries.map((q) => `query ${q.name} in ${connections.get(q.connId)?.name ?? 'deleted connection'}${q.schema ? `, schema ${q.schema}` : ''}:\n${q.sql}`), 'page:', r.html].join('\n\n'));
   },
 
   save_report: async (a, call) => {
@@ -56,7 +57,7 @@ export const reportTools: Record<string, Handler> = {
     reports.put(r);
     call.done(tr(`Relatório "${name}" salvo`, `Report "${name}" saved`), undo(before));
     const live = await fill(r, call);
-    app.openReport(r.id);
+    workspace.openReport(r.id);
     return `saved ${r.id} and opened in the window\n${await told(live)}`;
   },
 
@@ -89,7 +90,7 @@ export const reportTools: Record<string, Handler> = {
     const r = named(a.report);
     const before = plain(reports.list);
     reports.remove(r.id);
-    for (const t of [...app.tabs]) if (t.kind === 'report' && t.report === r.id) app.closeTab(t.id);
+    for (const t of [...workspace.tabs]) if (t.kind === 'report' && t.report === r.id) workspace.closeTab(t.id);
     call.done(tr(`Relatório "${r.name}" excluído`, `Report "${r.name}" deleted`), undo(before));
     return 'deleted';
   },

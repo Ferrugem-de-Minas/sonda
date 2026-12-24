@@ -1,9 +1,11 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { reports, type Given } from '../../state/reports.svelte';
   import Icon from '../../components/Icon.svelte';
-  import type { Draft } from './page';
+  import type { Draft } from '../../lib/reportPage';
 
   /** A report in the conversation: what matters is the page, not its code. */
   let { draft, connId, given, actions, writing }: { draft: Draft | null; connId: string | null; given?: Given; actions: boolean; writing: boolean } = $props();
@@ -12,9 +14,9 @@
   function open() {
     if (!draft || !connId) return;
     try {
-      app.openReport(reports.adopt(draft, connId, app.currentSchema(connId) ?? null, $state.snapshot(given)));
+      workspace.openReport(reports.adopt(draft, connId, catalog.currentSchema(connId) ?? null, $state.snapshot(given)));
     } catch (e) {
-      app.notify(String((e as Error).message ?? e), 'error');
+      ui.notify(String((e as Error).message ?? e), 'error');
     }
   }
 </script>

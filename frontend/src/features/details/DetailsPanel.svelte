@@ -1,15 +1,17 @@
 <script lang="ts">
   /** Follows the selection of the open tab: the whole row of a grid, or the table and its columns. */
   import { locale, tr } from '../../lib/i18n';
-  import { app, formatBytes, formatCount } from '../../state/app.svelte';
+  import { formatBytes, formatCount } from '../../lib/units';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { cellBytes } from '../../lib/binary';
   import { isSpatialType, parseGeometry } from '../../lib/geo';
   import { foreignKeys } from '../table/relations';
   import Icon from '../../components/Icon.svelte';
   import ValueViewer from '../../components/ValueViewer.svelte';
 
-  const tab = $derived(app.activeTab);
-  const pick = $derived(tab ? (app.picks.get(tab.id)?.() ?? null) : null);
+  const tab = $derived(workspace.activeTab);
+  const pick = $derived(tab ? (ui.picks.get(tab.id)?.() ?? null) : null);
   const table = $derived(tab?.kind === 'table' ? tab : null);
   const d = $derived(table?.details ?? null);
   const meta = $derived(new Map(d?.columns.map((c) => [c.name, c]) ?? []));
@@ -123,7 +125,7 @@
                 <dt>{tr('Aceita nulo', 'Accepts null')}</dt><dd>{c.nullable ? tr('sim', 'yes') : tr('não', 'no')}</dd>
                 {#if c.default}<dt>{tr('Padrão', 'Default')}</dt><dd class="mono">{c.default}</dd>{/if}
                 {#if c.extra}<dt>Extra</dt><dd class="mono">{c.extra}</dd>{/if}
-                {#if ref}<dt>{tr('Aponta para', 'Points to')}</dt><dd><button class="act" onclick={() => app.openTable(table.connId, ref.schema ?? table.schema, ref.table, 'table')}>{ref.text}</button></dd>{/if}
+                {#if ref}<dt>{tr('Aponta para', 'Points to')}</dt><dd><button class="act" onclick={() => workspace.openTable(table.connId, ref.schema ?? table.schema, ref.table, 'table')}>{ref.text}</button></dd>{/if}
                 {#each indexesOf(c.name) as x (x.name)}<dt>{x.primary ? tr('Chave', 'Key') : x.unique ? tr('Índice único', 'Unique index') : tr('Índice', 'Index')}</dt><dd class="mono">{x.name}</dd>{/each}
               </dl>
             {/if}

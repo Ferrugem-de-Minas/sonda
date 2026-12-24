@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { locale, tr } from '../../lib/i18n';
-  import { app, type SessionsTab } from '../../state/app.svelte';
+  import type { SessionsTab } from '../../state/types';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc } from '../../api';
-  import { chartPoints, chartSql, chartUnit, readCharts, type ChartPoints, type MetricChart, type Unit } from './heavy';
+  import { chartPoints, chartSql, chartUnit, readCharts, type ChartPoints, type MetricChart, type Unit } from '../../lib/sql/heavy';
 
   let { tab }: { tab: SessionsTab } = $props();
 
@@ -87,7 +88,7 @@
     }
   }
   $effect(() => {
-    if (app.activeTabId !== tab.id) return;
+    if (workspace.activeTabId !== tab.id) return;
     const period = seconds;
     void load(period);
     const t = setInterval(() => void load(period), Math.max(15, period / 120) * 1000);

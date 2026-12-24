@@ -1,14 +1,18 @@
 <script lang="ts">
   import { locale, tr } from '../../lib/i18n';
   import { rpc } from '../../api';
-  import { app } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { loader } from '../../state/loader.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { qualified, quoteIdent, selectFirst } from '../../lib/dialects.svelte';
   import type { Cell, ColumnInfo, TableDetails } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
   import { chance, make, MAKERS, suggest, type Maker } from './mock';
 
   let { connId, schema, table }: { connId: string; schema: string; table: string } = $props();
-  const conn = $derived(app.conn(connId));
+  const conn = $derived(connections.get(connId));
   let details = $state<TableDetails | null>(null);
   let info = $state.raw<ColumnInfo[]>([]);
   let makers = $state<Record<string, Maker>>({});
@@ -27,7 +31,7 @@
     return rs;
   };
   (async () => {
-    const d = await app.tableDetails(connId, schema, table);
+    const d = await catalog.tableDetails(connId, schema, table);
     const driver = conn?.driver;
     info = (await query(selectFirst('*', qualified(schema, table, driver), 1, driver))).columns;
     const found: Record<string, Cell[]> = {};
@@ -58,7 +62,7 @@
   async function write() {
     if (!details || running) return;
     const total = Math.min(100_000, Math.max(1, Math.round(count)));
-    if (!(await app.mayChange(connId, `INSERT INTO ${qualified(schema, table, conn?.driver)} -- ${total}`))) return;
+    if (!(await connections.mayChange(connId, `INSERT INTO ${qualified(schema, table, conn?.driver)} -- ${total}`))) return;
     running = true;
     stop = false;
     error = null;
@@ -75,9 +79,9 @@
         if (!r.saved) throw new Error(r.error?.message ?? 'not saved');
         done += changes.length;
       }
-      app.notify(tr(`${done.toLocaleString(locale)} linhas criadas em ${table}.`, `${done.toLocaleString(locale)} rows created in ${table}.`), 'ok');
-      for (const t of app.tabs) if (t.kind === 'table' && t.connId === connId && t.schema === schema && t.name === table) void app.refreshTable(t, true);
-      if (!stop) app.dialog = null;
+      ui.notify(tr(`${done.toLocaleString(locale)} linhas criadas em ${table}.`, `${done.toLocaleString(locale)} rows created in ${table}.`), 'ok');
+      for (const t of workspace.tabs) if (t.kind === 'table' && t.connId === connId && t.schema === schema && t.name === table) void loader.refreshTable(t, true);
+      if (!stop) ui.dialog = null;
     } catch (e) {
       error = String((e as Error).message ?? e);
       if (done) error += tr(` (${done} linhas já estavam salvas)`, ` (${done} rows were already saved)`);
@@ -87,11 +91,11 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && !running && (app.dialog = null)} />
-<div class="modal-backdrop" role="presentation" onclick={() => !running && (app.dialog = null)}></div>
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !running && (ui.dialog = null)} />
+<div class="modal-backdrop" role="presentation" onclick={() => !running && (ui.dialog = null)}></div>
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mocktitle" style:--w="820px">
   <h2 id="mocktitle">{tr(`Gerar dados de teste em ${table}`, `Generate test data in ${table}`)}</h2>
-  {#if conn && app.isProduction(conn.id)}<p class="bad"><Icon name="warn" size={14} />{tr('Esta conexão é de produção.', 'This is a production connection.')}</p>{/if}
+  {#if conn && connections.isProduction(conn.id)}<p class="bad"><Icon name="warn" size={14} />{tr('Esta conexão é de produção.', 'This is a production connection.')}</p>{/if}
   {#if details}
     <div class="cols scroll-thin">
       {#each details.columns as c (c.name)}
@@ -120,7 +124,7 @@
     <label>{tr('Linhas', 'Rows')} <input class="input" type="number" min="1" max="100000" bind:value={count} disabled={running} /></label>
     {#if running}<progress value={done} max={count}></progress><span>{done.toLocaleString(locale)}</span>{/if}
     <span class="grow"></span>
-    <button class="btn ghost" onclick={() => (running ? (stop = true) : (app.dialog = null))}>{running ? tr('Parar', 'Stop') : tr('Fechar', 'Close')}</button>
+    <button class="btn ghost" onclick={() => (running ? (stop = true) : (ui.dialog = null))}>{running ? tr('Parar', 'Stop') : tr('Fechar', 'Close')}</button>
     <button class="btn primary" disabled={!details || running || !used.length || missing.length > 0 || conn?.readOnly || !(count >= 1)} onclick={write}>{tr('Gerar linhas', 'Generate rows')}</button>
   </div>
 </div>

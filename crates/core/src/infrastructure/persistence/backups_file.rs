@@ -50,13 +50,7 @@ impl Backups {
         let _one = self.lock.lock().unwrap();
         let mut c = self.read();
         f(&mut c);
-        if let Some(d) = self.file.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let tmp = self.file.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string(&c)?)?;
-        std::fs::rename(tmp, &self.file)?;
-        Ok(())
+        super::replace_file::replace_file(&self.file, &serde_json::to_string(&c)?)
     }
 
     /// The newest first, without the ones whose file is gone.

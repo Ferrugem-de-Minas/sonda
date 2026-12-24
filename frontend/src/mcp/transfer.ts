@@ -1,9 +1,11 @@
+import { traits } from '../lib/traits';
 import { invoke } from '@tauri-apps/api/core';
 import { decodeText, rpc } from '../api';
 import { tr } from '../lib/i18n';
 import { nativeBackups, reason } from '../state/nativeBackups.svelte';
 import { fileName, safeBackups, stamp } from '../state/safeBackups.svelte';
-import { app } from '../state/app.svelte';
+import { catalog } from '../state/catalog.svelte';
+import { prefs } from '../state/prefs.svelte';
 import type { CopyTableResult } from '../api/generated/CopyTableResult';
 import type { CsvOptions } from '../api/generated/CsvOptions';
 import type { CsvPreview } from '../api/generated/CsvPreview';
@@ -224,12 +226,12 @@ export const transfer: Record<string, Handler> = {
         return `done; the old database is now ${old}`;
       }
       default: {
-        const path = a.path ? absolute(a.path) : `${plan.folder}/${fileName(c.name, c.driver === 'mysql' ? (a.database ?? plan.databases[0] ?? '') : '', stamp())}.${plan.extension}`;
+        const path = a.path ? absolute(a.path) : `${plan.folder}/${fileName(c.name, traits(c.driver).schemaIsDatabase ? (a.database ?? plan.databases[0] ?? '') : '', stamp())}.${plan.extension}`;
         const test = a.test ?? !plan.cannotTest;
         if (test && plan.cannotTest) throw new Error(`${plan.cannotTest} Use "test": false`);
         // The test creates and drops a database on that server.
-        if (test && c.environment === 'production' && c.driver !== 'sqlite') await call.confirm(tr(`Testar o backup em ${c.name}?`, `Test the backup on ${c.name}?`), [label(c), tr('Cria um banco temporário na produção, restaura nele e apaga.', 'Creates a temporary database in production, restores into it and drops it.')], tr('Fazer e testar', 'Back up and test'));
-        const p = await safeBackups.backup(c.id, path, a.database ?? (c.driver === 'mysql' ? plan.databases[0] : null), test);
+        if (test && c.environment === 'production' && !traits(c.driver).file) await call.confirm(tr(`Testar o backup em ${c.name}?`, `Test the backup on ${c.name}?`), [label(c), tr('Cria um banco temporário na produção, restaura nele e apaga.', 'Creates a temporary database in production, restores into it and drops it.')], tr('Fazer e testar', 'Back up and test'));
+        const p = await safeBackups.backup(c.id, path, a.database ?? (traits(c.driver).schemaIsDatabase ? plan.databases[0] : null), test);
         if (p.state !== 'done' || !p.backup) throw new Error(p.state === 'cancelled' ? 'canceled' : trouble(p.problem));
         call.done(tr(`Backup de "${c.name}" em ${path}`, `Backup of "${c.name}" in ${path}`));
         const t = p.backup.test;
@@ -241,7 +243,7 @@ export const transfer: Record<string, Handler> = {
 
   native_backup: async (a, call) => {
     const c = await open(a.connection, call);
-    const tools = app.settings.toolsFolder || null;
+    const tools = prefs.settings.toolsFolder || null;
     const found = await rpc('nativeTools', { id: c.id, folder: tools });
     if (!found.program) throw new Error('only direct connections to PostgreSQL and MySQL have programs for this; use backup_schema');
     if (!found.dump) throw new Error(`${found.program} is not in this computer; install the client programs of the database, or set tools_folder with edit_settings`);
@@ -261,7 +263,7 @@ export const transfer: Record<string, Handler> = {
       return 'loaded';
     }
     if (await invoke<boolean>('path_exists', { path })) throw new Error(`${path} already exists; choose another name`);
-    const { jobId } = await rpc('nativeBackup', { id: c.id, path, format: a.format ?? (c.driver === 'mysql' ? 'sql' : 'custom'), content: a.content ?? 'all', schemas: a.schemas ?? [], tables: a.tables ?? [], clean: !!a.drop_first, noOwner: !!a.no_owner, jobs: a.jobs ?? 1, tools });
+    const { jobId } = await rpc('nativeBackup', { id: c.id, path, format: a.format ?? (traits(c.driver).ownDump ?? 'custom'), content: a.content ?? 'all', schemas: a.schemas ?? [], tables: a.tables ?? [], clean: !!a.drop_first, noOwner: !!a.no_owner, jobs: a.jobs ?? 1, tools });
     const p = await wait('backup', jobId);
     call.done(tr(`Backup de "${c.name}" em ${path}`, `Backup of "${c.name}" in ${path}`));
     return `saved to ${path}: ${p.bytes} bytes in ${Math.round(p.elapsedMs / 1000)} s`;
@@ -270,7 +272,7 @@ export const transfer: Record<string, Handler> = {
   run_sql_file: async (a, call) => {
     const c = await open(a.connection, call);
     writable(c);
-    const canUndo = c.driver === 'postgres' || c.driver === 'sqlite';
+    const canUndo = traits(c.driver).undoesScripts;
     const tx = a.all_or_nothing ?? (canUndo && !a.skip_errors);
     if (tx && !canUndo) throw new Error('all_or_nothing only works in PostgreSQL and SQLite');
     if (tx && a.skip_errors) throw new Error('use "all_or_nothing" or "skip_errors", not both');
@@ -312,7 +314,7 @@ export const transfer: Record<string, Handler> = {
       throw new Error(`${message(e)}. ${tx ? 'Everything was undone' : `${ran} statement(s) ran`}`);
     } finally {
       void rpc('closeSession', { id: c.id, session }).catch(() => {});
-      void app.loadSchemas(c.id);
+      void catalog.loadSchemas(c.id);
     }
     if (stopped) throw new Error(`${failed.join('\n') || 'canceled'}\n${tx ? 'Everything was undone' : `${ran} statement(s) ran and stayed`}`);
     call.done(tr(`Arquivo ${a.file} rodado em "${c.name}"`, `File ${a.file} run in "${c.name}"`));

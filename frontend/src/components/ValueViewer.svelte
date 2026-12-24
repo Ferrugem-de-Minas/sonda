@@ -4,7 +4,7 @@
   import { describe, isSpatialType, parseGeometry, type Geo } from '../lib/geo';
   import { byteSize, cellBytes, dataUrl, fileKind, hexDump, imageMime } from '../lib/binary';
   import { saveMadeFile } from '../api';
-  import { app } from '../state/app.svelte';
+  import { ui } from '../state/ui.svelte';
   import Icon from './Icon.svelte';
   import JsonTree from './JsonTree.svelte';
   import GeoMap from './GeoMap.svelte';
@@ -102,9 +102,9 @@
     const k = fileKind(bytes);
     try {
       const where = await saveMadeFile({ dataUrl: dataUrl(bytes, k.mime) }, tr(`${col.name}-linha-${row + 1}.${k.ext}`, `${col.name}-row-${row + 1}.${k.ext}`), k.label);
-      if (where) app.notify(tr(`Arquivo salvo: ${where}`, `File saved: ${where}`), 'ok');
+      if (where) ui.notify(tr(`Arquivo salvo: ${where}`, `File saved: ${where}`), 'ok');
     } catch (e) {
-      app.notify(String((e as Error).message ?? e), 'error');
+      ui.notify(String((e as Error).message ?? e), 'error');
     }
   }
 </script>

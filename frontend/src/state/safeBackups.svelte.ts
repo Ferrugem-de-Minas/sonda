@@ -2,7 +2,10 @@
 import { rpc } from '../api';
 import type { SafeProgress } from '../api/generated/SafeProgress';
 import { tr } from '../lib/i18n';
-import { app } from './app.svelte';
+import { catalog } from './catalog.svelte';
+import { connections } from './connections.svelte';
+import { prefs } from './prefs.svelte';
+import { ui } from './ui.svelte';
 
 export interface SafeRun {
   jobId: string;
@@ -21,7 +24,7 @@ class SafeBackups {
   /** The last one of each connection. */
   runs = $state<Record<string, SafeRun>>({});
 
-  tools = () => app.settings.toolsFolder || null;
+  tools = () => prefs.settings.toolsFolder || null;
 
   async backup(connId: string, path: string, database: string | null, test: boolean) {
     const { jobId } = await rpc('safeBackup', { id: connId, path, database, test, tools: this.tools() });
@@ -41,13 +44,13 @@ class SafeBackups {
       const now = this.runs[run.connId];
       if (now?.jobId === run.jobId) now.progress = p;
       if (p.state !== 'running') {
-        const name = app.conn(run.connId)?.name ?? '';
+        const name = connections.get(run.connId)?.name ?? '';
         if (run.kind === 'backup' && p.state === 'done') {
           const t = p.backup?.test;
-          if (t && !t.ok) app.notify(tr(`O backup de ${name} foi salvo, mas o teste falhou.`, `The backup of ${name} was saved, but the test failed.`), 'error');
-          else app.notify(t ? tr(`Backup de ${name} salvo e testado.`, `Backup of ${name} saved and tested.`) : tr(`Backup de ${name} salvo.`, `Backup of ${name} saved.`), 'ok');
-        } else if (p.state === 'done') app.notify(tr(`Backup restaurado em ${p.restored?.database.split(/[\\/]/).pop()}.`, `Backup restored to ${p.restored?.database.split(/[\\/]/).pop()}.`), p.problem ? 'error' : 'ok');
-        else if (p.state === 'failed') app.notify(p.problem?.title ?? '', 'error');
+          if (t && !t.ok) ui.notify(tr(`O backup de ${name} foi salvo, mas o teste falhou.`, `The backup of ${name} was saved, but the test failed.`), 'error');
+          else ui.notify(t ? tr(`Backup de ${name} salvo e testado.`, `Backup of ${name} saved and tested.`) : tr(`Backup de ${name} salvo.`, `Backup of ${name} saved.`), 'ok');
+        } else if (p.state === 'done') ui.notify(tr(`Backup restaurado em ${p.restored?.database.split(/[\\/]/).pop()}.`, `Backup restored to ${p.restored?.database.split(/[\\/]/).pop()}.`), p.problem ? 'error' : 'ok');
+        else if (p.state === 'failed') ui.notify(p.problem?.title ?? '', 'error');
         return p;
       }
       await new Promise((ok) => setTimeout(ok, wait));
@@ -62,21 +65,21 @@ class SafeBackups {
   /** A saved connection to what was restored. */
   async connect(connId: string, database: string) {
     const made = await rpc('safeOpen', { id: connId, database });
-    app.connections.push(made);
-    app.activeConnId = made.id;
-    if (await app.ensureConnected(made.id)) app.expanded[`c:${made.id}`] = true;
+    connections.all.push(made);
+    connections.activeId = made.id;
+    if (await connections.ensureConnected(made.id)) catalog.expanded[`c:${made.id}`] = true;
     return made;
   }
 
   /** The restored database takes the place of the one in use, which stays with the name returned. */
   async swap(connId: string, database: string) {
-    const current = app.conn(connId)?.database || 'postgres';
+    const current = connections.get(connId)?.database || 'postgres';
     const old = `${current.slice(0, 40)}_${tr('antes', 'before')}_${stamp().replace(/-/g, '')}`;
     try {
       await rpc('safeSwap', { id: connId, database, old });
     } finally {
-      delete app.servers[connId];
-      await app.connect(connId);
+      delete connections.servers[connId];
+      await connections.connect(connId);
     }
     return old;
   }

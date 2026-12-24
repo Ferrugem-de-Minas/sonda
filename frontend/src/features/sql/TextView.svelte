@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
   import type { Cell, ColumnInfo } from '../../api/types';
-  import { app } from '../../state/app.svelte';
+  import { ui } from '../../state/ui.svelte';
   import Icon from '../../components/Icon.svelte';
   import { textTable } from '../../lib/format';
 
@@ -11,7 +11,7 @@
 </script>
 
 <div class="text">
-  <button class="btn sm" onclick={() => (navigator.clipboard?.writeText(textTable(columns, rows)), app.notify(tr('Copiado', 'Copied'), 'ok'))}><Icon name="copy" size={13} />{tr('Copiar', 'Copy')}</button>
+  <button class="btn sm" onclick={() => (navigator.clipboard?.writeText(textTable(columns, rows)), ui.notify(tr('Copiado', 'Copied'), 'ok'))}><Icon name="copy" size={13} />{tr('Copiar', 'Copy')}</button>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <pre class="scroll-thin" tabindex="0">{text}{rows.length > MOST ? `\n… ${tr(`mais ${rows.length - MOST} linhas; copiar leva todas`, `${rows.length - MOST} more rows; copying takes them all`)}` : ''}</pre>
 </div>

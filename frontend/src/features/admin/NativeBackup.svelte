@@ -1,15 +1,20 @@
 <script lang="ts">
   /** Backups by pg_dump and mysqldump, for databases too big for an .sql written by Sonda. */
+  import { traits } from '../../lib/traits';
   import { tr } from '../../lib/i18n';
   import { rpc, isTauri } from '../../api';
-  import { app, formatBytes, type SessionsTab } from '../../state/app.svelte';
+  import { formatBytes } from '../../lib/units';
+  import { connections } from '../../state/connections.svelte';
+  import { prefs } from '../../state/prefs.svelte';
+  import type { SessionsTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
   import { nativeBackups, reason } from '../../state/nativeBackups.svelte';
   import type { NativeTools } from '../../api/generated/NativeTools';
   import Icon from '../../components/Icon.svelte';
 
   let { tab, schemas }: { tab: SessionsTab; schemas: string[] } = $props();
-  const conn = $derived(app.conn(tab.connId));
-  const pg = $derived(conn?.driver === 'postgres');
+  const conn = $derived(connections.get(tab.connId));
+  const pg = $derived(traits(conn?.driver).richDump);
 
   let tools = $state<NativeTools | null>(null);
   let error = $state<string | null>(null);
@@ -17,8 +22,8 @@
     tools = null;
     error = null;
     try {
-      await app.ensureConnected(tab.connId);
-      tools = await rpc('nativeTools', { id: tab.connId, folder: app.settings.toolsFolder || null });
+      await connections.ensureConnected(tab.connId);
+      tools = await rpc('nativeTools', { id: tab.connId, folder: prefs.settings.toolsFolder || null });
     } catch (e) {
       error = String((e as Error).message ?? e);
     }
@@ -27,7 +32,7 @@
 
   let mode = $state<'backup' | 'restore'>('backup');
   // svelte-ignore state_referenced_locally
-  let format = $state<'custom' | 'directory' | 'sql'>(app.conn(tab.connId)?.driver === 'mysql' ? 'sql' : 'custom');
+  let format = $state<'custom' | 'directory' | 'sql'>(traits(connections.get(tab.connId)?.driver).ownDump ?? 'custom');
   let content = $state<'all' | 'structure' | 'data'>('all');
   let picked = $state<string[]>([]);
   let clean = $state(false);
@@ -63,7 +68,7 @@
     const { open } = await import('@tauri-apps/plugin-dialog');
     const f = await open({ directory: true });
     if (typeof f === 'string') {
-      app.setSettings({ toolsFolder: f });
+      prefs.setSettings({ toolsFolder: f });
       void look();
     }
   }
@@ -71,7 +76,7 @@
   async function start(kind: 'backup' | 'restore') {
     error = null;
     try {
-      const folder = app.settings.toolsFolder || null;
+      const folder = prefs.settings.toolsFolder || null;
       const { jobId } =
         kind === 'backup'
           ? await rpc('nativeBackup', { id: tab.connId, path: path.trim(), format, content, schemas: $state.snapshot(picked), tables: [], clean, noOwner, jobs, tools: folder })
@@ -82,7 +87,7 @@
     }
   }
   function askRestore() {
-    app.confirm({
+    ui.confirm({
       title: tr(`Carregar em ${conn?.name}?`, `Load into ${conn?.name}?`),
       body:
         `${from}\n\n` +
@@ -111,7 +116,7 @@
       {#if !error}<p class="muted"><span class="spin sm"></span> {tr('Procurando os programas…', 'Looking for the programs…')}</p>{/if}
     {:else if !tools.dump}
       <div class="missing">
-        <p>{app.settings.toolsFolder ? tr(`Não achei o ${tools.program} em ${app.settings.toolsFolder}.`, `Couldn't find ${tools.program} in ${app.settings.toolsFolder}.`) : tr(`O ${tools.program} não está neste computador.`, `${tools.program} isn't in this computer.`)}</p>
+        <p>{prefs.settings.toolsFolder ? tr(`Não achei o ${tools.program} em ${prefs.settings.toolsFolder}.`, `Couldn't find ${tools.program} in ${prefs.settings.toolsFolder}.`) : tr(`O ${tools.program} não está neste computador.`, `${tools.program} isn't in this computer.`)}</p>
         <p class="muted">{tr('Ele vem com os programas de cliente do banco:', "It comes with the database's client programs:")} <code>{pg ? 'apt install postgresql-client' : 'apt install mysql-client'}</code>, <code>{pg ? 'brew install libpq' : 'brew install mysql-client'}</code>{tr(' ou o instalador oficial no Windows.', ' or the official installer on Windows.')}</p>
         <button class="btn sm" onclick={look}>{tr('Procurar de novo', 'Look again')}</button>
       </div>
@@ -173,9 +178,9 @@
       </div>
     {/if}
     {#if tools}
-      <p class="tools muted">{app.settings.toolsFolder ? tr(`Programas de ${app.settings.toolsFolder}`, `Programs from ${app.settings.toolsFolder}`) : ''}
+      <p class="tools muted">{prefs.settings.toolsFolder ? tr(`Programas de ${prefs.settings.toolsFolder}`, `Programs from ${prefs.settings.toolsFolder}`) : ''}
         {#if isTauri}<button class="link" onclick={pickTools}>{tr('Usar os programas de outra pasta', 'Use the programs of another folder')}</button>{/if}
-        {#if app.settings.toolsFolder}<button class="link" onclick={() => (app.setSettings({ toolsFolder: '' }), void look())}>{tr('Procurar sozinho', 'Find them by itself')}</button>{/if}</p>
+        {#if prefs.settings.toolsFolder}<button class="link" onclick={() => (prefs.setSettings({ toolsFolder: '' }), void look())}>{tr('Procurar sozinho', 'Find them by itself')}</button>{/if}</p>
     {/if}
 
     {#if run && busy}

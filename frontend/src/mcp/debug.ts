@@ -1,3 +1,4 @@
+import { traits } from '../lib/traits';
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
 import type { DebugState } from '../api/generated/DebugState';
@@ -35,7 +36,7 @@ export const debug: Record<string, Handler> = {
   debug_function: async (a, call) => {
     if (current) throw new Error('another function is being debugged; use debug_stop first');
     const c = await open(a.connection, call);
-    if (c.driver !== 'postgres') throw new Error('the debugger only works in PostgreSQL');
+    if (!traits(c.driver).debugger) throw new Error('the debugger only works in PostgreSQL');
     writable(c);
     const support = await rpc('debugSupport', { id: c.id });
     if (!support.ok) throw new Error(`this server can't debug: ${support.missing.join(' ')}`);

@@ -28,17 +28,6 @@ impl ConnectionsFile {
     }
 
     pub fn write(&self, list: &[ConnectionConfig]) -> Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(&list)?)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-        }
-        std::fs::rename(&tmp, &self.path)?;
-        Ok(())
+        super::replace_file::replace_private_file(&self.path, &serde_json::to_string_pretty(&list)?)
     }
 }

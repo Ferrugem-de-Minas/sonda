@@ -1,9 +1,15 @@
 /** What the tools share: finding and opening connections, running SQL and turning results into text. */
+import { traits } from '../lib/traits';
 import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
 import { qualified } from '../lib/dialects.svelte';
-import { app, editCount, type TableTab } from '../state/app.svelte';
+import { catalog } from '../state/catalog.svelte';
+import { connections } from '../state/connections.svelte';
+import { loader } from '../state/loader.svelte';
+import { editCount, type TableTab } from '../state/types';
+import { ui } from '../state/ui.svelte';
+import { workspace } from '../state/workspace.svelte';
 import type { Cell, ColumnInfo, DbError, ObjectInfo, ResultSet, SavedConnection } from '../api/types';
 import { DECLINED, find, hide, HIDDEN, hideText, type Args, type Call } from './bridge';
 
@@ -15,25 +21,25 @@ export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 
 /** For the confirmation window: long SQL is cut, and says so. */
 export const sqlItem = (sql: string, max = 6000) => (sql.length > max ? `${sql.slice(0, max)}\n… ${tr(`e mais ${sql.length - max} caracteres`, `and ${sql.length - max} more characters`)}` : sql);
 
-export const connection = (wanted: string): SavedConnection => find(app.connections, wanted, (c) => [c.id, c.name], 'connection');
+export const connection = (wanted: string): SavedConnection => find(connections.all, wanted, (c) => [c.id, c.name], 'connection');
 /** How a connection is named in the window, with its server: names may mislead. */
-export const label = (c: SavedConnection) => `${c.name} (${c.jdbc?.sources?.length ? c.jdbc.sources.map((s) => s.alias).join(' + ') : c.jdbc?.url ? hideText(c.jdbc.url) : c.driver === 'sqlite' || (c.jdbc && c.file) ? c.file : `${c.host}${c.database ? `/${c.database}` : ''}`})`;
+export const label = (c: SavedConnection) => `${c.name} (${c.jdbc?.sources?.length ? c.jdbc.sources.map((s) => s.alias).join(' + ') : c.jdbc?.url ? hideText(c.jdbc.url) : traits(c.driver).file || (c.jdbc && c.file) ? c.file : `${c.host}${c.database ? `/${c.database}` : ''}`})`;
 
 const opening = new Map<string, Promise<void>>();
 
 /** Opens the connection if needed. A password that isn't saved is typed in the window. */
 export async function open(wanted: string, call: Call): Promise<SavedConnection> {
   const c = connection(wanted);
-  if (app.servers[c.id]) return c;
+  if (connections.servers[c.id]) return c;
   // Two reads at the same time share one attempt, and one password question.
   let attempt = opening.get(c.id);
   if (!attempt) {
     attempt = (async () => {
       let password: string | undefined;
-      if (app.needsPassword(c.id)) {
+      if (connections.needsPassword(c.id)) {
         ({ password } = await call.ask(tr(`Conectar em ${c.name}`, `Connect to ${c.name}`), [label(c)], tr('Conectar', 'Connect'), [{ key: 'password', label: tr('Senha do banco', 'Database password'), secret: true, optional: true }]));
       }
-      if (!(await app.connect(c.id, password))) throw new Error(`couldn't connect to "${c.name}": ${app.connectErrors[c.id]}`);
+      if (!(await connections.connect(c.id, password))) throw new Error(`couldn't connect to "${c.name}": ${connections.connectErrors[c.id]}`);
     })().finally(() => opening.delete(c.id));
     opening.set(c.id, attempt);
   }
@@ -73,7 +79,7 @@ const READ = 'terminal:read';
 
 /** Runs SQL that must only read. The database itself refuses writes, for functions that change data. */
 export async function read(c: SavedConnection, sql: string, call: Call, opts: { schema?: string; limit?: number; offset?: number; mode?: string } = {}): Promise<ResultSet[]> {
-  const wrap: [string[], string[]] = c.driver === 'postgres' ? [['BEGIN READ ONLY'], ['ROLLBACK']] : c.driver === 'mysql' ? [['START TRANSACTION READ ONLY'], ['ROLLBACK']] : [[], []];
+  const wrap: [string[], string[]] = traits(c.driver).readOnly;
   // A session of its own: two reads at once would mix their transactions.
   const session = `${READ}:${crypto.randomUUID()}`;
   call.onCancel(() => void rpc('cancel', { id: c.id, session }).catch(() => {}));
@@ -125,23 +131,23 @@ export async function object(c: SavedConnection, schema: string, name: string): 
 
 /** After a change: the tree, and the tabs that show these tables. */
 export function refresh(c: SavedConnection, schema: string, names: string[] = [], gone = false) {
-  void app.loadObjects(c.id, schema, true);
-  for (const n of names) delete app.tableCache[`${c.id}|${schema}|${n}`];
-  for (const t of [...app.tabs]) {
+  void catalog.loadObjects(c.id, schema, true);
+  for (const n of names) delete catalog.tableCache[`${c.id}|${schema}|${n}`];
+  for (const t of [...workspace.tabs]) {
     if (t.kind !== 'table' || t.connId !== c.id || t.schema !== schema || !names.includes(t.name)) continue;
-    if (gone) app.closeTab(t.id);
+    if (gone) workspace.closeTab(t.id);
     else reloadTab(t);
   }
 }
 
 /** What the person is editing stays on the screen. */
 function reloadTab(t: TableTab) {
-  if (!editCount(t.edits)) void app.refreshTable(t);
+  if (!editCount(t.edits)) void loader.refreshTable(t);
 }
 
 /** After free SQL: every open table of the connection, because triggers and cascades reach tables the SQL doesn't name. */
 export function refreshTables(c: SavedConnection) {
-  for (const t of app.tabs) if (t.kind === 'table' && t.connId === c.id) reloadTab(t);
+  for (const t of workspace.tabs) if (t.kind === 'table' && t.connId === c.id) reloadTab(t);
 }
 
 /** Replacing a file asks first. */
@@ -154,7 +160,7 @@ export { hideText };
 
 /** Confirms a change; in production, what reaches a whole table also asks for its name to be typed. */
 export async function confirmChange(c: SavedConnection, title: string, items: string[], yes: string, sql: string, call: Call): Promise<void> {
-  const input = app.isProduction(c.id) ? app.typeToConfirm(c.id, await rpc('wipes', { sql, dialect: c.driver })) : undefined;
+  const input = connections.isProduction(c.id) ? ui.typeToConfirm(c.id, await rpc('wipes', { sql, dialect: c.driver })) : undefined;
   if (!input) return call.confirm(title, items, yes);
   const typed = await call.ask(title, items, yes, [{ key: 'name', label: input.label, match: input.match }]);
   if (typed.name?.trim() !== input.match) throw new Error(DECLINED);

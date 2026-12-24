@@ -1,6 +1,8 @@
 <script lang="ts">
   import { locale, tr } from '../../lib/i18n';
-  import { app, ROW_HEIGHT, type Settings } from '../../state/app.svelte';
+  import { ROW_HEIGHT, prefs } from '../../state/prefs.svelte';
+  import type { Settings } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
   import { allThemes, swatch, applyTheme, themeById } from '../../lib/themes.svelte';
   import ExtensionsPane from './ExtensionsPane.svelte';
   import ShortcutsPane from './ShortcutsPane.svelte';
@@ -16,14 +18,14 @@
   // Pointing at a theme shows it on the whole app; leaving puts the chosen one back.
   let preview = $state<string | null>(null);
   $effect(() => {
-    applyTheme(preview ?? app.settings.theme, systemDark());
+    applyTheme(preview ?? prefs.settings.theme, systemDark());
   });
 
   const options = $derived([{ id: 'auto', name: tr('Automático', 'Automatic'), note: tr('Noite ou Dia, como o sistema', 'Night or Day, like the system') }, ...allThemes()]);
 
   function pick(id: string) {
     preview = null;
-    app.setSettings({ theme: id });
+    prefs.setSettings({ theme: id });
   }
 
   const density: { id: Settings['density']; label: string }[] = [
@@ -39,13 +41,13 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (app.dialog = null)} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (ui.dialog = null)} />
 
-<div class="modal-backdrop" role="presentation" onclick={() => (app.dialog = null)}></div>
+<div class="modal-backdrop" role="presentation" onclick={() => (ui.dialog = null)}></div>
 <div class="modal settings" role="dialog" aria-modal="true" aria-labelledby="settitle" style:--w="720px">
   <header>
     <h2 id="settitle"><Icon name="gear" size={17} />{tr('Aparência e preferências', 'Appearance and preferences')}</h2>
-    <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={() => (app.dialog = null)}><Icon name="close" size={14} /></button>
+    <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={() => (ui.dialog = null)}><Icon name="close" size={14} /></button>
   </header>
 
   <div class="panes" role="tablist">
@@ -62,9 +64,9 @@
           {@const s = sw(t.id)}
           <button
             class="theme"
-            class:on={app.settings.theme === t.id}
+            class:on={prefs.settings.theme === t.id}
             role="radio"
-            aria-checked={app.settings.theme === t.id}
+            aria-checked={prefs.settings.theme === t.id}
             onclick={() => pick(t.id)}
             onpointerenter={() => (preview = t.id)}
             onfocus={() => (preview = t.id)}
@@ -85,7 +87,7 @@
                 <span class="half light"></span>
               </span>
             {/if}
-            <span class="name">{t.name}{#if app.settings.theme === t.id}<Icon name="check" size={13} />{/if}</span>
+            <span class="name">{t.name}{#if prefs.settings.theme === t.id}<Icon name="check" size={13} />{/if}</span>
             <span class="note">{t.note}</span>
           </button>
         {/each}
@@ -96,14 +98,14 @@
       <div>
         <h3>{tr('Texto', 'Text')}</h3>
         <label class="range">
-          <span>{tr('Editor SQL', 'SQL editor')} <b>{app.settings.editorFont}px</b></span>
-          <input type="range" min="11" max="20" step="0.5" value={app.settings.editorFont} oninput={(e) => app.setSettings({ editorFont: Number((e.target as HTMLInputElement).value) })} />
+          <span>{tr('Editor SQL', 'SQL editor')} <b>{prefs.settings.editorFont}px</b></span>
+          <input type="range" min="11" max="20" step="0.5" value={prefs.settings.editorFont} oninput={(e) => prefs.setSettings({ editorFont: Number((e.target as HTMLInputElement).value) })} />
         </label>
         <label class="range">
-          <span>{tr('Grade de resultados', 'Results grid')} <b>{app.settings.gridFont}px</b></span>
-          <input type="range" min="10.5" max="17" step="0.5" value={app.settings.gridFont} oninput={(e) => app.setSettings({ gridFont: Number((e.target as HTMLInputElement).value) })} />
+          <span>{tr('Grade de resultados', 'Results grid')} <b>{prefs.settings.gridFont}px</b></span>
+          <input type="range" min="10.5" max="17" step="0.5" value={prefs.settings.gridFont} oninput={(e) => prefs.setSettings({ gridFont: Number((e.target as HTMLInputElement).value) })} />
         </label>
-        <div class="sample" style:font-size="{app.settings.gridFont}px" style:--rh="{ROW_HEIGHT[app.settings.density]}px">
+        <div class="sample" style:font-size="{prefs.settings.gridFont}px" style:--rh="{ROW_HEIGHT[prefs.settings.density]}px">
           <span>id</span><span>{tr('nome', 'name')}</span><span class="n">total</span>
           <span>1</span><span>Ana Souza</span><span class="n">1.250,00</span>
           <span>2</span><span>Bruno Lima</span><span class="n">98,40</span>
@@ -113,19 +115,19 @@
         <h3>{tr('Grade', 'Grid')}</h3>
         <div class="seg" role="radiogroup" aria-label={tr('Altura das linhas', 'Row height')}>
           {#each density as o (o.id)}
-            <button role="radio" aria-checked={app.settings.density === o.id} class:on={app.settings.density === o.id} onclick={() => app.setSettings({ density: o.id })}>{o.label}</button>
+            <button role="radio" aria-checked={prefs.settings.density === o.id} class:on={prefs.settings.density === o.id} onclick={() => prefs.setSettings({ density: o.id })}>{o.label}</button>
           {/each}
         </div>
         <label class="field">
           <span>{tr('Linhas por consulta', 'Rows per query')}</span>
-          <select class="input" value={app.settings.rowLimit} onchange={(e) => app.setSettings({ rowLimit: Number((e.target as HTMLSelectElement).value) })}>
+          <select class="input" value={prefs.settings.rowLimit} onchange={(e) => prefs.setSettings({ rowLimit: Number((e.target as HTMLSelectElement).value) })}>
             {#each limits as n (n)}<option value={n}>{n.toLocaleString(locale)}</option>{/each}
           </select>
           <small>{tr('O resto chega ao rolar ou em “Carregar mais”.', 'The rest arrives as you scroll or with “Load more”.')}</small>
         </label>
         <h3 class="gap">{tr('Transações', 'Transactions')}</h3>
         <label class="check">
-          <input type="checkbox" checked={app.settings.manualCommit} onchange={(e) => app.setSettings({ manualCommit: (e.target as HTMLInputElement).checked })} />
+          <input type="checkbox" checked={prefs.settings.manualCommit} onchange={(e) => prefs.setSettings({ manualCommit: (e.target as HTMLInputElement).checked })} />
           <span>{tr('Novos editores começam no modo manual', 'New editors start in manual mode')}<small>{tr('As alterações esperam Confirmar ou Desfazer. Não vale para o ClickHouse.', "Changes wait for Commit or Roll back. Doesn't apply to ClickHouse.")}</small></span>
         </label>
       </div>

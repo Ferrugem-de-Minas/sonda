@@ -2,13 +2,13 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { ReportQuery } from '../../state/reports.svelte';
 
 vi.mock('../../api', () => ({ rpc: vi.fn(async (m: string, a: { sql: string }) => (m === 'onlyReads' ? /^\s*(--[^\n]*\n\s*)*select/i.test(a.sql) : [])), isDemo: true, isTauri: false }));
-vi.mock('../../state/app.svelte', () => ({ app: { conn: () => ({ driver: 'postgres' }) } }));
+vi.mock('../../state/connections.svelte', () => ({ connections: { get: () => ({ driver: 'postgres' }) } }));
 
 const kept: Record<string, string> = {};
 vi.stubGlobal('localStorage', { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => (kept[k] = v) });
 const { nameOf, reports } = await import('../../state/reports.svelte');
 const { describe: tell, titleOf, unique } = await import('./given');
-const { readDraft, writeDraft } = await import('./page');
+const { readDraft, writeDraft } = await import('../../lib/reportPage');
 
 const html = '<style>p{color:red}</style><p id="a"></p><script>document.getElementById("a").textContent = sonda.data.vendas.length</script>';
 const mine: ReportQuery[] = [{ name: 'vendas', title: 'Vendas por mês', connId: 'c1', schema: 'public', sql: 'SELECT 1 AS total' }, { name: 'metas', title: 'Metas', connId: 'c2', schema: null, sql: 'SELECT 2 AS meta' }];

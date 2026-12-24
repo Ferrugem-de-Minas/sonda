@@ -1,18 +1,19 @@
 <script lang="ts">
+  import { traits } from '../../lib/traits';
   import { tr } from '../../lib/i18n';
   import type { JoinedConnection } from '../../api/generated/JoinedConnection';
-  import { badge, databaseLabel } from '../../lib/dialects.svelte';
-  import { app } from '../../state/app.svelte';
+  import { badge, databaseLabel, isJoined } from '../../lib/dialects.svelte';
+  import { connections } from '../../state/connections.svelte';
   import Icon from '../../components/Icon.svelte';
   import { aliasFor, FORBIDDEN } from './alias';
   import { colorOf } from './databases';
 
   let { sources = $bindable(), self }: { sources: JoinedConnection[] | undefined; self: string } = $props();
   const list = $derived(sources ?? []);
-  const free = $derived(app.connections.filter((c) => c.id !== self && c.jdbc?.driver !== 'trevo' && !list.some((s) => s.connectionId === c.id)));
+  const free = $derived(connections.all.filter((c) => c.id !== self && !isJoined(c) && !list.some((s) => s.connectionId === c.id)));
 
   function add(id: string) {
-    const c = app.conn(id);
+    const c = connections.get(id);
     if (c) sources = [...list, { alias: aliasFor(c.name, list.map((s) => s.alias)), connectionId: id, writable: false }];
   }
   const problem = (s: JoinedConnection) =>
@@ -22,8 +23,9 @@
         ? tr('Este apelido já está em uso.', 'This alias is already in use.')
         : '';
   const place = (id: string) => {
-    const c = app.conn(id);
-    return c?.driver === 'postgres' ? '.public' : c?.driver === 'sqlserver' ? '.dbo' : '';
+    const c = connections.get(id);
+    const main = traits(c?.driver).mainSchema;
+    return main && !traits(c?.driver).file ? `.${main}` : '';
   };
   const example = $derived(
     list.length > 1
@@ -35,7 +37,7 @@
 <div class="join">
   <p>{tr('Escolha as conexões. Cada uma vira um nome que você usa no FROM, e o Trevo cruza os dados na sua máquina, sem copiar nada para os bancos.', 'Choose the connections. Each becomes a name to use in FROM, and Trevo combines the data on your computer, copying nothing into the databases.')}</p>
   {#each list as s, i (s.connectionId)}
-    {@const c = app.conn(s.connectionId)}
+    {@const c = connections.get(s.connectionId)}
     <div class="src">
       <span class="tile" style:--c={c ? colorOf(c.jdbc?.driver, c.driver) : '#8691bd'} aria-hidden="true">{c ? badge(c) : '?'}</span>
       <span class="who">{c?.name ?? tr('Conexão excluída', 'Deleted connection')}<small>{c ? databaseLabel(c) : ''}{#if c && !c.hasPassword && !c.noPassword && c.user} · {tr('a senha não está salva', 'the password is not saved')}{/if}</small></span>
