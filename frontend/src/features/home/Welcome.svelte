@@ -5,6 +5,7 @@
   import { colorOf } from '../connections/databases';
   import { environmentOf } from '../connections/environments';
   import { dashboards } from '../../state/dashboards.svelte';
+  import QueryTogether from './QueryTogether.svelte';
   import Keys from '../../components/Keys.svelte';
   import Icon from '../../components/Icon.svelte';
 
@@ -59,6 +60,7 @@
         {/each}
       </div>
     </section>
+    <QueryTogether {recent} />
     {#if dashboards.list.filter((x) => app.showsDashboard(x)).length}
       <section>
         <h2>{tr('Painéis', 'Dashboards')}</h2>

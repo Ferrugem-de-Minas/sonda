@@ -20,8 +20,8 @@ The interface follows the system language: Portuguese or English.
 - **Joins between databases.** "Join different databases" turns connections you already have into one: a table of
   PostgreSQL, another of Oracle and a folder of CSV files in the same SELECT. It uses
   [Trevo](https://github.com/Ferrugem-de-Minas/trevo), our federated driver, which
-  comes with Sonda; the data is crossed on your computer. Ctrl+click the connections in the tree and choose
-  **Query together**.
+  comes with Sonda; the data is crossed on your computer. Pick the databases on the home screen, or
+  Ctrl+click them in the tree, and choose **Query together**.
 - **Any JDBC driver.** Give the `.jar`, the Maven coordinates or an address, and Sonda finds the driver class.
 - **Coming from DBeaver?** Sonda reads your connections, folders and saved passwords from it, on your computer.
 - **Production is protected.** Mark a connection as production and every change shows its SQL and asks first. What reaches a whole table (`DROP`, `TRUNCATE`, `DELETE` or `UPDATE` without `WHERE`) also asks you to type its name.
