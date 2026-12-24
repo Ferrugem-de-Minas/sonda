@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
 import { qualified } from '../lib/dialects.svelte';
-import { app } from '../state/app.svelte';
+import { app, editCount, type TableTab } from '../state/app.svelte';
 import type { Cell, ColumnInfo, DbError, ObjectInfo, ResultSet, SavedConnection } from '../api/types';
 import { DECLINED, find, hide, HIDDEN, hideText, type Args, type Call } from './bridge';
 
@@ -130,9 +130,18 @@ export function refresh(c: SavedConnection, schema: string, names: string[] = []
   for (const t of [...app.tabs]) {
     if (t.kind !== 'table' || t.connId !== c.id || t.schema !== schema || !names.includes(t.name)) continue;
     if (gone) app.closeTab(t.id);
-    // What the person is editing stays on the screen.
-    else if (!Object.keys(t.edits.changed).length && !t.edits.deleted.length && !t.edits.added.length) void app.refreshTable(t);
+    else reloadTab(t);
   }
+}
+
+/** What the person is editing stays on the screen. */
+function reloadTab(t: TableTab) {
+  if (!editCount(t.edits)) void app.refreshTable(t);
+}
+
+/** After free SQL: every open table of the connection, because triggers and cascades reach tables the SQL doesn't name. */
+export function refreshTables(c: SavedConnection) {
+  for (const t of app.tabs) if (t.kind === 'table' && t.connId === c.id) reloadTab(t);
 }
 
 /** Replacing a file asks first. */
