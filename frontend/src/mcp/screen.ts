@@ -39,7 +39,7 @@ const tabOf = (wanted?: string): Tab => {
 };
 const tabLine = (t: Tab) => `${t.id} ${t.kind} "${t.title}"${t.connId ? ` (${app.conn(t.connId)?.name})` : ''}${t.id === app.activeTabId ? ' [on screen]' : ''}${t.kind === 'sql' && t.inTransaction ? ' [open transaction]' : ''}${t.kind === 'sql' && t.running ? ' [running]' : ''}`;
 
-const ADMIN: Record<string, AdminView> = { dashboard: 'painel', sessions: 'sessoes', locks: 'travas', users: 'usuarios', storage: 'espaco', backup: 'backup' };
+const ADMIN: Record<string, AdminView> = { dashboard: 'painel', sessions: 'sessoes', locks: 'travas', heavy_queries: 'consultas', users: 'usuarios', storage: 'espaco', backup: 'backup' };
 
 export const screen: Record<string, Handler> = {
   view_assistant: async (a) => {

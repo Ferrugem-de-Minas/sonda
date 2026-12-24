@@ -5,6 +5,8 @@
   import type { ServerStats } from '../../api/generated/ServerStats';
   import type { Metric } from '../../api/generated/Metric';
   import Icon from '../../components/Icon.svelte';
+  import AdminCharts from './AdminCharts.svelte';
+  import { engineOf, hasCharts } from './serverSql';
 
   let { tab }: { tab: SessionsTab } = $props();
 
@@ -232,6 +234,8 @@
         </section>
       {/if}
     </div>
+
+    {#if hasCharts(engineOf(app.conn(tab.connId)))}<AdminCharts {tab} />{/if}
 
     {#if stats.notes.length}
       <ul class="notes">

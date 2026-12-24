@@ -3,6 +3,7 @@ services:
   postgres:
     image: postgres:16-alpine
     environment: { POSTGRES_PASSWORD: sonda, POSTGRES_USER: sonda, POSTGRES_DB: loja }
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
     ports: ["55432:5432"]
     volumes: ["./fixtures/postgres.sql:/docker-entrypoint-initdb.d/01.sql:ro", "./tls/postgres.sh:/docker-entrypoint-initdb.d/00-tls.sh:ro", "./tls/out:/tls:ro"]
     healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "sonda", "-d", "loja"], interval: 2s, retries: 60 }

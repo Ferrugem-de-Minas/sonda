@@ -866,10 +866,13 @@ fn screen_sql(list: &str, engine: &str) -> Option<String> {
 
 /// The panel, the sessions, the locks and the accounts of a server.
 async fn administration(db: &Db, engine: &str, table: &str, settings: bool) {
-    for list in ["SESSIONS", "WAITS", "HELD"] {
+    for list in ["SESSIONS", "WAITS", "HELD", "HEAVY"] {
         if let Some(sql) = screen_sql(list, engine) {
             db.rows(&sql).await;
         }
+    }
+    if let Some(sql) = screen_sql("HEAVY", &format!("{engine}_store")) {
+        db.rows(&sql).await;
     }
     let st = db.call("serverStats", json!({})).await;
     assert_eq!(st["notes"], json!([]), "{engine}");

@@ -124,7 +124,7 @@ export interface TableTab {
 }
 
 /** The sections of the administration tab. */
-export type AdminView = 'painel' | 'sessoes' | 'travas' | 'usuarios' | 'espaco' | 'backup';
+export type AdminView = 'painel' | 'sessoes' | 'travas' | 'consultas' | 'usuarios' | 'espaco' | 'backup';
 
 /** Administration of one connection: panel, sessions, locks, users and backup. */
 export interface SessionsTab {

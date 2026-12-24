@@ -1,6 +1,7 @@
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { canCancelQuery, canEndSession, endSessionSql, engineOf, hasAccounts, hasLocks, HELD, onlyRunning, SESSIONS, WAITS } from '../features/admin/serverSql';
+import { canCancelQuery, canEndSession, endSessionSql, engineOf, hasAccounts, hasCharts, hasHeavy, hasLocks, HELD, onlyRunning, SESSIONS, WAITS } from '../features/admin/serverSql';
+import { chartPoints, chartSql, readCharts, readHeavy, type HeavySort } from '../features/admin/heavy';
 import type { UserChange } from '../api/generated/UserChange';
 import type { Cell, SavedConnection } from '../api/types';
 import { find, hideText, show, type Handler } from './bridge';
@@ -28,10 +29,18 @@ export const admin: Record<string, Handler> = {
   view_server: async (a, call) => {
     const c = await open(a.connection, call);
     const s = await rpc('serverStats', { id: c.id });
+    let history: string[] | undefined;
+    if (a.history_minutes) {
+      if (!hasCharts(engineOf(c))) throw new Error('only ClickHouse keeps its metrics over time');
+      const line = (v: number[]) => (v.length ? `last ${+v[v.length - 1].toFixed(2)}, average ${+(v.reduce((x, y) => x + y, 0) / v.length).toFixed(2)}, max ${+v.reduce((x, y) => Math.max(x, y), -Infinity).toFixed(2)}` : 'no data');
+      history = [];
+      for (const m of await readCharts((sql) => readOne(c, sql, call, { limit: 200 })))
+        history.push(...(await readOne(c, chartSql(m, a.history_minutes * 60), call, { limit: 5000 }).then((rs) => chartPoints(rs).series.map((s, _, all) => `${m.title}${all.length > 1 ? ` (${s.name})` : ''}: ${line(s.values)}`), (e) => [`${m.title}: ${message(e)}`])));
+    }
     const settings = a.settings ? s.settings.filter(([k]) => k.toLowerCase().includes(a.settings.toLowerCase())) : [];
     return show({
       version: s.version, uptime_seconds: s.uptimeSecs, max_connections: s.maxConnections, metrics: Object.fromEntries(s.metrics.map((m) => [m.key, `${m.value} ${m.unit}`])),
-      sizes: s.sizes.map((x) => `${x.name}: ${x.bytes} bytes`), settings: settings.map(([k, v]) => `${k} = ${v}`), notes: s.notes,
+      sizes: s.sizes.map((x) => `${x.name}: ${x.bytes} bytes`), settings: settings.map(([k, v]) => `${k} = ${v}`), notes: s.notes, history,
     });
   },
 
@@ -51,6 +60,30 @@ export const admin: Record<string, Handler> = {
     const waits = WAITS[engine] ? records(await readOne(c, WAITS[engine], call, { limit: 2000 })) : [];
     const held = !HELD[engine] ? 'not available in this database' : await readOne(c, HELD[engine], call, { limit: 500 }).then((r) => table(records(r)), (e) => `couldn't be read: ${message(e)}`);
     return `who waits for whom:\n${table(waits)}\n\nlocks held:\n${held}`;
+  },
+
+  list_heavy_queries: async (a, call) => {
+    const c = await open(a.connection, call);
+    notSqlite(c);
+    const engine = engineOf(c);
+    if (!hasHeavy(engine)) throw new Error('Sonda does not know how to list the heavy queries of this database; use run_sql');
+    const sort = ({ total: 'total_ms', average: 'media_ms', calls: 'vezes', read: 'lidas' } as Record<string, HeavySort>)[a.sort ?? 'total'];
+    const h = await readHeavy((sql) => readOne(c, sql, call, { limit: 200 }), engine, sort, a.hours ?? 24);
+    if (h.kind === 'off') {
+      const why = {
+        create: 'the pg_stat_statements extension is loaded, but was not created in this database. Run:',
+        config: 'PostgreSQL only counts queries with pg_stat_statements in shared_preload_libraries, and the server restarted. Add it, keeping the libraries already there:',
+        missing: 'pg_stat_statements is not installed on the server (package postgresql-contrib).',
+        performance_schema: 'performance_schema is off. Turn it on in the configuration file and restart the server:',
+        log: 'system.query_log does not exist: the server has the log turned off, or has not written it yet.',
+      }[h.why];
+      return [`not available: ${why}`, h.sql, ...(h.after ? [`after the restart: ${h.after}`] : [])].filter(Boolean).join('\n');
+    }
+    const rows = h.queries.slice(0, a.limit ?? 20).map((q): Record<string, Cell> => ({
+      total_ms: +q.totalMs.toFixed(1), average_ms: +q.meanMs.toFixed(2), max_ms: q.maxMs == null ? null : +q.maxMs.toFixed(1), calls: q.calls, rows: q.rows, read: q.read, errors: q.errors,
+      no_index: q.noIndex, user: q.user, database: q.database, last: q.last, query: q.text.replace(/\s+/g, ' ').slice(0, 1500),
+    }));
+    return `${h.byPeriod ? `last ${a.hours ?? 24} hours` : 'since the statistics were last reset, or the query left the memory of the server'}:\n${table(rows)}`;
   },
 
   end_session: async (a, call) => {

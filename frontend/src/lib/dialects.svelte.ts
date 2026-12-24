@@ -91,7 +91,8 @@ export function selectFirst(columns: string, from: string, n: number, dialect: s
 export function explainSql(dialect: string, body: string, analyze: boolean): string {
   switch (dialect) {
     case 'postgres':
-      return `EXPLAIN (${analyze ? 'ANALYZE, BUFFERS, ' : ''}FORMAT JSON) ${body}`;
+      // With $1 in the place of values, PostgreSQL 16 and newer can still show the plan.
+      return `EXPLAIN (${analyze ? 'ANALYZE, BUFFERS, ' : /\$\d/.test(body.replace(/'(?:[^']|'')*'/g, '')) ? 'GENERIC_PLAN, ' : ''}FORMAT JSON) ${body}`;
     case 'mysql':
       return `EXPLAIN ${analyze ? 'ANALYZE' : 'FORMAT=TREE'} ${body}`;
     case 'sqlite':
