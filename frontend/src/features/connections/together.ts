@@ -2,15 +2,29 @@ import { tr } from '../../lib/i18n';
 import { placeParts, qualified, quoteIdent } from '../../lib/dialects.svelte';
 import { app } from '../../state/app.svelte';
 import type { JoinedConnection } from '../../api/generated/JoinedConnection';
-import type { SavedConnection } from '../../api/types';
+import type { ConnectionConfig, SavedConnection } from '../../api/types';
+import { drivers } from '../../state/drivers.svelte';
 import { aliasFor } from './alias';
 
 export const isJoined = (c: SavedConnection | null | undefined) => c?.jdbc?.driver === 'trevo';
 
-/** The saved connection that already joins all of these. */
-export const joinOf = (list: SavedConnection[]) => app.connections.find((c) => isJoined(c) && list.every((s) => c.jdbc?.sources?.some((x) => x.connectionId === s.id)));
+/** The saved connection that already joins these, and only these. */
+export const joinOf = (list: SavedConnection[]) => app.connections.find((c) => isJoined(c) && c.jdbc?.sources?.length === list.length && list.every((s) => c.jdbc?.sources?.some((x) => x.connectionId === s.id)));
 
-/** An editor where these databases can be used in the same query, or the dialog that creates its connection. */
+/** `A + B + C`, and with more than that `A + B + 3`. */
+const nameOf = (list: SavedConnection[]) => (list.length > 3 ? [...list.slice(0, 2).map((c) => c.name), list.length - 2] : list.map((c) => c.name)).join(' + ');
+
+/** The names these connections would have in the SQL, in order. */
+export function aliasesOf(list: SavedConnection[]) {
+  const out: string[] = [];
+  for (const c of list) out.push(aliasFor(c.name, out));
+  return out;
+}
+
+/**
+ * An editor where these databases can be used in the same query. The first time it creates the connection that
+ * joins them, which only reads; if that fails, its dialog opens filled in, to be corrected.
+ */
 export async function queryTogether(list: SavedConnection[]) {
   const joined = joinOf(list);
   if (joined) {
@@ -18,10 +32,32 @@ export async function queryTogether(list: SavedConnection[]) {
     if (await app.ensureConnected(joined.id)) app.newSqlTab(joined.id);
     return;
   }
-  const sources: JoinedConnection[] = [];
-  for (const c of list) sources.push({ alias: aliasFor(c.name, sources.map((s) => s.alias)), connectionId: c.id, writable: false });
-  const environment = list.some((c) => c.environment === 'production') ? ('production' as const) : undefined;
-  app.dialog = { kind: 'connection', config: { name: list.map((c) => c.name).join(' + '), driver: 'ansi', environment, jdbc: { driver: 'trevo', url: null, properties: {}, sources } } };
+  // A password that isn't saved is asked once, by its own connection.
+  const locked = list.find((c) => app.needsPassword(c.id) && !app.servers[c.id]);
+  if (locked) {
+    app.notify(tr(`Entre em ${locked.name} e escolha de novo “Consultar juntos”.`, `Sign in to ${locked.name} and choose “Query together” again.`), 'info');
+    app.dialog = { kind: 'password', connId: locked.id };
+    return;
+  }
+  const aliases = aliasesOf(list);
+  const sources: JoinedConnection[] = list.map((c, i) => ({ alias: aliases[i], connectionId: c.id, writable: false }));
+  const environment = list.some((c) => c.environment === 'production') ? ('production' as const) : (list[0].environment ?? 'none');
+  const project = list.every((c) => c.project === list[0].project) ? (list[0].project ?? '') : '';
+  const config: Partial<ConnectionConfig> = { name: nameOf(list), driver: 'ansi', environment, project, noPassword: true, jdbc: { driver: 'trevo', url: null, properties: {}, sources } };
+  let made: SavedConnection | null = null;
+  try {
+    if (!drivers.list.length) await drivers.load();
+    await drivers.following('trevo', async () => {});
+    made = await app.saveConnection({ id: '', host: '', port: 0, user: '', password: null, database: '', file: null, savePassword: true, readOnly: false, ssh: null, folder: '', ...config } as ConnectionConfig);
+    if (await app.connect(made.id)) {
+      app.newSqlTab(made.id);
+      return;
+    }
+  } catch (e) {
+    app.notify(String((e as Error).message ?? e), 'error');
+  }
+  if (made) await app.deleteConnection(made.id).catch(() => {});
+  app.dialog = { kind: 'connection', config };
 }
 
 /** The schema of a joined database that its short name, `alias.table`, reaches. */
