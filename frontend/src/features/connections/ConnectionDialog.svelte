@@ -376,7 +376,9 @@
       if (connect) await drivers.following(jdbc?.driver, async () => {});
       const saved = await app.saveConnection(payload());
       app.dialog = null;
-      if (connect) await app.connect(saved.id, (!form.noPassword && form.password) || undefined);
+      const live = connect && (await app.connect(saved.id, (!form.noPassword && form.password) || undefined));
+      // Joined databases are for queries: the editor is what comes next.
+      if (live && joined && !editing) app.newSqlTab(saved.id);
     } catch (e) {
       test = { ok: false, text: String((e as Error).message ?? e) };
     } finally {

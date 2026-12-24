@@ -14,12 +14,16 @@
   import { keysOf } from '../../lib/shortcuts';
   import { rpc, isDemo } from '../../api';
   import { blankCommands, commands } from '../../lib/script';
+  import { joinSpot, type JoinHint } from './joins';
   import type { Dialect, Statement } from '../../api/types';
 
   let {
     value,
     dialect,
     completion = {},
+    joined = null,
+    hints = null,
+    onDropTable = undefined,
     defaultSchema = undefined,
     error = null,
     onChange,
@@ -30,6 +34,12 @@
     value: string;
     dialect: Dialect;
     completion?: Record<string, string[]>;
+    /** The tables of databases joined together, by how they are written: `alias.table`. */
+    joined?: { name: string; where: string; table: string; columns: string[]; short: boolean }[] | null;
+    /** Conditions for the JOIN being written. */
+    hints?: ((sql: string) => Promise<JoinHint[]>) | null;
+    /** The text for the table dropped here; null when it doesn't fit. */
+    onDropTable?: () => string | null;
     defaultSchema?: string;
     error?: { from: number; to: number } | null;
     onChange: (v: string) => void;
@@ -61,6 +71,26 @@
     const before = ctx.state.sliceDoc(Math.max(0, w.from - 200), w.from);
     if (!/(^|;)\s*$/.test(before)) return null;
     return { from: w.from, options: [...SNIPPETS, ...extensions.snippets.map((s) => snippetCompletion(s.body, { label: s.prefix, detail: s.label, type: 'text', boost: -1 }))], validFor: /^\w*$/ };
+  }
+
+  /** After FROM and JOIN, a table of any of the joined databases, without knowing which one it is in. */
+  function joinedSource(ctx: CompletionContext) {
+    if (!joined?.length) return null;
+    const w = ctx.matchBefore(/\b(?:from|join|into|update)\s+(\w*)$/i);
+    if (!w) return null;
+    const typed = /\w*$/.exec(w.text)![0];
+    return { from: ctx.pos - typed.length, options: joined.filter((t) => t.short).map((t) => ({ label: t.table, displayLabel: t.name, detail: t.where, type: 'class', apply: t.name, boost: 2 })), validFor: /^\w*$/ };
+  }
+  async function hintSource(ctx: CompletionContext) {
+    const spot = hints && joinSpot(ctx.state.sliceDoc(Math.max(0, ctx.pos - 20000), ctx.pos));
+    if (!hints || !spot) return null;
+    const list = await hints(spot.sql);
+    if (!list.length || ctx.aborted) return null;
+    return {
+      from: ctx.pos - spot.typed.length,
+      options: list.map((h, i) => ({ label: spot.on ? h.text : `ON ${h.text}`, detail: h.sure ? tr('chave do banco', 'key of the database') : tr('pelo nome da coluna', 'by the column name'), type: 'property', boost: 99 - i })),
+      validFor: /^[\w.]*$/,
+    };
   }
 
   let host: HTMLDivElement;
@@ -151,7 +181,8 @@
     const n = nameAt(v.state, pos);
     if (!n) return null;
     const wanted = n.names[n.names.length - 1].toLowerCase();
-    const table = Object.keys(completion).find((k) => k.toLowerCase() === wanted);
+    const other = joined?.find((t) => t.table.toLowerCase() === wanted && (n.names.length < 2 || t.name.replace(/"/g, '').toLowerCase() === n.names.join('.').toLowerCase()));
+    const table = other?.name ?? (joined ? undefined : Object.keys(completion).find((k) => k.toLowerCase() === wanted));
     if (!table) return null;
     return {
       pos: n.from,
@@ -163,7 +194,7 @@
         const title = document.createElement('b');
         title.textContent = table;
         const cols = document.createElement('div');
-        const list = completion[table];
+        const list = other?.columns ?? completion[table];
         cols.textContent = list.slice(0, 40).join(', ') + (list.length > 40 ? ` … +${list.length - 40}` : '');
         const how = document.createElement('small');
         how.textContent = tr('Ctrl+clique abre', 'Ctrl+click opens it');
@@ -303,6 +334,7 @@
     '.cm-tooltip-autocomplete > ul': { fontFamily: 'var(--mono)', fontSize: '12.5px', maxHeight: '260px' },
     '.cm-tooltip-autocomplete > ul > li': { padding: '3px 10px !important' },
     '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--accent)', color: 'var(--accent-ink)' },
+    '.cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionDetail': { color: 'inherit', opacity: '0.85' },
     '.cm-completionDetail': { color: 'var(--muted)', fontStyle: 'normal', marginLeft: '8px' },
     '.cm-foldGutter .cm-gutterElement': { color: 'var(--faint)', cursor: 'pointer', width: '14px', textAlign: 'center' },
     '.cm-foldPlaceholder': { backgroundColor: 'var(--accent-soft)', border: 'none', color: 'var(--muted)', padding: '0 6px' },
@@ -339,6 +371,16 @@
 
   function langExt() {
     const d = { mysql: MySQL, sqlite: SQLite, clickhouse: ClickHouse, postgres: PostgreSQL, oracle: PLSQL, sqlserver: MSSQL, ansi: StandardSQL, hive: Hive }[dialect];
+    if (joined) {
+      const plain = (s: string) => s.replace(/\./g, '\\.');
+      const schema: Record<string, any> = {};
+      for (const t of joined) {
+        let at = schema;
+        for (const p of t.name.split('.').slice(0, -1).map((x) => plain(x.replace(/^"|"$/g, '')))) at = at[p] ??= {};
+        at[plain(t.table)] = t.columns;
+      }
+      return sql({ dialect: d, schema, upperCaseKeywords: true });
+    }
     return sql({ dialect: d, schema: completion, defaultSchema, upperCaseKeywords: true });
   }
 
@@ -377,7 +419,7 @@
           highlightSelectionMatches(),
           syntaxHighlighting(highlight),
           lang.of(langExt()),
-          EditorState.languageData.of(() => [{ autocomplete: snippetSource }, { autocomplete: commandSource }]),
+          EditorState.languageData.of(() => [{ autocomplete: snippetSource }, { autocomplete: joinedSource }, { autocomplete: hintSource }, { autocomplete: commandSource }]),
           commandLines,
           statementsField,
           band,
@@ -386,6 +428,25 @@
           foldGutter({ openText: '⌄', closedText: '›' }),
           hover,
           EditorView.domEventHandlers({
+            dragover: (e) => {
+              if (!app.draggedTable) return false;
+              e.preventDefault();
+              return true;
+            },
+            drop: (e, v) => {
+              if (!app.draggedTable) return false;
+              e.preventDefault();
+              const text = onDropTable?.();
+              app.draggedTable = null;
+              if (!text) return true;
+              const at = v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? v.state.doc.length;
+              const before = v.state.sliceDoc(Math.max(0, at - 1), at);
+              const after = v.state.sliceDoc(at, at + 1);
+              const insert = (before && !/[\s(,.]/.test(before) ? ' ' : '') + text + (after && !/[\s),;.]/.test(after) ? ' ' : '');
+              v.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.drop' });
+              v.focus();
+              return true;
+            },
             mousedown: (e, v) => {
               if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return false;
               const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
@@ -425,6 +486,7 @@
 
   $effect(() => {
     void completion;
+    void joined;
     void dialect;
     void defaultSchema;
     view?.dispatch({ effects: lang.reconfigure(langExt()) });

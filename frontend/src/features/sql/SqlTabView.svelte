@@ -12,7 +12,10 @@
   import { commands } from '../../lib/script';
   import { withComputed } from '../../lib/formula';
   import { extensions } from '../../state/extensions.svelte';
-  import { canAnalyze, FORMATTER } from '../../lib/dialects.svelte';
+  import { canAnalyze, FORMATTER, quoteIdent } from '../../lib/dialects.svelte';
+  import { droppedName, isDefaultSchema, isJoined, nameIn } from '../connections/together';
+  import { linksOf } from '../table/relations';
+  import { comparedTables, joinHints, tablesOf, type JoinHint, type JoinKey, type TableRef } from './joins';
   import SqlEditor from './SqlEditor.svelte';
   import Grid from '../../components/Grid.svelte';
   import Keys from '../../components/Keys.svelte';
@@ -41,6 +44,87 @@
     const s = schemaName;
     if (s && app.servers[tab.connId] && !app.completion[`${tab.connId}|${s}`]) void app.loadCompletion(tab.connId, s);
   });
+
+  // Databases joined together: the names of all of them, the schemas with a short name first.
+  const places = $derived.by(() => {
+    if (!isJoined(conn)) return null;
+    const list = (app.schemas[tab.connId] ?? []).filter((s) => !s.system).map((s) => ({ name: s.name, short: isDefaultSchema(conn!, s.name) }));
+    return list.sort((a, b) => Number(b.short) - Number(a.short)).slice(0, 20);
+  });
+  const asked = new Set<string>();
+  $effect(() => {
+    if (!places || !app.servers[tab.connId]) return;
+    for (const p of places) {
+      const key = `${tab.connId}|${p.name}`;
+      if (app.completion[key] || asked.has(key)) continue;
+      asked.add(key);
+      void app.loadCompletion(tab.connId, p.name);
+    }
+  });
+  const joined = $derived(
+    places?.flatMap((p) =>
+      Object.entries(app.completion[`${tab.connId}|${p.name}`] ?? {}).flatMap(([table, columns]) => {
+        const row = { table, columns, where: p.name, schema: p.name };
+        const full = nameIn(conn!, p.name, table);
+        // `alias.schema.table` is offered too, for who writes it in full.
+        return p.short ? [{ ...row, name: full, short: true }, { ...row, name: `${p.name}.${table}`, short: false }] : [{ ...row, name: full, short: true }];
+      }),
+    ) ?? null,
+  );
+
+  /** The conditions for the JOIN being written, with the keys that the database has. */
+  const hints = (sql: string) => hintsFor(tablesOf(sql));
+  async function hintsFor(refs: TableRef[]): Promise<JoinHint[]> {
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    const schemas = new Set<string>();
+    const find = (names: string[]) => {
+      const table = names.at(-1)!;
+      const at = names.slice(0, -1).join('.');
+      if (joined) {
+        const t = joined.find((x) => same(x.name.replace(/"/g, ''), names.join('.')));
+        if (t) schemas.add(t.schema);
+        return t ? { id: `${t.schema}|${t.table}`, name: t.table, columns: t.columns } : null;
+      }
+      const place = at || schemaName;
+      const known = Object.entries(app.completion).find(([k]) => same(k, `${tab.connId}|${place}`));
+      const t = known && Object.entries(known[1]).find(([k]) => same(k, table));
+      const schema = known?.[0].slice(tab.connId.length + 1) ?? '';
+      if (t) schemas.add(schema);
+      return t ? { id: `${schema}|${t[0]}`, name: t[0], columns: t[1] } : null;
+    };
+    for (const r of refs) {
+      const at = r.names.slice(0, -1).join('.');
+      const s = at && !joined ? (app.schemas[tab.connId] ?? []).find((x) => same(x.name, at)) : undefined;
+      if (s && !app.completion[`${tab.connId}|${s.name}`]) await app.loadCompletion(tab.connId, s.name);
+      find(r.names);
+    }
+    // The names already help while the keys are read.
+    const keys: JoinKey[] = [];
+    const read = Promise.all(
+      [...schemas].map(async (s) => {
+        for (const v of app.virtualKeys) if (v.connId === tab.connId && v.schema === s) keys.push({ from: `${s}|${v.from}`, fromColumns: v.fromColumns, to: `${s}|${v.to}`, toColumns: v.toColumns });
+        for (const l of await linksOf(tab.connId, s).catch(() => [])) keys.push({ from: `${s}|${l.from}`, fromColumns: l.fromColumns, to: `${s}|${l.to}`, toColumns: l.toColumns });
+      }),
+    );
+    await Promise.race([read, new Promise((r) => setTimeout(r, 700))]);
+    return joinHints(refs, find, keys, (c) => quoteIdent(c, joined ? 'postgres' : dialect));
+  }
+
+  /** What to do about an ON that compares tables, said in an example that runs. */
+  async function onAdvice(sql: string): Promise<string> {
+    const refs = comparedTables(sql);
+    if (!refs) return '';
+    const example = (await hintsFor(refs))[0]?.text;
+    return tr('O ON compara colunas, não tabelas.', 'ON compares columns, not tables.') + (example ? tr(` Por exemplo: ON ${example}`, ` For example: ON ${example}`) : '');
+  }
+
+  function dropTable() {
+    const r = app.draggedTable && droppedName(app.draggedTable, tab.connId, schemaName);
+    if (!r) return null;
+    if ('text' in r) return r.text;
+    if (r.problem) app.notify(r.problem, 'info');
+    return null;
+  }
 
   // Running clock
   $effect(() => {
@@ -351,6 +435,9 @@
           value={tab.sql}
           {dialect}
           {completion}
+          {joined}
+          {hints}
+          onDropTable={dropTable}
           defaultSchema={schemaName}
           error={errorRange(rs)}
           onChange={(v) => {
@@ -420,6 +507,7 @@
           <div class="error">
             <div class="etitle"><Icon name="warn" size={16} />{rs.error.message}</div>
             {#if rs.error.detail}<p><b>{tr('Detalhe', 'Detail')}</b> {rs.error.detail}</p>{/if}
+            {#await onAdvice(rs.statement) then advice}{#if advice}<p><b>{tr('Dica', 'Hint')}</b> {advice}</p>{/if}{/await}
             {#if rs.error.hint}<p><b>{tr('Dica', 'Hint')}</b> {rs.error.hint}</p>{/if}
             <p class="emeta">{#if rs.error.code}{tr('Código', 'Code')} {rs.error.code} · {/if}{formatMs(rs.durationMs)}</p>
             <button class="btn sm explain" onclick={() => app.explainError(tab.connId, rs.statement, errorText(rs))}><Icon name="sparkle" size={13} />{tr('Explicar com a IA', 'Explain with AI')}</button>

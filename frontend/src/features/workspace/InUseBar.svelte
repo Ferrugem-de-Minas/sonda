@@ -3,10 +3,9 @@
   import { tr } from '../../lib/i18n';
   import { badge } from '../../lib/dialects.svelte';
   import { app } from '../../state/app.svelte';
-  import type { JoinedConnection } from '../../api/generated/JoinedConnection';
   import type { SavedConnection } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
-  import { aliasFor } from '../connections/alias';
+  import { isJoined, joinOf, queryTogether } from '../connections/together';
   import { colorOf } from '../connections/databases';
   import { environmentOf } from '../connections/environments';
 
@@ -25,20 +24,9 @@
   }
   const count = (id: string) => app.shownTabs.filter((t) => t.connId === id).length;
 
-  const single = $derived(list.filter((c) => c.jdbc?.driver !== 'trevo'));
+  const single = $derived(list.filter((c) => !isJoined(c)));
   /** A connection that already puts all of them together. */
-  const joined = $derived(app.connections.find((c) => c.jdbc?.driver === 'trevo' && single.every((s) => c.jdbc?.sources?.some((x) => x.connectionId === s.id))));
-  async function together() {
-    if (joined) {
-      app.activeConnId = joined.id;
-      if (await app.ensureConnected(joined.id)) app.newSqlTab(joined.id);
-      return;
-    }
-    const sources: JoinedConnection[] = [];
-    for (const c of single) sources.push({ alias: aliasFor(c.name, sources.map((s) => s.alias)), connectionId: c.id, writable: false });
-    const environment = single.some((c) => c.environment === 'production') ? ('production' as const) : undefined;
-    app.dialog = { kind: 'connection', config: { name: single.map((c) => c.name).join(' + '), driver: 'ansi', environment, jdbc: { driver: 'trevo', url: null, properties: {}, sources } } };
-  }
+  const joined = $derived(joinOf(single));
 </script>
 
 <div class="inuse" role="group" aria-label={tr('Bancos em uso', 'Databases in use')}>
@@ -55,7 +43,7 @@
     {/each}
   </div>
   {#if single.length > 1}
-    <button class="btn sm ghost" onclick={together} title={joined ? tr(`Abre um editor em ${joined.name}`, `Opens an editor on ${joined.name}`) : tr('Cria uma conexão que cruza tabelas destes bancos no mesmo SELECT', 'Creates a connection that joins tables of these databases in one SELECT')}><Icon name="link" size={13} />{tr('Consultar juntos', 'Query together')}</button>
+    <button class="btn sm ghost" onclick={() => queryTogether(single)} title={joined ? tr(`Abre um editor em ${joined.name}`, `Opens an editor on ${joined.name}`) : tr('Cria uma conexão que cruza tabelas destes bancos no mesmo SELECT', 'Creates a connection that joins tables of these databases in one SELECT')}><Icon name="link" size={13} />{tr('Consultar juntos', 'Query together')}</button>
   {/if}
 </div>
 
