@@ -5,8 +5,8 @@ use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::application::ports::Database;
-use crate::application::rows::{rows, text};
+use crate::application::ports::{Database, Session};
+use crate::application::rows::{self, text};
 use crate::application::server_facts;
 use crate::domain::sql::split::Dialect;
 
@@ -66,8 +66,29 @@ pub fn metric(key: &str, label: &str, value: f64, unit: &str, counter: bool) -> 
     }
 }
 
+/// Says in the statement itself that it is ours, so that whoever looks at the
+/// server's own list of queries knows where it comes from. Inside it, because
+/// servers drop a comment at the beginning.
+fn signed(sql: &str) -> String {
+    sql.replacen(' ', " /* Sonda */ ", 1)
+}
+
+/// What a live reading leaves out.
+async fn slow(live: bool, conn: &mut Session, sql: &str) -> Vec<Vec<Value>> {
+    if live {
+        return Vec::new();
+    }
+    rows(conn, sql).await
+}
+
+async fn rows(conn: &mut Session, sql: &str) -> Vec<Vec<Value>> {
+    rows::rows(conn, &signed(sql)).await
+}
+
 /// One reading; the panel calls it every few seconds and works out rates.
-pub async fn server_stats(pool: &dyn Database) -> Result<ServerStats> {
+/// `live` leaves out the sizes and the settings: they hardly change, and
+/// adding up the sizes makes a big server work.
+pub async fn server_stats(pool: &dyn Database, live: bool) -> Result<ServerStats> {
     let d = pool.dialect();
     let mut conn = pool.acquire().await?;
     let mut st = ServerStats::default();
@@ -172,7 +193,8 @@ pub async fn server_stats(pool: &dyn Database) -> Result<ServerStats> {
                         .push(metric(k, l, num(r.get(i)).unwrap_or(0.0), unit, true));
                 }
             }
-            for r in rows(
+            for r in slow(
+                live,
                 &mut conn,
                 "SELECT datname::text, pg_database_size(oid)::float8 FROM pg_database
                  WHERE NOT datistemplate AND has_database_privilege(oid, 'CONNECT') ORDER BY 2 DESC LIMIT 12",
@@ -181,7 +203,8 @@ pub async fn server_stats(pool: &dyn Database) -> Result<ServerStats> {
             {
                 st.sizes.push(NamedSize { name: text(r.first()), bytes: num(r.get(1)).unwrap_or(0.0) });
             }
-            for r in rows(
+            for r in slow(
+                live,
                 &mut conn,
                 "SELECT name, setting || COALESCE(' ' || unit, '') FROM pg_settings
                  WHERE name IN ('shared_buffers', 'work_mem', 'maintenance_work_mem', 'effective_cache_size',
@@ -323,7 +346,8 @@ pub async fn server_stats(pool: &dyn Database) -> Result<ServerStats> {
                     .into(),
                 );
             }
-            for r in rows(
+            for r in slow(
+                live,
                 &mut conn,
                 "SELECT TABLE_SCHEMA, SUM(DATA_LENGTH + INDEX_LENGTH) FROM information_schema.TABLES
                  WHERE TABLE_SCHEMA NOT IN ('mysql', 'sys', 'performance_schema', 'information_schema')
@@ -333,7 +357,8 @@ pub async fn server_stats(pool: &dyn Database) -> Result<ServerStats> {
             {
                 st.sizes.push(NamedSize { name: text(r.first()), bytes: num(r.get(1)).unwrap_or(0.0) });
             }
-            for r in rows(
+            for r in slow(
+                live,
                 &mut conn,
                 "SELECT 'innodb_buffer_pool_size', @@innodb_buffer_pool_size UNION ALL
                  SELECT 'max_connections', @@max_connections UNION ALL
@@ -497,7 +522,8 @@ pub async fn server_stats(pool: &dyn Database) -> Result<ServerStats> {
                 // ClickHouse leaves out events that never happened.
                 st.metrics.push(metric(k, l, e(v).unwrap_or(0.0), u, true));
             }
-            for r in rows(
+            for r in slow(
+                live,
                 &mut conn,
                 "SELECT database, toFloat64(sum(bytes_on_disk)) FROM system.parts WHERE active
                  GROUP BY database ORDER BY 2 DESC LIMIT 12",
@@ -509,7 +535,8 @@ pub async fn server_stats(pool: &dyn Database) -> Result<ServerStats> {
                     bytes: num(r.get(1)).unwrap_or(0.0),
                 });
             }
-            for r in rows(
+            for r in slow(
+                live,
                 &mut conn,
                 "SELECT name, value FROM system.settings
                  WHERE name IN ('max_memory_usage', 'max_threads', 'max_execution_time', 'readonly', 'session_timezone')
@@ -525,7 +552,7 @@ pub async fn server_stats(pool: &dyn Database) -> Result<ServerStats> {
         Dialect::Oracle | Dialect::Sqlserver | Dialect::Ansi | Dialect::Hive => {
             let info = pool.server_info().await?;
             st.version = info.version;
-            server_facts::read(pool, &mut conn, &mut st).await;
+            server_facts::read(pool, &mut conn, &mut st, live).await;
         }
         Dialect::Sqlite => {
             let r = rows(

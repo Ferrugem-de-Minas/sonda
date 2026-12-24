@@ -111,6 +111,7 @@ import type { SheetUploadArg } from './SheetUploadArg';
 import type { SheetsConnectionArg } from './SheetsConnectionArg';
 import type { SplitArg } from './SplitArg';
 import type { Statement } from './Statement';
+import type { StatsArg } from './StatsArg';
 import type { TableDesign } from './TableDesign';
 import type { TableDetails } from './TableDetails';
 import type { Task } from './Task';
@@ -197,7 +198,7 @@ export interface RpcMethods {
   tableDesign: { params: SchemaArg; result: TableDesign };
   designTable: { params: DesignArg; result: DesignResult };
   erModel: { params: ErArg; result: ErModel };
-  serverStats: { params: IdArg; result: ServerStats };
+  serverStats: { params: StatsArg; result: ServerStats };
   searchNames: { params: SearchNamesArg; result: NameResult };
   searchTable: { params: SearchTableArg; result: DataHit };
   users: { params: IdArg; result: UserList };

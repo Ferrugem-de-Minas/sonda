@@ -2828,7 +2828,7 @@
   },
   {
     "name": "list_heavy_queries",
-    "description": "Lists the queries that cost the server most, as the server itself counts them: total time, average, executions and rows read. Values are usually replaced by ? or $1. When the server is not counting, says how to turn it on. For PostgreSQL, MySQL, ClickHouse, Oracle and SQL Server. To see why one is slow, use explain_sql.",
+    "description": "Lists the queries that cost the server most, as the server itself counts them: total time, average, executions and rows read. Values are usually replaced by ? or $1. When the server is not counting, says how to turn it on. For PostgreSQL, MySQL, ClickHouse, Oracle and SQL Server. by_sonda marks the ones that the administration screens of Sonda run. To see why one is slow, use explain_sql.",
     "inputSchema": {
       "type": "object",
       "properties": {

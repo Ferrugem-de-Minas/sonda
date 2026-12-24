@@ -82,7 +82,7 @@ export const admin: Record<string, Handler> = {
     }
     const rows = h.queries.slice(0, a.limit ?? 20).map((q): Record<string, Cell> => ({
       total_ms: +q.totalMs.toFixed(1), average_ms: +q.meanMs.toFixed(2), max_ms: q.maxMs == null ? null : +q.maxMs.toFixed(1), calls: q.calls, rows: q.rows, read: q.read, errors: q.errors,
-      no_index: q.noIndex, user: q.user, database: q.database, last: q.last, query: q.text.replace(/\s+/g, ' ').slice(0, 1500),
+      no_index: q.noIndex, by_sonda: q.ours, user: q.user, database: q.database, last: q.last, query: q.text.replace(/\s+/g, ' ').slice(0, 1500),
     }));
     return `${h.byPeriod ? `last ${a.hours ?? 24} hours` : 'since the statistics were last reset, or the query left the memory of the server'}:\n${table(rows)}`;
   },

@@ -14,6 +14,8 @@
 
   const KEEP = 60;
   const EVERY = 2000;
+  /** Sizes and settings hardly change, and adding up the sizes makes a big server work. */
+  const WHOLE_EVERY = 60_000;
 
   interface Sample {
     t: number;
@@ -23,6 +25,7 @@
   let samples = $state<Sample[]>([]);
   let error = $state<string | null>(null);
   let busy = false;
+  let wholeAt = -Infinity;
   let paused = $state(false);
   let settingFilter = $state('');
 
@@ -31,8 +34,10 @@
     busy = true;
     try {
       await connections.ensureConnected(tab.connId);
-      const s = await rpc('serverStats', { id: tab.connId });
-      stats = s;
+      const live = !!stats && performance.now() - wholeAt < WHOLE_EVERY;
+      const s = await rpc('serverStats', { id: tab.connId, live });
+      if (!live) wholeAt = performance.now();
+      stats = live && stats ? { ...s, sizes: stats.sizes, settings: stats.settings } : s;
       error = null;
       const v: Record<string, number> = {};
       for (const m of s.metrics) v[m.key] = m.value;
@@ -44,7 +49,7 @@
     }
   }
 
-  // Reads now, then every 2 s while this tab and section are on screen.
+  // Reads now, then every 2 s (sizes and settings, once a minute) while this tab and section are on screen.
   $effect(() => {
     if (workspace.activeTabId !== tab.id || paused) return;
     void load();

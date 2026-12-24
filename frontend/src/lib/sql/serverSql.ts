@@ -256,6 +256,11 @@ WHERE l.application_handle <> MON_GET_APPLICATION_HANDLE()
 GROUP BY l.application_handle, c.session_auth_id, t.tabschema, t.tabname, l.lock_object_type, l.lock_mode, l.lock_status`,
 };
 
+// Sessions and locks are read every few seconds while they are on screen. In the servers that list their heavy
+// queries, each one says that it is ours; in the middle, because servers drop a comment at the beginning.
+for (const book of [SESSIONS, WAITS, HELD])
+  for (const engine of ['postgres', 'mysql', 'clickhouse', 'oracle', 'sqlserver']) if (book[engine]) book[engine] = book[engine].replace(/^(\w+) /, '$1 /* Sonda */ ');
+
 // The statements that cost the server most, counted by itself. Every engine answers with the same column names;
 // heavy.ts changes the order, the period and, in PostgreSQL, the schema of the extension.
 export const HEAVY: Record<string, string> = {
@@ -274,7 +279,7 @@ FROM performance_schema.events_statements_summary_by_digest
 WHERE DIGEST_TEXT IS NOT NULL AND COALESCE(SCHEMA_NAME, '') NOT IN ('mysql', 'sys', 'performance_schema', 'information_schema')
 ORDER BY total_ms DESC
 LIMIT 100`,
-  clickhouse: `SELECT toString(normalized_query_hash) AS id, any(normalizeQuery(query)) AS consulta, argMax(query, query_duration_ms) AS exemplo, count() AS vezes,
+  clickhouse: `SELECT toString(normalized_query_hash) AS id, any(normalizeQuery(query)) AS consulta, argMax(query, query_duration_ms) AS exemplo, countIf(position(query, '/* Sonda */') > 0) AS nossa, count() AS vezes,
   toFloat64(sum(query_duration_ms)) AS total_ms, avg(query_duration_ms) AS media_ms, toFloat64(max(query_duration_ms)) AS max_ms,
   sum(result_rows) AS linhas, sum(read_rows) AS lidas, max(memory_usage) AS memoria, countIf(exception_code != 0) AS erros,
   arrayStringConcat(groupUniqArray(3)(user), ', ') AS usuario, any(current_database) AS banco, toString(max(event_time)) AS ultima

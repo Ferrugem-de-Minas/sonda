@@ -246,6 +246,17 @@ pub struct IdArg {
 #[derive(Deserialize, TS)]
 #[ts(export, optional_fields = nullable)]
 #[serde(rename_all = "camelCase")]
+pub struct StatsArg {
+    pub id: String,
+    /// Only what changes all the time: no sizes and no settings.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub live: bool,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, optional_fields = nullable)]
+#[serde(rename_all = "camelCase")]
 pub struct SchemaArg {
     pub id: String,
     pub schema: String,

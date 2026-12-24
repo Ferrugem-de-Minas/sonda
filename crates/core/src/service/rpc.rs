@@ -326,9 +326,9 @@ rpc_methods! {
         let open = s.pool(&a.id).await?;
         app::er::model(&open.pool, &a.schema, a.views).await?
     }
-    "serverStats" => |s, a: IdArg| -> app::server_stats::ServerStats {
+    "serverStats" => |s, a: StatsArg| -> app::server_stats::ServerStats {
         let open = s.pool(&a.id).await?;
-        app::server_stats::server_stats(&open.pool).await.map_err(plain_error)?
+        app::server_stats::server_stats(&open.pool, a.live).await.map_err(plain_error)?
     }
     "searchNames" => |s, a: SearchNamesArg| -> app::search::NameResult {
         let open = s.pool(&a.id).await?;
