@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import type { Cell, ResultSet } from '../../api/types';
 import { explainSql } from '../dialects.svelte';
 import { chartPoints, chartSql, heavySql, loadSql, readHeavy } from './heavy';
+import { HELD, SESSIONS, WAITS } from './serverSql';
 
 const rs = (row: Record<string, Cell> | null): ResultSet => ({ columns: Object.keys(row ?? {}).map((name) => ({ name })), rows: row ? [Object.values(row)] : [] }) as unknown as ResultSet;
 /** A server that answers by a piece of the statement. */
@@ -54,6 +55,18 @@ it('only offers the plan the server can build', async () => {
   expect(explainSql('postgres', "SELECT 'US$10'", false)).not.toContain('GENERIC');
   const h = await readHeavy(server([['pg_extension', pg], ['pg_stat_statements', { ...row, consulta: 'SELECT s.queryid FROM pg_stat_statements s' }]]), 'postgres', 'total_ms', 24);
   expect(h).toMatchObject({ queries: [] });
+});
+
+it('tells which queries are its own', async () => {
+  const of = async (consulta: string, exemplo: string | null = null) => {
+    const h = await readHeavy(server([['system.query_log', { ...row, consulta, exemplo }]]), 'clickhouse', 'total_ms', 24);
+    return h.kind === 'list' && h.queries[0].ours;
+  };
+  expect(await of('SELECT database FROM system.parts', 'SELECT /* Sonda */ database FROM system.parts')).toBe(true);
+  // What the versions before the signature left in the server's list.
+  expect(await of('SELECT database, toFloat64(sum(bytes_on_disk)) FROM system.parts WHERE active GROUP BY database')).toBe(true);
+  expect(await of('SELECT database, sum(bytes_on_disk) FROM system.parts GROUP BY 1')).toBe(false);
+  for (const book of [SESSIONS, WAITS, HELD]) if (book.postgres) expect(book.postgres).toMatch(/^\w+ \/\* Sonda \*\/ /);
 });
 
 it('reads servers that keep no sample, and prefers the Query Store', async () => {

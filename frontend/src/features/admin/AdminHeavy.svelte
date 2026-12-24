@@ -199,6 +199,7 @@
                 <span class="mono text">{q.text.replace(/\s+/g, ' ')}</span>
                 <span class="meta">
                   {[q.user, q.database].filter(Boolean).join(' · ')}
+                  {#if q.ours}<b class="ours" title={tr('O próprio Sonda faz esta consulta, enquanto o Painel, as Sessões ou as Travas estão na tela', 'Sonda itself runs this query, while the Dashboard, Sessions or Locks are on screen')}>{tr('do Sonda', 'by Sonda')}</b>{/if}
                   {#if q.noIndex}<b class="flag"><Icon name="warn" size={12} />{tr('sem índice', 'no index')}</b>{/if}
                   {#if q.errors}<b class="flag"><Icon name="warn" size={12} />{count(q.errors)} {q.errors === 1 ? tr('erro', 'error') : tr('erros', 'errors')}</b>{/if}
                 </span>
@@ -273,6 +274,7 @@
   .q { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .text { font-size: 12.5px; line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
   .meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11.5px; color: var(--muted); }
+  .ours { padding: 0 6px; border-radius: 5px; background: var(--accent-soft); color: var(--ink-2); font-weight: 500; }
   .flag { display: inline-flex; align-items: center; gap: 4px; color: var(--yellow); font-weight: 500; }
   .meter { display: block; height: 4px; margin: 5px 0 3px; border-radius: 2px; background: var(--panel-3); overflow: hidden; }
   .meter i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }

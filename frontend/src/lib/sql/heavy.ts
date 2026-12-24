@@ -21,6 +21,8 @@ export interface HeavyQuery {
   memory: number | null;
   errors: number;
   noIndex: boolean;
+  /** Asked by Sonda itself, by the panel, the sessions or the locks. */
+  ours: boolean;
   user: string;
   database: string;
   last: string;
@@ -62,6 +64,9 @@ export function loadSql(loaded: string | null): string {
 
 /** What these screens run to read the statistics would only get in the way. */
 const OURS = /pg_stat_statements|pg_available_extensions|events_statements_summary_by_digest|system\.(query_log|dashboards)|metric_log|dm_exec_query_stats|query_store_|v\$sql\b/i;
+
+/** The signature these screens put in what they repeat, and how the panel asked for the sizes before having one. */
+const SIGNED = /\/\*\s*Sonda\s*\*\/|^SELECT database, toFloat64\(sum\(bytes_on_disk\)\) FROM system\.parts|^SELECT datname::text, pg_database_size\(oid\)::float8 FROM pg_database|^SELECT TABLE_SCHEMA, SUM\(DATA_LENGTH \+ INDEX_LENGTH\) FROM information_schema/;
 
 function plannable(engine: string, text: string, version: number, here: boolean): boolean {
   if (!here || !/^\s*(\/\*[\s\S]*?\*\/\s*)*(select|with|insert|update|delete|merge)\b/i.test(text)) return false;
@@ -127,6 +132,8 @@ export async function readHeavy(run: Run, engine: string, sort: HeavySort, hours
       totalMs: num(r.total_ms) ?? 0, meanMs: num(r.media_ms) ?? 0, maxMs: num(r.max_ms), rows: num(r.linhas), memory: num(r.memoria), errors: num(r.erros) ?? 0,
       // MySQL also counts whole reads of tiny tables, which need no index.
       noIndex: (num(r.sem_indice) ?? 0) > 0 && (read ?? 0) / Math.max(1, calls) > 1000,
+      // ClickHouse puts together what is only different in the comments, and shows one of them.
+      ours: (num(r.nossa) ?? 0) > 0 || SIGNED.test(sample ?? text) || SIGNED.test(text),
       user: str(r.usuario), database: str(r.banco), last: str(r.ultima),
       plannable: engine === 'mysql' && !sample ? false : plannable(engine, sample ?? text, version, r.aqui === undefined || yes(r.aqui)),
     };

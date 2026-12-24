@@ -204,12 +204,22 @@ fn about(key: &str) -> (&'static str, &'static str, bool) {
     }
 }
 
-pub async fn read(pool: &dyn Database, conn: &mut Box<dyn DatabaseSession>, st: &mut ServerStats) {
+/// The ones that a live reading leaves out: sizes and settings.
+fn is_slow(sql: &str) -> bool {
+    sql.starts_with("SELECT 'size'") || sql.starts_with("SELECT 'setting'")
+}
+
+pub async fn read(
+    pool: &dyn Database,
+    conn: &mut Box<dyn DatabaseSession>,
+    st: &mut ServerStats,
+    live: bool,
+) {
     let product = pool.product();
     let Some((_, queries)) = BOOK.iter().find(|(ids, _)| ids.contains(&product)) else {
         return;
     };
-    for sql in *queries {
+    for sql in queries.iter().filter(|q| !(live && is_slow(q))) {
         let list = match conn.fetch(sql, 5000).await {
             Ok(list) => list,
             Err(e) => {
@@ -242,6 +252,18 @@ pub async fn read(pool: &dyn Database, conn: &mut Box<dyn DatabaseSession>, st: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A live reading may only miss what hardly changes.
+    #[test]
+    fn slow_queries_bring_no_metric() {
+        for (ids, queries) in BOOK {
+            for q in *queries {
+                let slow = q.contains("'size',") || q.contains("SELECT 'setting',");
+                assert_eq!(is_slow(q), slow, "{ids:?}: {q}");
+                assert!(!(slow && q.contains("'metric',")), "{ids:?}: {q}");
+            }
+        }
+    }
 
     /// Every name the queries give a metric has a label.
     #[test]
