@@ -51,7 +51,7 @@ pub struct NativeJobArg {
 
 impl Service {
     /// The connection as the programs reach it, through its tunnel.
-    async fn outside(&self, id: &str) -> Result<(Arc<Open>, ConnectionConfig)> {
+    pub(super) async fn outside(&self, id: &str) -> Result<(Arc<Open>, ConnectionConfig)> {
         let open = self.pool(id).await?;
         let mut cfg = match open._tunnels.first() {
             Some(t) => tunnel::through(&open.config, t.local_port),

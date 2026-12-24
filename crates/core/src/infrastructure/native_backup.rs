@@ -217,6 +217,20 @@ pub fn kind_of(path: &Path) -> Result<BackupFile> {
     })
 }
 
+/// What a `pg_dump` file has, as `pg_restore --list` tells.
+pub async fn list_archive(program: &Path, file: &Path) -> Result<String> {
+    let done = command(program)
+        .arg("--list")
+        .arg(file)
+        .env("LC_MESSAGES", "C")
+        .output()
+        .await?;
+    match done.status.success() {
+        true => Ok(String::from_utf8_lossy(&done.stdout).to_string()),
+        false => Err(anyhow!("{}", String::from_utf8_lossy(&done.stderr).trim())),
+    }
+}
+
 fn size(path: &Path) -> u64 {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => std::fs::read_dir(path)

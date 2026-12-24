@@ -3,6 +3,7 @@
 
 use super::git::*;
 use super::native_backup::{NativeJobArg, NativeStarted, NativeTools, NativeToolsArg};
+use super::safe_backup::*;
 use super::*;
 use crate::domain::extension::Extension;
 use crate::domain::git::{GitCommit, GitStatus};
@@ -39,8 +40,9 @@ macro_rules! rpc_methods {
                     $( $name => {
                         let $svc = self;
                         let $arg: $P = parse(params)?;
-                        let out: $R = $body;
-                        Ok(serde_json::to_value(out)?)
+                        // On the heap: together, the methods don't fit the stack of a thread.
+                        let run: futures::future::BoxFuture<'_, Result<$R>> = Box::pin(async move { Ok($body) });
+                        Ok(serde_json::to_value(run.await?)?)
                     } )*
                     other => Err(anyhow!("{}", crate::trf!("método desconhecido: {other}", "unknown method: {other}"))),
                 }
@@ -137,6 +139,30 @@ rpc_methods! {
         if let Ok(job) = s.native_job(&a.job_id) {
             job.cancel();
         }
+    }
+    "safePlan" => |s, a: SafePlanArg| -> SafePlan {
+        s.safe_plan(&a).await?
+    }
+    "safeBackup" => |s, a: SafeBackupArg| -> NativeStarted {
+        s.safe_backup(a).await?
+    }
+    "safeCheck" => |s, a: SafeCheckArg| -> SafeCheck {
+        s.safe_check(&a).await?
+    }
+    "safeRestore" => |s, a: SafeRestoreArg| -> NativeStarted {
+        s.safe_restore(a).await?
+    }
+    "safeProgress" => |s, a: NativeJobArg| -> SafeProgress {
+        s.safe_progress(&a.job_id)?
+    }
+    "safeCancel" => |s, a: NativeJobArg| -> () {
+        s.safe_cancel(&a.job_id)
+    }
+    "safeOpen" => |s, a: SafeRestoredArg| -> SavedConnection {
+        s.safe_open(&a).await?
+    }
+    "safeSwap" => |s, a: SafeSwapArg| -> () {
+        s.safe_swap(&a).await?
     }
     "aiCancel" => |s, a: AiJobArg| -> () {
         if let Ok(job) = s.ai_job(&a.job_id) {

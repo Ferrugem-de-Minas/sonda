@@ -3524,3 +3524,346 @@ async fn mysqldump_backs_up_and_restores() {
     assert!(bad["log"].to_string().contains("already exists"), "{bad}");
     my.rows("DROP DATABASE native", json!({})).await;
 }
+
+// ----------------------------------------------------------- safe backup
+
+/// Follows a backup or restore to its end.
+async fn safe_wait(db: &Db, started: Value) -> Value {
+    for _ in 0..600 {
+        let p = db
+            .svc
+            .call("safeProgress", json!({ "jobId": started["jobId"] }))
+            .await
+            .unwrap();
+        if p["state"] != "running" {
+            return p;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the job didn't end");
+}
+
+async fn databases(db: &Db, sql: &str) -> Vec<String> {
+    let mut v: Vec<String> = db
+        .rows(sql, no_schema())
+        .await
+        .iter()
+        .map(|r| text_of(&r[0]))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Backs up with a test, looks at what stayed, and restores it elsewhere.
+async fn safe_cycle(db: &Db, file: &str, database: &str, list: &str) -> Value {
+    let before = databases(db, list).await;
+    let path = temp_dir().join(file).display().to_string();
+    let _ = std::fs::remove_file(&path);
+    let started = db
+        .call(
+            "safeBackup",
+            json!({ "path": path, "database": database, "test": true }),
+        )
+        .await;
+    let p = safe_wait(db, started).await;
+    assert_eq!(p["state"], "done", "{p}");
+    assert_eq!(p["backup"]["test"]["ok"], true, "{p}");
+    assert!(p["backup"]["rows"].as_object().unwrap().len() > 2, "{p}");
+    assert_eq!(databases(db, list).await, before, "nothing is left behind");
+
+    let check = db.call("safeCheck", json!({ "path": path })).await;
+    assert!(
+        !check["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["kind"] == "blocks"),
+        "{check}"
+    );
+    let name = check["suggested"].as_str().unwrap().to_string();
+    let go = json!({ "path": path, "database": name, "withoutOwners": check["withoutOwners"], "skipExtensions": check["missingExtensions"] });
+    let started = db.call("safeRestore", go.clone()).await;
+    let p = safe_wait(db, started).await;
+    assert_eq!(p["state"], "done", "{p}");
+    assert!(p["problem"].is_null(), "{p}");
+    assert_eq!(p["restored"]["compared"], true, "{p}");
+    // Never over a database that exists.
+    let started = db.call("safeRestore", go).await;
+    let again = safe_wait(db, started).await;
+    assert_eq!(again["state"], "failed", "{again}");
+    let title = again["problem"]["title"].as_str().unwrap();
+    assert!(
+        title.contains("Já existe") || title.contains("already"),
+        "{again}"
+    );
+    assert!(databases(db, list).await.contains(&name));
+    json!({ "path": path, "database": name, "backup": p, "check": check })
+}
+
+const PG_LIST: &str = "SELECT datname::text FROM pg_database";
+const MY_LIST: &str = "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA";
+
+#[tokio::test]
+async fn safe_backup_in_postgres_is_tested_and_restored() {
+    if !enabled() {
+        return;
+    }
+    for port in [55432, 55433] {
+        let pg = Db::pg(port, false).await;
+        for r in pg.rows(PG_LIST, no_schema()).await {
+            let n = text_of(&r[0]);
+            if n.starts_with("loja_restaurado") || n.starts_with("loja_restored") {
+                pg.rows(&format!("DROP DATABASE \"{n}\""), no_schema())
+                    .await;
+            }
+        }
+        // Without pg_dump, Sonda makes the copy itself.
+        let alone = temp_dir().display().to_string();
+        let path = temp_dir().join("sem.sql.gz").display().to_string();
+        let plan = pg.call("safePlan", json!({ "tools": alone })).await;
+        assert_eq!(plan["extension"], "sql.gz", "{plan}");
+        let started = pg
+            .call(
+                "safeBackup",
+                json!({ "path": path, "test": true, "tools": alone }),
+            )
+            .await;
+        let p = safe_wait(&pg, started).await;
+        assert_eq!(p["backup"]["kind"], "script", "{p}");
+        assert_eq!(p["backup"]["test"]["ok"], true, "{p}");
+
+        let r = safe_cycle(&pg, &format!("pg{port}.dump"), "", PG_LIST).await;
+        // A connection to it, and the swap.
+        let opened = pg
+            .call("safeOpen", json!({ "database": r["database"] }))
+            .await;
+        assert_eq!(opened["database"], r["database"]);
+        pg.call(
+            "safeSwap",
+            json!({ "database": r["database"], "old": "loja_antes" }),
+        )
+        .await;
+        let now = Db::pg(port, false).await;
+        let all = databases(&now, PG_LIST).await;
+        assert!(all.contains(&"loja".into()) && all.contains(&"loja_antes".into()));
+        assert!(!all.contains(&r["database"].as_str().unwrap().to_string()));
+        now.rows("DROP DATABASE loja_antes", no_schema()).await;
+    }
+}
+
+#[tokio::test]
+async fn safe_backup_handles_what_is_missing() {
+    if !enabled() {
+        return;
+    }
+    let pg = Db::pg(55432, false).await;
+    for s in [
+        "DROP DATABASE IF EXISTS sonda_dono",
+        "DROP DATABASE IF EXISTS sonda_dono_volta",
+        "DROP ROLE IF EXISTS sonda_sumiu",
+        "DROP ROLE IF EXISTS sonda_fraco",
+        "CREATE ROLE sonda_sumiu",
+        "CREATE ROLE sonda_fraco LOGIN PASSWORD 'x'",
+        "CREATE DATABASE sonda_dono",
+    ] {
+        pg.run(s, no_schema()).await;
+    }
+    let at = |database: &str, user: &str, password: &str| {
+        json!({
+            "id": "", "name": user, "driver": "postgres", "host": "127.0.0.1", "port": 55432,
+            "database": database, "user": user, "password": password, "savePassword": false,
+            "sslMode": "disable", "readOnly": false
+        })
+    };
+    let db = Db::open(at("sonda_dono", "sonda", "sonda")).await;
+    db.run(
+        "CREATE TABLE t (a int); INSERT INTO t SELECT generate_series(1, 7); ALTER TABLE t OWNER TO sonda_sumiu; GRANT SELECT ON t TO sonda_sumiu",
+        no_schema(),
+    )
+    .await;
+    let path = temp_dir().join("dono.dump").display().to_string();
+    let started = db
+        .call("safeBackup", json!({ "path": path, "test": true }))
+        .await;
+    let p = safe_wait(&db, started).await;
+    assert_eq!(p["backup"]["test"]["ok"], true, "{p}");
+    db.run("DROP TABLE t; DROP ROLE sonda_sumiu", no_schema())
+        .await;
+    // Whoever owned the table is gone: it is noticed and dealt with.
+    let c = db.call("safeCheck", json!({ "path": path })).await;
+    assert_eq!(c["withoutOwners"], true, "{c}");
+    assert!(c["findings"][0]["title"]
+        .as_str()
+        .unwrap()
+        .contains("sonda_sumiu"));
+    let go = |owners: bool| json!({ "path": path, "database": "sonda_dono_volta", "withoutOwners": owners });
+    // Insisting on it fails in plain words, and leaves nothing.
+    let started = db.call("safeRestore", go(false)).await;
+    let p = safe_wait(&db, started).await;
+    assert_eq!(p["state"], "failed", "{p}");
+    assert!(
+        p["problem"]["title"]
+            .as_str()
+            .unwrap()
+            .contains("sonda_sumiu"),
+        "{p}"
+    );
+    assert!(!databases(&db, PG_LIST)
+        .await
+        .contains(&"sonda_dono_volta".into()));
+    let started = db.call("safeRestore", go(true)).await;
+    let p = safe_wait(&db, started).await;
+    assert_eq!(p["restored"]["rows"], 7, "{p}");
+
+    // Who can't create databases is told before starting.
+    let weak = Db::open(at("sonda_dono", "sonda_fraco", "x")).await;
+    let plan = weak.call("safePlan", json!({})).await;
+    assert!(plan["cannotTest"].is_string(), "{plan}");
+    let c = weak.call("safeCheck", json!({ "path": path })).await;
+    assert_eq!(c["findings"][0]["kind"], "blocks", "{c}");
+
+    // A damaged file.
+    let bytes = std::fs::read(&path).unwrap();
+    let broken = temp_dir().join("quebrado.dump").display().to_string();
+    std::fs::write(&broken, &bytes[..bytes.len() * 2 / 3]).unwrap();
+    let started = db
+        .call(
+            "safeRestore",
+            json!({ "path": broken, "database": "sonda_quebrado", "withoutOwners": true }),
+        )
+        .await;
+    let p = safe_wait(&db, started).await;
+    assert_eq!(p["state"], "failed", "{p}");
+    let title = p["problem"]["title"].as_str().unwrap();
+    assert!(
+        title.contains("incompleto") || title.contains("incomplete"),
+        "{p}"
+    );
+    assert!(!databases(&db, PG_LIST)
+        .await
+        .contains(&"sonda_quebrado".into()));
+    // One that Sonda made, and changed since then, is noticed in the exam.
+    std::fs::write(&path, &bytes[..bytes.len() - 9]).unwrap();
+    let c = db.call("safeCheck", json!({ "path": path })).await;
+    assert_eq!(c["findings"][0]["kind"], "blocks", "{c}");
+
+    // Cancelled in the middle, nothing stays.
+    db.run("CREATE TABLE g AS SELECT i, md5(i::text) || repeat('x', 200) t FROM generate_series(1, 1500000) i", no_schema()).await;
+    let path = temp_dir().join("cancelado.dump").display().to_string();
+    let started = db
+        .call("safeBackup", json!({ "path": path, "test": true }))
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    db.svc
+        .call("safeCancel", json!({ "jobId": started["jobId"] }))
+        .await
+        .unwrap();
+    let p = safe_wait(&db, started).await;
+    assert_eq!(p["state"], "cancelled", "{p}");
+    assert!(!std::path::Path::new(&path).exists());
+    assert!(!databases(&db, PG_LIST)
+        .await
+        .iter()
+        .any(|d| d.starts_with("sonda_teste_")));
+    db.call("disconnect", json!({})).await;
+    weak.call("disconnect", json!({})).await;
+    for s in [
+        "DROP DATABASE IF EXISTS sonda_dono WITH (FORCE)",
+        "DROP DATABASE IF EXISTS sonda_dono_volta WITH (FORCE)",
+        "DROP ROLE IF EXISTS sonda_fraco",
+    ] {
+        pg.run(s, no_schema()).await;
+    }
+}
+
+#[tokio::test]
+async fn safe_backup_in_mysql_and_sqlite_needs_no_program() {
+    if !enabled() {
+        return;
+    }
+    let root = Db::open(json!({
+        "id": "", "name": "root", "driver": "mysql", "host": "127.0.0.1", "port": 53306,
+        "database": "loja", "user": "root", "password": "sonda", "savePassword": false,
+        "sslMode": "disable", "readOnly": false
+    }))
+    .await;
+    for n in ["loja_restaurado", "loja_restored"] {
+        root.run(&format!("DROP DATABASE IF EXISTS {n}"), no_schema())
+            .await;
+    }
+    let r = safe_cycle(&root, "my.sql.gz", "loja", MY_LIST).await;
+    let name = r["database"].as_str().unwrap();
+    let sum = "select sum(total), max(feito_em) from {}.pedidos";
+    assert_eq!(
+        root.rows(&sum.replace("{}", "loja"), no_schema()).await,
+        root.rows(&sum.replace("{}", name), no_schema()).await
+    );
+    root.run(&format!("DROP DATABASE {name}"), no_schema())
+        .await;
+
+    // The app's user can't create databases: the backup is there, untested.
+    let my = Db::mysql().await;
+    let path = temp_dir().join("fraco.sql.gz").display().to_string();
+    let _ = std::fs::remove_file(&path);
+    let started = my
+        .call(
+            "safeBackup",
+            json!({ "path": path, "database": "loja", "test": true }),
+        )
+        .await;
+    let p = safe_wait(&my, started).await;
+    assert_eq!(p["state"], "done", "{p}");
+    assert_eq!(p["backup"]["test"]["ok"], false, "{p}");
+    assert!(
+        !p["backup"]["test"]["problem"]["advice"]
+            .as_str()
+            .unwrap()
+            .is_empty(),
+        "{p}"
+    );
+
+    // A script that would escape to another database stays in the new one.
+    let script = temp_dir().join("foge.sql").display().to_string();
+    std::fs::write(&script, "CREATE DATABASE IF NOT EXISTS `loja`;\nUSE `loja`;\nDROP TABLE IF EXISTS pedidos;\nCREATE TABLE pedidos (a int);\nDELIMITER ;;\nCREATE TRIGGER x BEFORE INSERT ON pedidos FOR EACH ROW BEGIN SET NEW.a = 5; END;;\nDELIMITER ;\nINSERT INTO pedidos VALUES (1);\n").unwrap();
+    let was = count(&root, "loja.pedidos").await;
+    let started = root
+        .call(
+            "safeRestore",
+            json!({ "path": script, "database": "sonda_foge" }),
+        )
+        .await;
+    let p = safe_wait(&root, started).await;
+    assert_eq!(p["state"], "done", "{p}");
+    assert_eq!(count(&root, "loja.pedidos").await, was);
+    assert_eq!(count(&root, "sonda_foge.pedidos").await, 1);
+    root.run("DROP DATABASE sonda_foge", no_schema()).await;
+
+    let file = temp_dir().join("seguro.sqlite");
+    let _ = std::fs::remove_file(&file);
+    std::fs::write(&file, b"").unwrap();
+    let lite = Db::open(json!({
+        "id": "", "name": "lite", "driver": "sqlite", "host": "", "database": "", "user": "",
+        "savePassword": false, "file": file.to_string_lossy(), "readOnly": false
+    }))
+    .await;
+    lite.run("CREATE TABLE a (x int); INSERT INTO a VALUES (1), (2); CREATE TABLE b (x int); CREATE TABLE \"c d\" (x int)", no_schema()).await;
+    let path = temp_dir().join("copia.sqlite").display().to_string();
+    let _ = std::fs::remove_file(&path);
+    let started = lite
+        .call("safeBackup", json!({ "path": path, "test": true }))
+        .await;
+    let p = safe_wait(&lite, started).await;
+    assert_eq!(p["backup"]["test"]["ok"], true, "{p}");
+    let c = lite.call("safeCheck", json!({ "path": path })).await;
+    let to = c["suggested"].as_str().unwrap().to_string();
+    let started = lite
+        .call("safeRestore", json!({ "path": path, "database": to }))
+        .await;
+    let p = safe_wait(&lite, started).await;
+    assert_eq!(p["restored"]["rows"], 2, "{p}");
+    assert_eq!(p["restored"]["compared"], true, "{p}");
+    let started = lite
+        .call("safeRestore", json!({ "path": path, "database": to }))
+        .await;
+    assert_eq!(safe_wait(&lite, started).await["state"], "failed");
+}
