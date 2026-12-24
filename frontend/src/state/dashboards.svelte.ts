@@ -64,10 +64,12 @@ class Dashboards {
 export const dashboards = new Dashboards();
 
 /** Reads a widget; one that could change data doesn't run by itself. */
-export async function readWidget(w: Widget, dialect: string): Promise<ResultSet> {
-  if (!(await rpc('onlyReads', { sql: w.sql, dialect: dialect as never }))) throw new Error(tr('Só consultas que leem entram num painel.', 'Only queries that read can be on a dashboard.'));
-  const session = `widget-${w.id}`;
-  const { results } = await rpc('query', { id: w.connId, session, schema: w.schema, sql: w.sql, mode: 'exact', limit: 2000 });
+export const readWidget = (w: Widget, dialect: string) => readSaved(`widget-${w.id}`, w, dialect, 2000);
+
+/** Runs a query kept in a dashboard or a report. */
+export async function readSaved(session: string, w: { connId: string; schema: string | null; sql: string }, dialect: string, limit: number): Promise<ResultSet> {
+  if (!(await rpc('onlyReads', { sql: w.sql, dialect: dialect as never }))) throw new Error(tr('Só entram consultas que leem.', 'Only queries that read are allowed.'));
+  const { results } = await rpc('query', { id: w.connId, session, schema: w.schema, sql: w.sql, mode: 'exact', limit });
   if (results[0]?.error) throw new Error(results[0].error.message);
   return results[0];
 }

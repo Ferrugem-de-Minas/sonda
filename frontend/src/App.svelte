@@ -16,6 +16,7 @@
   import MaintenanceDialog from './features/admin/MaintenanceDialog.svelte';
   import CommandPalette from './features/home/CommandPalette.svelte';
   import BuilderTabView from './features/builder/BuilderTabView.svelte';
+  import ReportTabView from './features/reports/ReportTabView.svelte';
   import DashboardTabView from './features/dashboards/DashboardTabView.svelte';
   import HistoryTabView from './features/home/HistoryTabView.svelte';
   import { environmentOf } from './features/connections/environments';
@@ -202,6 +203,7 @@
     if (t.kind === 'git') return 'undo';
     if (t.kind === 'builder') return 'group';
     if (t.kind === 'dashboard') return 'chart';
+    if (t.kind === 'report') return 'report';
     return t.objKind === 'system' ? 'table' : t.objKind;
   }
 
@@ -298,7 +300,7 @@
       <div class="view">
         {#each app.tabs as t (t.id)}
           <div class="pane" hidden={t.id !== app.activeTabId}>
-            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else if t.kind === 'compare'}<CompareTabView tab={t} />{:else if t.kind === 'builder'}<BuilderTabView tab={t} />{:else if t.kind === 'dashboard'}<DashboardTabView tab={t} visible={t.id === app.activeTabId} />{:else if t.kind === 'history'}<HistoryTabView tab={t} />{:else if t.kind === 'git'}<GitTabView tab={t} visible={t.id === app.activeTabId} />{:else if t.kind === 'debug'}<DebugTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
+            {#if t.kind === 'sql'}<SqlTabView tab={t} />{:else if t.kind === 'table'}<TableTabView tab={t} />{:else if t.kind === 'design'}<TableDesignView tab={t} />{:else if t.kind === 'er'}<ErTabView tab={t} />{:else if t.kind === 'search'}<SearchTabView tab={t} />{:else if t.kind === 'tasks'}<TasksTabView tab={t} />{:else if t.kind === 'compare'}<CompareTabView tab={t} />{:else if t.kind === 'builder'}<BuilderTabView tab={t} />{:else if t.kind === 'dashboard'}<DashboardTabView tab={t} visible={t.id === app.activeTabId} />{:else if t.kind === 'report'}<ReportTabView tab={t} />{:else if t.kind === 'history'}<HistoryTabView tab={t} />{:else if t.kind === 'git'}<GitTabView tab={t} visible={t.id === app.activeTabId} />{:else if t.kind === 'debug'}<DebugTabView tab={t} />{:else}<AdminTabView tab={t} />{/if}
           </div>
         {/each}
       </div>

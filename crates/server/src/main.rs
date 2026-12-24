@@ -144,6 +144,17 @@ async fn dump(State(app): State<App>, headers: HeaderMap, Json(params): Json<Val
     }
 }
 
+/// Where the frame of a report starts.
+async fn report_shell() -> Response {
+    use sonda_core::domain::report::{POLICY, SHELL};
+    let mut r = axum::response::Html(SHELL).into_response();
+    r.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        axum::http::HeaderValue::from_static(POLICY),
+    );
+    r
+}
+
 #[tokio::main]
 async fn main() {
     // `sonda-server --mcp-db --store <file> <id>`: the assistant's read-only
@@ -187,13 +198,14 @@ async fn main() {
         .route("/api/rpc/{method}", post(rpc))
         .route("/api/export", post(export))
         .route("/api/dump", post(dump))
+        .route("/report-shell", axum::routing::get(report_shell))
         // CSV imports arrive in the request body.
         .layer(DefaultBodyLimit::max(256 << 20))
         .fallback_service(static_files)
         // The same limits as the desktop window: nothing from other sites, except the maps.
         .layer(axum::middleware::map_response(|mut r: Response| async move {
-            r.headers_mut().insert(
-                header::CONTENT_SECURITY_POLICY,
+            // The frame of a report brings its own, which is stricter.
+            r.headers_mut().entry(header::CONTENT_SECURITY_POLICY).or_insert(
                 axum::http::HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self' data:; worker-src 'self' blob:; frame-ancestors 'none'"),
             );
             r

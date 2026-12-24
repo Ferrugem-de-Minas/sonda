@@ -2,6 +2,8 @@
   import { tr } from '../../lib/i18n';
   import { app, type AiMessage } from '../../state/app.svelte';
   import { parse, type Inline } from './markdown';
+  import ReportCard from '../reports/ReportCard.svelte';
+  import { readDraft } from '../reports/page';
   import { isTauri, pickFolder } from '../../api';
   import type { AiEvent } from '../../api/generated/AiEvent';
   import Keys from '../../components/Keys.svelte';
@@ -203,6 +205,8 @@
           <tbody>{#each b.rows as r, j (j)}<tr>{#each r as c, k (k)}<td>{@render line(c)}</td>{/each}</tr>{/each}</tbody>
         </table>
       </div>
+    {:else if b.type === 'code' && b.lang === 'html' && b.text.includes('application/sonda')}
+      <ReportCard draft={readDraft(b.text)} {connId} {actions} writing={running && !b.closed} />
     {:else if b.type === 'code'}
       <div class="code">
         <pre class="scroll-thin">{b.text}</pre>

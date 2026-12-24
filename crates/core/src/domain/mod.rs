@@ -11,6 +11,7 @@ pub mod git;
 pub mod jdbc;
 pub mod model;
 pub mod native_backup;
+pub mod report;
 pub mod safe_backup;
 pub mod sql;
 pub mod transfer;

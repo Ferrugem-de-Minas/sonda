@@ -5,6 +5,7 @@
   import { colorOf } from '../connections/databases';
   import { environmentOf } from '../connections/environments';
   import { dashboards } from '../../state/dashboards.svelte';
+  import { reports } from '../../state/reports.svelte';
   import QueryTogether from './QueryTogether.svelte';
   import Keys from '../../components/Keys.svelte';
   import Icon from '../../components/Icon.svelte';
@@ -65,6 +66,13 @@
       <section>
         <h2>{tr('Painéis', 'Dashboards')}</h2>
         {#each dashboards.list.filter((x) => app.showsDashboard(x)) as d (d.id)}<button class="line" onclick={() => app.openDashboard(d.id)}><Icon name="chart" size={14} /><span>{d.name}</span></button>{/each}
+      </section>
+    {/if}
+    {#if recent.length}
+      <section>
+        <h2>{tr('Relatórios', 'Reports')}</h2>
+        {#each reports.list.filter((x) => app.showsReport(x)) as r (r.id)}<button class="line" onclick={() => app.openReport(r.id)}><Icon name="report" size={14} /><span>{r.name}</span></button>{/each}
+        <button class="line" onclick={() => app.newReport()}><Icon name="plus" size={14} /><span>{tr('Novo relatório', 'New report')}</span><small>{tr('uma página para apresentar, feita pelo Claude', 'a page to present, made by Claude')}</small></button>
       </section>
     {/if}
     {#if scripts.length}

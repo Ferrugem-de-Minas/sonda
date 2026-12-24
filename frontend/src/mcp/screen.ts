@@ -6,6 +6,7 @@ import { compile, withComputed, type ComputedColumn } from '../lib/formula';
 import { app, type AdminView, type AiMessage, type Settings, type ShownResult, type Tab } from '../state/app.svelte';
 import { keysOf, normal, problem, SHORTCUTS } from '../lib/shortcuts';
 import { dashboards, readWidget, type Widget } from '../state/dashboards.svelte';
+import { reports } from '../state/reports.svelte';
 import { wished, type ChartSpec } from '../features/sql/chartData';
 import { allThemes } from '../lib/themes.svelte';
 import { absolute, find, hideText, restore, show, type Args, type Call, type Handler } from './bridge';
@@ -177,7 +178,10 @@ export const screen: Record<string, Handler> = {
     else if (what === 'versions') app.openGit();
     else if (what === 'history') app.openHistory(a.connection ? connection(a.connection).id : '');
     else if (what === 'dashboard' && a.name) app.openDashboard(find(dashboards.list, a.name, (d) => [d.id, d.name], 'dashboard').id);
-    else if (what === 'details') {
+    else if (what === 'report') {
+      if (!a.name) throw new Error('missing "name"');
+      app.openReport(find(reports.list, a.name, (r) => [r.id, r.name], 'report').id);
+    } else if (what === 'details') {
       if (!['sql', 'table'].includes(app.activeTab?.kind ?? '')) throw new Error('details follow an editor or a table; open one first');
       app.showPanel('details');
       return 'showing the details of what is selected';

@@ -1,5 +1,7 @@
 import type { Query } from '../features/builder/build';
 import { dashboards } from './dashboards.svelte';
+import { reports } from './reports.svelte';
+import { writeDraft } from '../features/reports/page';
 import { drivers } from './drivers.svelte';
 import type { ChartSpec } from '../features/sql/chartData';
 import { locale, tr } from '../lib/i18n';
@@ -254,6 +256,15 @@ export interface DashboardTab {
   board: string;
 }
 
+export interface ReportTab {
+  id: string;
+  kind: 'report';
+  title: string;
+  /** A report may read several connections. */
+  connId: '';
+  report: string;
+}
+
 /** A relation the database doesn't declare, noted by the user. */
 export interface VirtualKey {
   connId: string;
@@ -264,7 +275,7 @@ export interface VirtualKey {
   toColumns: string[];
 }
 
-export type Tab = BuilderTab | DashboardTab | HistoryTab | GitTab | SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab | DebugTab;
+export type Tab = BuilderTab | DashboardTab | ReportTab | HistoryTab | GitTab | SqlTab | TableTab | SessionsTab | DesignTab | ErTab | SearchTab | TasksTab | CompareTab | DebugTab;
 
 export interface Settings {
   /** A theme id from themes.ts, or 'auto' to follow the system. */
@@ -434,6 +445,9 @@ class AppState {
   /** A dashboard shows up in the projects of the connections it reads. */
   showsDashboard(d: { widgets: { connId: string }[] }) {
     return !d.widgets.length || d.widgets.some((w) => this.inProject(w.connId));
+  }
+  showsReport(r: { queries: { connId: string }[] }) {
+    return !r.queries.length || r.queries.some((q) => this.inProject(q.connId));
   }
   /** The connections to choose from in a list, always with the one already chosen. */
   choices(id?: string | null) {
@@ -1251,6 +1265,43 @@ class AppState {
     this.activeTabId = tab.id;
   }
 
+  openReport(id: string) {
+    const open = this.tabs.find((t) => t.kind === 'report' && t.report === id);
+    const report = reports.get(id);
+    if (!open && !report) return;
+    const tab = open ?? ({ id: uid('r'), kind: 'report', title: report!.name, connId: '', report: id } satisfies ReportTab);
+    if (!open) this.tabs.push(tab);
+    this.activeTabId = tab.id;
+  }
+
+  /** Asks the assistant for a page; the report opens from its answer. */
+  newReport(connId = this.aiConnId ?? this.activeConnId ?? this.mine[0]?.id) {
+    const c = this.conn(connId);
+    if (!c) return void (this.dialog = { kind: 'connection', config: null });
+    this.confirm({
+      title: tr('Novo relatório', 'New report'),
+      body: tr(`O Claude desenha a página e o Sonda põe os números de ${c.name}. Diga o que ela deve mostrar e para quem é.`, `Claude draws the page and Sonda puts in the numbers of ${c.name}. Say what it should show and who it is for.`),
+      input: { label: tr('O que o relatório deve mostrar', 'What the report should show'), value: '' },
+      buttons: [{ label: tr('Pedir ao Claude', 'Ask Claude'), tone: 'primary', action: (what) => this.askReport(c.id, tr(`Faça um relatório em página HTML para apresentar: ${what}`, `Make a report as an HTML page to present: ${what}`)) }],
+    });
+  }
+  private askReport(connId: string, text: string) {
+    this.activeConnId = connId;
+    this.toggleAi(true);
+    void this.askAi(connId, text);
+  }
+  changeReport(id: string) {
+    const r = reports.get(id);
+    const connId = r?.queries.find((q) => this.conn(q.connId))?.connId;
+    if (!r || !connId) return;
+    this.confirm({
+      title: tr(`Mudar ${r.name}`, `Change ${r.name}`),
+      body: tr('Diga ao Claude o que mudar. O relatório de agora só muda quando você aceitar a resposta.', 'Tell Claude what to change. The current report only changes when you accept the answer.'),
+      input: { label: tr('O que mudar', 'What to change'), value: '' },
+      buttons: [{ label: tr('Pedir ao Claude', 'Ask Claude'), tone: 'primary', action: (what) => this.askReport(connId, `${tr(`Mude a página HTML deste relatório: ${what}`, `Change the HTML page of this report: ${what}`)}\n\n\`\`\`html\n${writeDraft({ title: r.name, queries: r.queries, html: r.html })}\n\`\`\``) }],
+    });
+  }
+
   newDashboard() {
     this.confirm({
       title: tr('Novo painel', 'New dashboard'),
@@ -1702,7 +1753,9 @@ class AppState {
 
   /** The connection the assistant talks about: the active tab's, or the one picked. */
   get aiConnId(): string | null {
-    return this.activeTab?.connId ?? this.activeConnId ?? null;
+    const t = this.activeTab;
+    if (t?.kind === 'report') return reports.get(t.report)?.queries.find((q) => this.conn(q.connId))?.connId ?? this.activeConnId ?? null;
+    return t?.connId ?? this.activeConnId ?? null;
   }
 
   /** Tells the details panel how to read the selection of a tab, while the tab is open. */
