@@ -2,6 +2,47 @@
 
 use super::*;
 
+/// The tables of every database that a connection joins, in one question,
+/// with the types that the values arrive with.
+async fn joined_tables(pool: &db::Pool) -> Result<ai::SchemaTables> {
+    let system: Vec<String> = pool
+        .schemas()
+        .await?
+        .into_iter()
+        .filter(|s| s.system)
+        .map(|s| s.name)
+        .collect();
+    let mut c: app::ports::Session = app::ports::Database::acquire(pool).await?;
+    let rows = c
+        .fetch(
+            "SELECT table_catalog, table_schema, table_name, column_name, data_type FROM information_schema.columns ORDER BY table_catalog, table_schema, table_name, ordinal_position",
+            100_000,
+        )
+        .await
+        .map_err(|e| anyhow!("{}", e.message))?;
+    let mut out: ai::SchemaTables = vec![];
+    for r in rows {
+        let at = |i: usize| app::rows::text(r.get(i));
+        let schema = format!("{}.{}", at(0), at(1));
+        if system.contains(&schema) || at(1) == "information_schema" {
+            continue;
+        }
+        if out.last().is_none_or(|(s, _)| *s != schema) {
+            out.push((schema, vec![]));
+        }
+        let Some((_, tables)) = out.last_mut() else {
+            continue;
+        };
+        if tables.last().is_none_or(|(t, _)| *t != at(2)) {
+            tables.push((at(2), vec![]));
+        }
+        if let Some((_, columns)) = tables.last_mut() {
+            columns.push(format!("{} {}", at(3), ai::sql_type(&at(4))));
+        }
+    }
+    Ok(out)
+}
+
 impl Service {
     /// Starts one assistant turn.
     pub(super) async fn ai_ask(&self, a: AiAskArg) -> Result<AiStarted> {
@@ -14,13 +55,25 @@ impl Service {
             .as_str()
             .unwrap_or("postgres")
             .to_string();
-        let knowledge = self.ai.knowledge(&a.id);
+        let (joined, knowledge) = self.ai_joined(&conn);
         let mut message = String::new();
         if a.session_id.is_none() {
-            let mut tables = vec![];
-            if let (Ok(open), Some(schema)) = (self.pool(&a.id).await, a.schema.as_deref()) {
-                if let Ok(c) = open.pool.completion(schema).await {
-                    tables = c.into_iter().collect();
+            let mut tables: ai::SchemaTables = vec![];
+            if let Ok(open) = self.pool(&a.id).await {
+                // The question doesn't wait for a slow list: there are tools.
+                let limit = std::time::Duration::from_secs(5);
+                let list = async {
+                    match (&a.schema, joined.is_empty()) {
+                        (_, false) => joined_tables(&open.pool).await,
+                        (Some(s), true) => {
+                            let c = open.pool.completion(s).await?;
+                            Ok(vec![(s.clone(), c.into_iter().collect())])
+                        }
+                        (None, true) => Ok(vec![]),
+                    }
+                };
+                if let Ok(Ok(found)) = tokio::time::timeout(limit, list).await {
+                    tables = found;
                 }
             }
             message.push_str(&ai::context_block(
@@ -29,6 +82,7 @@ impl Service {
                 &conn.database,
                 a.schema.as_deref(),
                 &knowledge,
+                &joined,
                 &tables,
             ));
         } else if let Some(schema) = &a.schema {
@@ -77,7 +131,7 @@ impl Service {
             config,
             workdir,
             knowledge,
-            rules: ai::rules(&conn.name, &driver),
+            rules: ai::rules(&conn.name, &driver, &joined),
             message,
             resume: a.session_id,
             mcp,
@@ -99,6 +153,34 @@ impl Service {
         }
         jobs.insert(id.clone(), job);
         Ok(AiStarted { job_id: id })
+    }
+
+    /// The databases of a joined connection, and what the assistant knows
+    /// about it and about each of them.
+    fn ai_joined(&self, conn: &ConnectionConfig) -> (Vec<ai::JoinedDatabase>, ai::Knowledge) {
+        let mut knowledge = self.ai.knowledge(&conn.id);
+        let mut joined = vec![];
+        for s in conn.jdbc.iter().flat_map(|j| &j.sources) {
+            let Ok(c) = self.find(&s.connection_id) else {
+                continue;
+            };
+            let k = self.ai.knowledge(&s.connection_id);
+            for f in k.folders {
+                if !knowledge.folders.contains(&f) {
+                    knowledge.folders.push(f);
+                }
+            }
+            joined.push(ai::JoinedDatabase {
+                alias: s.alias.clone(),
+                name: c.name.clone(),
+                driver: serde_json::to_value(c.driver)
+                    .ok()
+                    .and_then(|d| d.as_str().map(str::to_string))
+                    .unwrap_or_default(),
+                notes: k.notes,
+            });
+        }
+        (joined, knowledge)
     }
 
     pub(super) fn ai_job(&self, id: &str) -> Result<Arc<std::sync::Mutex<ai::Job>>> {
