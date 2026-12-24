@@ -154,7 +154,8 @@ A interface segue o idioma do sistema: português ou inglês.
   usando o Claude Code instalado no seu computador, com a conta em que você
   entrou nele; o uso conta no limite do seu plano e o Sonda nunca vê o login.
   Cada conexão tem um "conhecimento": pastas (por exemplo, o código que carrega
-  o banco) e notas que a IA lê. Ela também consulta o banco por um servidor do
+  o banco) e notas que a IA lê. Numa conexão que junta bancos, ela conhece as tabelas de todos, usa o conhecimento
+  de cada um e escreve uma única consulta que cruza todos. Ela também consulta o banco por um servidor do
   próprio Sonda que só lê: comandos que alteram são recusados e, no PostgreSQL
   e no MySQL, cada consulta roda numa transação só de leitura. No editor, uma
   linha `@ai o que você quer` com Ctrl+Enter vira o SQL; o botão "IA" manda o

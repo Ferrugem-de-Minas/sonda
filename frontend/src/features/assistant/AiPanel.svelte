@@ -18,6 +18,9 @@
   const status = $derived(app.aiStatus);
   const draft = $derived(connId ? (app.aiDraft[connId] ?? '') : '');
 
+  /** The databases that this connection joins. */
+  const joined = $derived((conn?.jdbc?.sources ?? []).map((s) => app.conn(s.connectionId)?.name).filter((n) => !!n) as string[]);
+
   // Knowledge form.
   let folders = $state<string[]>([]);
   let notes = $state('');
@@ -172,11 +175,15 @@
 
   const sqlTab = $derived(app.activeTab?.kind === 'sql' && app.activeTab.connId === connId);
 
-  const SUGGESTIONS = [
+  const SUGGESTIONS = $derived(joined.length ? [
+    tr('O que tem em cada banco, e o que liga uns aos outros?', 'What is in each database, and what links them?'),
+    tr('O que está num banco e falta nos outros?', 'What is in one database and missing in the others?'),
+    tr('Escreva uma consulta que cruze as tabelas principais dos bancos.', 'Write a query that joins the main tables of the databases.'),
+  ] : [
     tr('O que tem neste banco? Resuma as tabelas principais.', 'What is in this database? Summarize the main tables.'),
     tr('De onde vêm os dados das tabelas mais importantes?', 'Where does the data in the most important tables come from?'),
     tr('Quais consultas eu deveria ter prontas para acompanhar este banco?', 'Which queries should I have ready to keep track of this database?'),
-  ];
+  ]);
 </script>
 
 {#snippet line(parts: Inline[])}{#each parts as p, i (i)}{#if p.t === 'code'}<code>{p.v}</code>{:else if p.t === 'b'}<b>{p.v}</b>{:else if p.t === 'i'}<i>{p.v}</i>{:else}{p.v}{/if}{/each}{/snippet}
@@ -249,6 +256,7 @@
     <div class="pane scroll-thin">
       <h3>{tr('Conhecimento de', 'Knowledge about')} {conn?.name}</h3>
       <p class="muted">{tr('A IA lê estas pastas para entender de onde os dados vêm e o que significam, por exemplo o código que carrega o banco. Ela só lê: não altera arquivos nem o banco.', "The AI reads these folders to understand where the data comes from and what it means, for example the code that loads the database. It only reads: it doesn't change files or the database.")}</p>
+      {#if joined.length}<p class="muted">{tr(`Esta conexão junta ${joined.join(', ')}. O conhecimento de cada um já vale aqui; escreva só o que é da junção, como a coluna que liga um ao outro.`, `This connection joins ${joined.join(', ')}. What you wrote about each one already applies here; write only what is about joining them, such as the column that links one to the other.`)}</p>{/if}
       <div class="folders">
         {#each folders as f (f)}
           <div class="folder">

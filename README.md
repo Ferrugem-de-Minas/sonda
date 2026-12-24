@@ -154,7 +154,8 @@ The interface follows the system language: Portuguese or English.
   using the Claude Code installed on your computer, with the account you
   logged in to there; usage counts toward your plan's limit and Sonda never sees the login.
   Each connection has its "knowledge": folders (for example, the code that loads
-  the database) and notes that the AI reads. It also queries the database through a server of
+  the database) and notes that the AI reads. In a connection that joins databases, it knows the tables of all of them,
+  uses the knowledge of each one and writes a single query across them. It also queries the database through a server of
   Sonda's own that only reads: commands that change anything are refused and, in PostgreSQL
   and MySQL, each query runs in a read-only transaction. In the editor, a
   line `@ai what you want` with Ctrl+Enter becomes the SQL; the "AI" button sends the

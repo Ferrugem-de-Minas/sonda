@@ -712,15 +712,76 @@ impl Parser {
     }
 }
 
-/// The rules every turn carries.
-pub fn rules(conn_name: &str, driver: &str) -> String {
-    let dialect = match driver {
+/// One of the databases of a connection that joins several.
+#[derive(Debug, Clone, Default)]
+pub struct JoinedDatabase {
+    pub alias: String,
+    /// The name of its own connection.
+    pub name: String,
+    pub driver: String,
+    /// What the person wrote about it.
+    pub notes: String,
+}
+
+/// Columns by table, by schema.
+pub type SchemaTables = Vec<(String, Vec<(String, Vec<String>)>)>;
+
+/// The SQL name of a type of the engine that joins databases.
+pub fn sql_type(engine: &str) -> String {
+    match engine.split(['(', ' ']).next().unwrap_or("") {
+        "Utf8" | "LargeUtf8" | "Utf8View" => "text".into(),
+        "Int8" | "Int16" | "Int32" | "UInt8" | "UInt16" => "int".into(),
+        "Int64" | "UInt32" | "UInt64" => "bigint".into(),
+        "Float16" | "Float32" | "Float64" => "double".into(),
+        "Boolean" => "boolean".into(),
+        "Date32" | "Date64" => "date".into(),
+        "Timestamp" => "timestamp".into(),
+        "Binary" | "LargeBinary" | "BinaryView" => "binary".into(),
+        "Decimal128" | "Decimal256" => match engine.split_once('(') {
+            Some((_, size)) => format!("decimal({}", size.replace(' ', "")),
+            None => "decimal".into(),
+        },
+        _ => engine.to_lowercase(),
+    }
+}
+
+fn dialect_name(driver: &str) -> &str {
+    match driver {
         "postgres" => "PostgreSQL",
         "mysql" => "MySQL",
         "sqlite" => "SQLite",
         "clickhouse" => "ClickHouse",
+        "oracle" => "Oracle",
+        "sqlserver" => "SQL Server",
         other => other,
-    };
+    }
+}
+
+/// What changes when the connection joins several databases.
+fn joined_rules(joined: &[JoinedDatabase]) -> String {
+    let list: Vec<String> = joined
+        .iter()
+        .map(|d| format!("{} = \"{}\" ({})", d.alias, d.name, dialect_name(&d.driver)))
+        .collect();
+    format!(
+        "\n\nThis connection joins {} databases, and one statement can use all of them: {}.\n\
+         - Always write tables as alias.schema.table (in MySQL and ClickHouse the schema is the database; in SQLite it is main), even for the schema open in the editor. When the question doesn't say which database, look in all of them: tables with the same name in two databases are different tables, and in the answer say which database each number comes from.\n\
+         - The SQL is DataFusion's, close to PostgreSQL's, no matter the database of the table: no backticks, no TOP, LIMIT for paging, CAST(x AS type), || to join text. Names without quotes become lowercase; use double quotes for the others.\n\
+         - Types without an equivalent (JSON, arrays, enums, intervals, PostgreSQL's money) arrive as text, and so do the dates of SQLite: CAST them to compare or add up, looking at the format of a few values first; money needs its symbol and separators removed first.\n\
+         - Ids of different databases match only if the data says so: before joining, look for a key that both share (e-mail, document, code), check it with a small query, and say what you assumed.\n\
+         - Filter early and name only the columns needed: what can't run in one database is brought here and joined on this computer.\n\
+         - No key or index goes across databases, and a suggestion of an index or of a change belongs to one database: write it in that one's own SQL, without the alias, and say in which connection to run it.",
+        joined.len(),
+        list.join(", ")
+    )
+}
+
+/// The rules every turn carries.
+pub fn rules(conn_name: &str, driver: &str, joined: &[JoinedDatabase]) -> String {
+    if !joined.is_empty() {
+        return format!("{}{}", rules(conn_name, "SQL", &[]), joined_rules(joined));
+    }
+    let dialect = dialect_name(driver);
     crate::trf!(
         "Você está dentro do Sonda, um cliente de banco de dados, ajudando a pessoa com o banco \"{conn_name}\" ({dialect}).\n\
          - Responda em português do Brasil, direto e curto, em Markdown.\n\
@@ -738,6 +799,9 @@ pub fn rules(conn_name: &str, driver: &str) -> String {
     )
 }
 
+/// Characters of the message that the tables may take.
+const MAX_TABLES_TEXT: usize = 24_000;
+
 /// The context sent with the first message of a conversation.
 pub fn context_block(
     conn_name: &str,
@@ -745,7 +809,8 @@ pub fn context_block(
     database: &str,
     schema: Option<&str>,
     knowledge: &Knowledge,
-    tables: &[(String, Vec<String>)],
+    joined: &[JoinedDatabase],
+    tables: &SchemaTables,
 ) -> String {
     let mut s = String::from("<sonda_context>\n");
     s.push_str(&format!("Connection: {conn_name} ({driver}"));
@@ -755,6 +820,12 @@ pub fn context_block(
     s.push_str(")\n");
     if let Some(sc) = schema {
         s.push_str(&format!("Schema open in the editor: {sc}\n"));
+    }
+    for d in joined.iter().filter(|d| !d.notes.trim().is_empty()) {
+        s.push_str(&format!(
+            "The person's notes about {} ({}):\n{}\n",
+            d.alias, d.name, d.notes
+        ));
     }
     if !knowledge.folders.is_empty() {
         s.push_str("Knowledge folders (read them with Read, Glob and Grep):\n");
@@ -767,21 +838,33 @@ pub fn context_block(
         s.push_str(&knowledge.notes);
         s.push('\n');
     }
-    if !tables.is_empty() {
-        let full: usize = tables
-            .iter()
-            .map(|(t, c)| t.len() + c.iter().map(|x| x.len() + 2).sum::<usize>() + 4)
-            .sum();
+    let columns: usize = tables
+        .iter()
+        .flat_map(|(_, t)| t)
+        .map(|(t, c)| t.len() + c.iter().map(|x| x.len() + 2).sum::<usize>() + 4)
+        .sum();
+    let names: usize = tables
+        .iter()
+        .flat_map(|(_, t)| t)
+        .map(|(t, _)| t.len() + 2)
+        .sum();
+    for (schema, list) in tables.iter().filter(|(_, t)| !t.is_empty()) {
+        if columns > MAX_TABLES_TEXT && names > MAX_TABLES_TEXT {
+            s.push_str(&format!(
+                "{schema} has {} tables (use list_tables)\n",
+                list.len()
+            ));
+            continue;
+        }
         s.push_str(&format!(
-            "Tables in {} (use describe_table for types and keys):\n",
-            schema.unwrap_or("the schema")
+            "Tables in {schema} (use describe_table for types and keys):\n"
         ));
-        if full <= 24_000 {
-            for (t, cols) in tables {
+        if columns <= MAX_TABLES_TEXT {
+            for (t, cols) in list {
                 s.push_str(&format!("- {t}({})\n", cols.join(", ")));
             }
         } else {
-            let names: Vec<&str> = tables.iter().map(|(t, _)| t.as_str()).collect();
+            let names: Vec<&str> = list.iter().map(|(t, _)| t.as_str()).collect();
             s.push_str(&names.join(", "));
             s.push('\n');
         }
@@ -859,6 +942,50 @@ mod tests {
         assert_eq!(p.events[0].text, "Olá");
         j.done = true;
         assert_eq!(poll(&j, 1).next, 2);
+    }
+
+    #[test]
+    fn a_joined_connection_says_which_databases_it_has() {
+        let db = |alias: &str, driver: &str, notes: &str| JoinedDatabase {
+            alias: alias.into(),
+            name: alias.to_uppercase(),
+            driver: driver.into(),
+            notes: notes.into(),
+        };
+        let both = [
+            db("crm", "postgres", "status 3 is lost"),
+            db("shop", "mysql", ""),
+        ];
+        let r = rules("All", "ansi", &both);
+        assert!(r.contains("crm = \"CRM\" (PostgreSQL), shop = \"SHOP\" (MySQL)"));
+        assert!(!r.contains("ansi"));
+        assert!(!rules("One", "mysql", &[]).contains("alias"));
+
+        let t = |n: &str, cols: usize| {
+            (
+                n.to_string(),
+                (0..cols).map(|i| format!("column_{i}")).collect::<Vec<_>>(),
+            )
+        };
+        let k = Knowledge::default();
+        let text = |tables: SchemaTables| {
+            context_block("All", "ansi", "", Some("crm.public"), &k, &both, &tables)
+        };
+        let small = text(vec![
+            ("crm.public".into(), vec![t("people", 2)]),
+            ("shop.shop".into(), vec![t("orders", 1)]),
+        ]);
+        assert!(small.contains("notes about crm (CRM):\nstatus 3 is lost"));
+        assert!(small.contains("Tables in crm.public"));
+        assert!(small.contains("- people(column_0, column_1)"));
+        assert!(small.contains("- orders(column_0)"));
+        assert_eq!(sql_type("Decimal128(12, 2)"), "decimal(12,2)");
+        assert_eq!(sql_type("Timestamp(µs, \"UTC\")"), "timestamp");
+        // Too much for the columns, then too much for the names.
+        let wide = text(vec![("shop.shop".into(), vec![t("orders", 4000)])]);
+        assert!(wide.contains("orders") && !wide.contains("column_0"));
+        let many = (0..5000).map(|i| t(&format!("table_{i}"), 1)).collect();
+        assert!(text(vec![("shop.shop".into(), many)]).contains("shop.shop has 5000 tables"));
     }
 
     #[test]
