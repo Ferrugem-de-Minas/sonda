@@ -65,13 +65,15 @@ export function compose(html: string, title: string, data: ReportData, file = fa
   const script = (code: string) => `<script nonce="${nonce}">${code}</script>`;
   const text = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const pdf = file
-    ? `<style>#sonda-pdf{position:fixed;right:16px;bottom:16px;z-index:2147483647;font:500 14px system-ui,sans-serif;padding:9px 16px;border:0;border-radius:8px;background:#1f2a5a;color:#fff;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.25)}@media print{#sonda-pdf{display:none}}</style>` +
+    ? `<style>#sonda-pdf{position:fixed;right:16px;bottom:16px;z-index:2147483647;font:500 14px system-ui,sans-serif;padding:9px 16px;border:0;border-radius:8px;background:#1f2a5a;color:#fff;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.25)}@media(max-width:640px){#sonda-pdf{position:static;display:block;margin:24px auto}}@media print{#sonda-pdf{display:none!important}}</style>` +
       script(`addEventListener('DOMContentLoaded',()=>{const b=document.createElement('button');b.id='sonda-pdf';b.textContent=${safeJson(tr('Salvar em PDF', 'Save as PDF'))};b.addEventListener('click',()=>print());document.body.append(b)})`)
     : '';
   // Before anything of the page: what comes later can only make the policy stricter.
   return [
     '<!doctype html>',
     '<meta charset="utf-8">',
+    // Weak defaults, which the page's own styles win over.
+    '<style>@media print{h1,h2,h3,h4{break-after:avoid}svg,figure,tr{break-inside:avoid}p{orphans:3;widows:3}}</style>',
     `<meta http-equiv="Content-Security-Policy" content="${POLICY.replace('{nonce}', nonce)}">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">',
     /<title\b/i.test(html) ? '' : `<title>${text(title)}</title>`,

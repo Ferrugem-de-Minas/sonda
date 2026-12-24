@@ -49,6 +49,7 @@ A interface segue o idioma do sistema: português ou inglês.
   O Claude no terminal pode criá-los e mudar um quadro por vez.
 - **Relatórios para apresentar**: diga o que quer mostrar e o Claude desenha uma página, no assistente ou no terminal. O
   Sonda põe os números das suas consultas, então nenhum é digitado pela IA, e um clique atualiza tudo no mês seguinte.
+  Escolha um estilo (Executivo, Editorial, Escuro para telão, Minimalista) ou deixe com o Claude, e troque depois.
   Salve num arquivo HTML único, que abre em qualquer navegador sem internet, e gere o PDF a partir dele. A página roda
   isolada: não alcança a internet, os seus bancos nem o app.
 - Histórico de todos os comandos, de todas as conexões, com busca (Ctrl+H).

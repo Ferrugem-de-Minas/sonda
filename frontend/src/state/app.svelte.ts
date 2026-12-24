@@ -300,11 +300,22 @@ export interface ConfirmDialog {
   body: string;
   sql?: string;
   /** Text field asked before confirming (e.g. the new name). */
-  input?: { label: string; value: string; /** Only this text confirms. */ match?: string };
+  input?: { label: string; value: string; /** Only this text confirms. */ match?: string; /** Room for more than one line. */ long?: boolean };
+  /** One of a few options, passed along with the text. */
+  choice?: { label: string; value: string; /** Enough without the text. */ alone?: boolean; options: { id: string; label: string; hint: string }[] };
   /** Closed without choosing a button. */
   cancel?: () => void;
-  buttons: { label: string; tone?: 'primary' | 'danger'; action: (input: string) => void | Promise<void> }[];
+  buttons: { label: string; tone?: 'primary' | 'danger'; action: (input: string, choice: string) => void | Promise<void> }[];
 }
+
+/** The looks of a report that the assistant knows by name (see REPORT_RULES in claude_code.rs). */
+const reportStyles = () => [
+  { id: 'Executive', label: tr('Executivo', 'Executive'), hint: tr('sóbrio, para a diretoria', 'sober, for a board') },
+  { id: 'Editorial', label: 'Editorial', hint: tr('como uma revista de negócios', 'like a business magazine') },
+  { id: 'Dark', label: tr('Escuro', 'Dark'), hint: tr('números enormes, para o telão', 'huge numbers, for a big screen') },
+  { id: 'Minimal', label: tr('Minimalista', 'Minimal'), hint: tr('só o essencial, com muito espaço', 'only the essential, with a lot of space') },
+];
+const inStyle = (id: string) => (id ? tr(`\nEstilo: ${id}`, `\nStyle: ${id}`) : '');
 
 export const noEdits = (): PendingEdits => ({ changed: {}, deleted: [], added: [] });
 export const editCount = (e: PendingEdits) => Object.keys(e.changed).length + e.deleted.length + e.added.length;
@@ -1281,8 +1292,9 @@ class AppState {
     this.confirm({
       title: tr('Novo relatório', 'New report'),
       body: tr(`O Claude desenha a página e o Sonda põe os números de ${c.name}. Diga o que ela deve mostrar e para quem é.`, `Claude draws the page and Sonda puts in the numbers of ${c.name}. Say what it should show and who it is for.`),
-      input: { label: tr('O que o relatório deve mostrar', 'What the report should show'), value: '' },
-      buttons: [{ label: tr('Pedir ao Claude', 'Ask Claude'), tone: 'primary', action: (what) => this.askReport(c.id, tr(`Faça um relatório em página HTML para apresentar: ${what}`, `Make a report as an HTML page to present: ${what}`)) }],
+      input: { label: tr('O que o relatório deve mostrar', 'What the report should show'), value: '', long: true },
+      choice: { label: tr('Estilo', 'Style'), value: '', options: [{ id: '', label: tr('Claude escolhe', 'Claude picks'), hint: tr('o que combina com o assunto', 'what fits the subject') }, ...reportStyles()] },
+      buttons: [{ label: tr('Pedir ao Claude', 'Ask Claude'), tone: 'primary', action: (what, style) => this.askReport(c.id, tr(`Faça um relatório em página HTML para apresentar: ${what}`, `Make a report as an HTML page to present: ${what}`) + inStyle(style)) }],
     });
   }
   private askReport(connId: string, text: string) {
@@ -1297,8 +1309,9 @@ class AppState {
     this.confirm({
       title: tr(`Mudar ${r.name}`, `Change ${r.name}`),
       body: tr('Diga ao Claude o que mudar. O relatório de agora só muda quando você aceitar a resposta.', 'Tell Claude what to change. The current report only changes when you accept the answer.'),
-      input: { label: tr('O que mudar', 'What to change'), value: '' },
-      buttons: [{ label: tr('Pedir ao Claude', 'Ask Claude'), tone: 'primary', action: (what) => this.askReport(connId, `${tr(`Mude a página HTML deste relatório: ${what}`, `Change the HTML page of this report: ${what}`)}\n\n\`\`\`html\n${writeDraft({ title: r.name, queries: r.queries, html: r.html })}\n\`\`\``) }],
+      input: { label: tr('O que mudar', 'What to change'), value: '', long: true },
+      choice: { label: tr('Estilo', 'Style'), value: '', alone: true, options: [{ id: '', label: tr('Manter', 'Keep'), hint: tr('o visual de agora', 'the current look') }, ...reportStyles()] },
+      buttons: [{ label: tr('Pedir ao Claude', 'Ask Claude'), tone: 'primary', action: (what, style) => this.askReport(connId, `${tr(`Mude a página HTML deste relatório: ${what || 'só o visual'}`, `Change the HTML page of this report: ${what || 'only the look'}`)}${inStyle(style)}\n\n\`\`\`html\n${writeDraft({ title: r.name, queries: r.queries, html: r.html })}\n\`\`\``) }],
     });
   }
 

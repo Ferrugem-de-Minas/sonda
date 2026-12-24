@@ -781,7 +781,17 @@ const REPORT_RULES: &str = r#"- Reports are the exception to answering in Markdo
   - never type a number, a name or a conclusion that came from the data: read everything from sonda.data in the script, and write sentences that stay true when the numbers change. Handle no rows and null.
   - no network, libraries, storage or attributes such as onclick: draw charts with SVG made by the script, use system fonts and addEventListener. Put values in with textContent, or escape them.
   - queries only read, and bring totals ready to show, not raw rows: whoever gets the file can read everything in it. No personal data unless asked for.
-  - make it worth presenting: a clear title, the main finding first, few numbers highlighted, charts with labels and units, good contrast, fits a phone, and @media print for A4 without cutting charts in half.
+  - content: a clear title, the main finding first, few numbers highlighted, charts with labels and units, good contrast, fits a phone, and @media print for A4.
+  - in print, wrap each title with its text, legend and chart in one block with break-inside: avoid, so that no title stays on one page and its chart on the next; shrink heights and spaces so that a section fits; the paper is white, with no page-wide background colour; the notes at the end are small, so that no page is left with a line or two.
+  - design it like an art director would for this subject and this audience, not like a template. Decide first on one idea for the page, a palette of one accent and its neutrals (a second colour only when it means something), and a type scale with real contrast between the biggest number and the text. Open with a cover that carries the main finding. Give sections different weights and layouts, following the story, instead of a grid of equal white cards on grey.
+  - pick each chart for its question: a line or area for a trend, two lines for this year against the last, a slope or a dumbbell for before and after, ordered bars for a ranking, a single stacked bar for parts of a whole, small multiples for many series. Don't repeat the same chart for everything, and highlight the mark the sentence talks about while the others stay quiet.
+  - charts are drawn at the real width of their container and again when it changes, with text of at least 12px. No label may be covered or cut: measure it with getBBox, and move it, shorten it or leave it out when it touches a bar, a line, another label or the edge.
+  - a short entrance animation is welcome, but the page must be whole without it, with prefers-reduced-motion and in print. Interaction (a filter, a tooltip) only when it answers a question.
+  - styles the person can choose by name; without one, pick what fits the subject:
+    Executive: for a board. Light, sober, dense but calm; dark ink with one deep accent, sans-serif, the finding as the headline and the key numbers in one ruled strip, conclusions as the titles of the charts.
+    Editorial: a business magazine. Large serif headline (Georgia, "Noto Serif", serif), warm paper tone, a standfirst, numbered sections, text in narrow columns beside wide charts, thin rules, a pull quote made from the data.
+    Dark: for a big screen across the room. Near-black background, huge light numbers, one luminous accent, thick marks, little text, each section filling about one screen. In print it becomes light.
+    Minimal: almost nothing. White, a lot of space, one typeface, black with a single accent, no cards, borders or shadows, one idea at a time, hairline charts labelled directly.
   - to change a report, answer with the whole block again, with the same title."#;
 
 /// The rules every turn carries.

@@ -48,7 +48,8 @@ The interface follows the system language: Portuguese or English.
 - Dashboards: charts, big numbers and tables from queries of several connections, refreshed by themselves.
   Claude in the terminal can create them and change one widget at a time.
 - **Reports to present**: say what you want to show and Claude designs a page, in the assistant or in the terminal. Sonda
-  puts in the numbers from your queries, so none is typed by the AI, and one click updates them next month. Save it as a
+  puts in the numbers from your queries, so none is typed by the AI, and one click updates them next month. Pick a look
+  (Executive, Editorial, Dark for a big screen, Minimal) or let Claude choose, and change it later. Save it as a
   single HTML file that opens in any browser without internet, and make a PDF from it. The page runs isolated: it can't
   reach the network, your databases or the app.
 - History of every command, of all connections, with search (Ctrl+H).
