@@ -46,6 +46,7 @@ A interface segue o idioma do sistema: português ou inglês.
 - Montador de consultas: escolha as tabelas, que já entram ligadas pelas chaves, marque colunas, resuma e filtre.
 - Resultado em grade, gráfico ou texto; fixe um para comparar com o próximo; mensagens do servidor na aba Saída.
 - Painéis: gráficos, números grandes e tabelas de consultas de várias conexões, atualizados sozinhos.
+  O Claude no terminal pode criá-los e mudar um quadro por vez.
 - Histórico de todos os comandos, de todas as conexões, com busca (Ctrl+H).
 - No editor SQL, Ctrl+clique ou F12 abre a tabela ou função sob o cursor, passar o mouse mostra as colunas, os
   comandos se dobram, e Ctrl+Shift+O lista os do script.

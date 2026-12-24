@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { locale, tr } from '../../lib/i18n';
   import type { ResultSet } from '../../api/types';
   import { app } from '../../state/app.svelte';
   import { closeWidget, dashboards, readWidget, type Dashboard, type Widget } from '../../state/dashboards.svelte';
   import ChartView from '../sql/ChartView.svelte';
+  import { guess, type ChartKind } from '../sql/chartData';
   import Icon from '../../components/Icon.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
 
@@ -16,8 +17,11 @@
   let menu = $state<{ x: number; y: number; items: (MenuItem | '-')[] } | null>(null);
   const conn = $derived(app.conn(widget.connId));
 
+  /** What was asked for during a reading, which may already be old. */
+  let again = false;
   async function load() {
-    if (loading || !conn) return;
+    if (!conn) return;
+    if (loading) return void (again = true);
     loading = true;
     try {
       // A timer must not open a password window: it waits for someone to connect.
@@ -29,11 +33,20 @@
       error = String((e as Error).message ?? e);
     } finally {
       loading = false;
+      if (again) {
+        again = false;
+        void load();
+      }
     }
   }
   $effect(() => {
-    void tick;
-    if (visible) void load();
+    void [tick, widget.connId, widget.schema, widget.sql];
+    // Only those ask for a reading: following what it changes would read without end.
+    if (visible) untrack(() => void load());
+  });
+  // Someone connected, and this one was waiting for it.
+  $effect(() => {
+    if (app.servers[widget.connId] && visible) untrack(() => error && void load());
   });
   onDestroy(() => void closeWidget(widget));
 
@@ -41,6 +54,18 @@
     f();
     dashboards.save();
   };
+  const KINDS: [ChartKind, string][] = [
+    ['column', tr('Gráfico de colunas', 'Column chart')],
+    ['bar', tr('Gráfico de barras', 'Bar chart')],
+    ['line', tr('Gráfico de linha', 'Line chart')],
+    ['area', tr('Gráfico de área', 'Area chart')],
+    ['scatter', tr('Gráfico de dispersão', 'Scatter chart')],
+  ];
+  const drawn = $derived(widget.chart ?? (rs ? guess(rs.columns, rs.rows) : null));
+  function draw(kind: ChartKind) {
+    if (drawn) widget.chart = { ...drawn, kind };
+    widget.view = 'chart';
+  }
   function more(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const i = board.widgets.indexOf(widget);
@@ -49,7 +74,7 @@
       x: r.left,
       y: r.bottom + 4,
       items: [
-        { label: tr('Gráfico', 'Chart'), icon: 'chart', action: change(() => (widget.view = 'chart')) },
+        ...(drawn ? KINDS : []).map(([kind, label]) => ({ label, icon: widget.view === 'chart' && drawn?.kind === kind ? 'check' : 'chart', action: change(() => draw(kind)) })),
         { label: tr('Número grande', 'Big number'), icon: 'type', action: change(() => (widget.view = 'number')) },
         { label: tr('Tabela', 'Table'), icon: 'table', action: change(() => (widget.view = 'table')) },
         '-',

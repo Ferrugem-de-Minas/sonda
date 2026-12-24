@@ -46,6 +46,7 @@ The interface follows the system language: Portuguese or English.
 - Query builder: pick the tables, which come in already joined by their keys, check columns, summarize and filter.
 - Results as a grid, a chart or text; pin one to compare it with the next; server messages in the Output tab.
 - Dashboards: charts, big numbers and tables from queries of several connections, refreshed by themselves.
+  Claude in the terminal can create them and change one widget at a time.
 - History of every command, of all connections, with search (Ctrl+H).
 - In the SQL editor, Ctrl+click or F12 opens the table or function under the cursor, hovering shows the columns,
   statements fold, and Ctrl+Shift+O lists the ones of the script.

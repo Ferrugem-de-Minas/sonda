@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { build, guess, ticks } from './chartData';
+import { build, guess, ticks, wished } from './chartData';
 import type { ColumnInfo } from '../../api/types';
 
 const col = (name: string, typeName: string, kind: string) => ({ name, typeName, kind }) as ColumnInfo;
@@ -32,4 +32,15 @@ test('ticks are clean and hold every value', () => {
   expect(ticks(-3, 4)[0]).toBeLessThanOrEqual(-3);
   expect(ticks(5, 5)[0]).toBe(0);
   expect(ticks(0, 0)).toContain(0);
+});
+
+test('draws what was asked by column name, and guesses the rest', () => {
+  expect(wished(cols, rows, { kind: 'area' })).toEqual({ kind: 'area', x: 1, ys: [2], summary: 'sum' });
+  expect(wished(cols, rows, { x: 'ID', y: ['total'], summary: 'none' })).toMatchObject({ x: 0, ys: [2], summary: 'none' });
+  expect(wished(cols, rows, { kind: 'line' }, { kind: 'bar', x: 0, ys: [2], summary: 'max' })).toEqual({ kind: 'line', x: 0, ys: [2], summary: 'max' });
+  // An empty result still has its columns.
+  expect(wished(cols.slice(1), [], { kind: 'bar' })).toMatchObject({ kind: 'bar', x: 0, ys: [1] });
+  expect(() => wished(cols, rows, { y: ['price'] })).toThrow('id, city, total');
+  expect(() => wished(cols, rows, { y: ['city'] })).toThrow('not a number');
+  expect(() => wished([cols[1]], [['BH']], {})).toThrow('no column of numbers');
 });

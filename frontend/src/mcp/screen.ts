@@ -5,9 +5,10 @@ import { tr } from '../lib/i18n';
 import { compile, withComputed, type ComputedColumn } from '../lib/formula';
 import { app, type AdminView, type AiMessage, type Settings, type ShownResult, type Tab } from '../state/app.svelte';
 import { keysOf, normal, problem, SHORTCUTS } from '../lib/shortcuts';
-import { dashboards, readWidget } from '../state/dashboards.svelte';
+import { dashboards, readWidget, type Widget } from '../state/dashboards.svelte';
+import { wished, type ChartSpec } from '../features/sql/chartData';
 import { allThemes } from '../lib/themes.svelte';
-import { absolute, find, hideText, restore, show, type Handler } from './bridge';
+import { absolute, find, hideText, restore, show, type Args, type Call, type Handler } from './bridge';
 import { connection, given, message, noHidden, object, open, plain, resultText } from './common';
 
 /** The changed shortcuts, over the ones already changed; null goes back to the default. */
@@ -40,6 +41,34 @@ const tabOf = (wanted?: string): Tab => {
 const tabLine = (t: Tab) => `${t.id} ${t.kind} "${t.title}"${t.connId ? ` (${app.conn(t.connId)?.name})` : ''}${t.id === app.activeTabId ? ' [on screen]' : ''}${t.kind === 'sql' && t.inTransaction ? ' [open transaction]' : ''}${t.kind === 'sql' && t.running ? ' [running]' : ''}`;
 
 const ADMIN: Record<string, AdminView> = { dashboard: 'painel', sessions: 'sessoes', locks: 'travas', heavy_queries: 'consultas', users: 'usuarios', storage: 'espaco', backup: 'backup' };
+
+/** A widget as asked; over an old one, what isn't mentioned stays. */
+async function widgetFrom(a: Args, old: Widget | null, call: Call): Promise<Widget> {
+  const c = a.connection ? connection(a.connection) : old && app.conn(old.connId);
+  if (!c) throw new Error(`"${a.title ?? old?.title}": its connection was deleted; pass another one`);
+  if (a.sql !== undefined) noHidden(a.sql);
+  const w: Widget = {
+    id: old?.id ?? crypto.randomUUID().slice(0, 8), title: a.title ?? old?.title ?? '', connId: c.id, schema: a.schema ?? old?.schema ?? null,
+    sql: a.sql ?? old?.sql ?? '', view: a.view ?? (a.chart ? 'chart' : old?.view ?? 'chart'), chart: old?.chart ?? null, wide: a.wide ?? old?.wide ?? false,
+  };
+  if (!(await rpc('onlyReads', { sql: w.sql, dialect: c.driver }))) throw new Error(`"${w.title}": only queries that read can be on a dashboard`);
+  const moved = !!old && (old.sql !== w.sql || old.connId !== w.connId || old.schema !== w.schema);
+  // The chart keeps the places of the columns, so the result says where they are.
+  if (a.chart || (moved && w.chart)) {
+    await open(c.id, call);
+    try {
+      const rs = await readWidget(w, c.driver);
+      const wish = { ...a.chart, kind: a.chart?.type ?? (moved ? w.chart?.kind : undefined) };
+      w.chart = wished(rs.columns, rs.rows, wish, moved ? null : w.chart);
+    } catch (e) {
+      // Another query may not fit the old chart, and nobody asked for one now.
+      if (a.chart) throw new Error(`"${w.title}": ${message(e)}`);
+      w.chart = null;
+    }
+  }
+  return w;
+}
+const drawing = (s: ChartSpec | null) => (s ? `, ${s.kind} chart` : '');
 
 export const screen: Record<string, Handler> = {
   view_assistant: async (a) => {
@@ -89,7 +118,7 @@ export const screen: Record<string, Handler> = {
     const d = find(dashboards.list, a.dashboard, (x) => [x.id, x.name], 'dashboard');
     const out = [];
     for (const w of d.widgets) {
-      const head = `${w.title} [${w.view}] in ${app.conn(w.connId)?.name ?? 'deleted connection'}\n${w.sql}`;
+      const head = `${w.id} ${w.title} [${w.view}${w.view === 'chart' ? drawing(w.chart) : ''}${w.wide ? ', wide' : ''}] in ${app.conn(w.connId)?.name ?? 'deleted connection'}\n${w.sql}`;
       if (!a.read) out.push(head);
       else {
         const c = await open(w.connId, call);
@@ -102,23 +131,33 @@ export const screen: Record<string, Handler> = {
   save_dashboard: async (a, call) => {
     const old = a.dashboard ? find(dashboards.list, a.dashboard, (x) => [x.id, x.name], 'dashboard') : null;
     if (!old && !a.name) throw new Error('missing "name"');
-    const widgets = [];
-    for (const w of a.widgets ?? []) {
-      const c = connection(w.connection);
-      noHidden(w.sql);
-      if (!(await rpc('onlyReads', { sql: w.sql, dialect: c.driver }))) throw new Error(`"${w.title}": only queries that read can be on a dashboard`);
-      widgets.push({ title: w.title, connId: c.id, schema: w.schema ?? null, sql: w.sql, view: w.view ?? 'chart', chart: null, wide: !!w.wide });
+    if (a.widgets && (a.add_widgets || a.change_widgets || a.remove_widgets)) throw new Error('"widgets" replaces all of them; to touch only some, use add_widgets, change_widgets and remove_widgets without it');
+    // Everything is checked before anything changes.
+    const which = (id: string) => find(old?.widgets ?? [], id, (w) => [w.id, w.title], 'widget');
+    const gone = new Set(((a.remove_widgets ?? []) as string[]).map((x) => which(x).id));
+    const changed = new Map<string, Widget>();
+    for (const w of a.change_widgets ?? []) {
+      const now = plain(which(w.widget));
+      if (gone.has(now.id) || changed.has(now.id)) throw new Error(`the widget "${now.title}" is in the request twice`);
+      changed.set(now.id, await widgetFrom(w, now, call));
     }
+    const fresh: Widget[] = [];
+    for (const w of a.widgets ?? a.add_widgets ?? []) {
+      // The same query again keeps the chart someone chose for it.
+      const same = a.widgets && old?.widgets.find((o) => o.sql === w.sql && o.connId === connection(w.connection).id && !fresh.some((f) => f.id === o.id));
+      fresh.push(await widgetFrom(w, same ? { ...plain(same), view: 'chart', wide: false, schema: w.schema ?? null } : null, call));
+    }
+    const widgets = a.widgets ? fresh : [...(old?.widgets ?? []).filter((w) => !gone.has(w.id)).map((w) => changed.get(w.id) ?? plain(w)), ...fresh];
+    if (widgets.length > 40) throw new Error('a dashboard holds up to 40 widgets');
     const before = plain(dashboards.list);
     const d = old ?? dashboards.create(a.name);
     if (a.name) d.name = a.name;
     if (a.refresh_seconds !== undefined) d.every = a.refresh_seconds;
-    if (a.widgets) d.widgets = [];
-    for (const w of widgets) dashboards.add(d, w);
+    d.widgets = widgets;
     dashboards.save();
     call.done(tr(`Painel "${d.name}" salvo`, `Dashboard "${d.name}" saved`), restore(async () => plain(dashboards.list), plain(dashboards.list), async () => ((dashboards.list = before), dashboards.save())));
     app.openDashboard(d.id);
-    return `saved ${d.id}`;
+    return `saved ${d.id}; widgets: ${d.widgets.map((w) => `${w.id} ${w.title}`).join(', ') || 'none'}`;
   },
 
   delete_dashboard: async (a, call) => {

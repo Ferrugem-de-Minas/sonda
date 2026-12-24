@@ -3642,7 +3642,7 @@
   },
   {
     "name": "list_dashboards",
-    "description": "Lists the dashboards; with one of them, its widgets and SQL, and with read their current results.",
+    "description": "Lists the dashboards; with one of them, its widgets with their ids and SQL, and with read their current results.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3664,7 +3664,7 @@
   },
   {
     "name": "save_dashboard",
-    "description": "Creates a dashboard, or changes one: charts, numbers and tables from queries, refreshed by themselves. Only queries that read.",
+    "description": "Creates a dashboard, or changes one: charts, numbers and tables from queries, refreshed by themselves. Only queries that read. To touch only some widgets, use add_widgets, change_widgets and remove_widgets; the others stay as they are.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3684,7 +3684,7 @@
         "widgets": {
           "type": "array",
           "maxItems": 40,
-          "description": "Replaces all of them.",
+          "description": "All the widgets, in order. Replaces the ones already there.",
           "items": {
             "type": "object",
             "properties": {
@@ -3711,6 +3711,47 @@
               },
               "wide": {
                 "type": "boolean"
+              },
+              "chart": {
+                "type": "object",
+                "description": "How to draw it; what is missing is guessed from the result.",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "column",
+                      "bar",
+                      "line",
+                      "area",
+                      "scatter"
+                    ]
+                  },
+                  "x": {
+                    "type": "string",
+                    "description": "Column of the horizontal axis (in bar, of the names)."
+                  },
+                  "y": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Columns of numbers to draw."
+                  },
+                  "summary": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "sum",
+                      "avg",
+                      "count",
+                      "min",
+                      "max"
+                    ],
+                    "description": "How to join the rows with the same x."
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "required": [
@@ -3720,6 +3761,177 @@
             ],
             "additionalProperties": false
           }
+        },
+        "add_widgets": {
+          "type": "array",
+          "maxItems": 40,
+          "description": "Goes after the ones already there.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "connection": {
+                "type": "string",
+                "description": "Id or name of the connection."
+              },
+              "schema": {
+                "type": "string"
+              },
+              "sql": {
+                "type": "string"
+              },
+              "view": {
+                "type": "string",
+                "enum": [
+                  "chart",
+                  "number",
+                  "table"
+                ]
+              },
+              "wide": {
+                "type": "boolean"
+              },
+              "chart": {
+                "type": "object",
+                "description": "How to draw it; what is missing is guessed from the result.",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "column",
+                      "bar",
+                      "line",
+                      "area",
+                      "scatter"
+                    ]
+                  },
+                  "x": {
+                    "type": "string",
+                    "description": "Column of the horizontal axis (in bar, of the names)."
+                  },
+                  "y": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Columns of numbers to draw."
+                  },
+                  "summary": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "sum",
+                      "avg",
+                      "count",
+                      "min",
+                      "max"
+                    ],
+                    "description": "How to join the rows with the same x."
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "title",
+              "connection",
+              "sql"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "change_widgets": {
+          "type": "array",
+          "maxItems": 40,
+          "description": "Only what is passed changes.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "widget": {
+                "type": "string",
+                "description": "Id or title of the widget."
+              },
+              "title": {
+                "type": "string"
+              },
+              "connection": {
+                "type": "string",
+                "description": "Id or name of the connection."
+              },
+              "schema": {
+                "type": "string"
+              },
+              "sql": {
+                "type": "string"
+              },
+              "view": {
+                "type": "string",
+                "enum": [
+                  "chart",
+                  "number",
+                  "table"
+                ]
+              },
+              "wide": {
+                "type": "boolean"
+              },
+              "chart": {
+                "type": "object",
+                "description": "How to draw it; what is missing is guessed from the result.",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "column",
+                      "bar",
+                      "line",
+                      "area",
+                      "scatter"
+                    ]
+                  },
+                  "x": {
+                    "type": "string",
+                    "description": "Column of the horizontal axis (in bar, of the names)."
+                  },
+                  "y": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Columns of numbers to draw."
+                  },
+                  "summary": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "sum",
+                      "avg",
+                      "count",
+                      "min",
+                      "max"
+                    ],
+                    "description": "How to join the rows with the same x."
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "widget"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "remove_widgets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ids or titles."
         }
       },
       "additionalProperties": false

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { locale, tr } from '../../lib/i18n';
   import { app, type SessionsTab } from '../../state/app.svelte';
   import { rpc } from '../../api';
@@ -146,7 +147,8 @@
 
   $effect(() => {
     if (app.activeTabId !== tab.id) return;
-    void load();
+    // Following what the reading changes would read without end.
+    untrack(() => void load());
     if (!auto) return;
     const t = setInterval(() => void load(), 3000);
     return () => clearInterval(t);
