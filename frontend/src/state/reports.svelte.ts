@@ -1,5 +1,6 @@
 import { rpc } from '../api';
-import { compose, MAX_ROWS, problems, rowsOf, type ReportData } from '../features/reports/page';
+import type { ResultSet } from '../api/types';
+import { compose, MAX_ROWS, problems, rowsOf, type Draft, type ReportData } from '../features/reports/page';
 import { tr } from '../lib/i18n';
 import { app } from './app.svelte';
 import { readSaved } from './dashboards.svelte';
@@ -7,6 +8,8 @@ import { readSaved } from './dashboards.svelte';
 export interface ReportQuery {
   /** How the page calls its rows: `sonda.data.<name>`. */
   name: string;
+  /** What the person calls it. */
+  title?: string;
   connId: string;
   schema: string | null;
   sql: string;
@@ -16,6 +19,14 @@ export interface Report {
   name: string;
   html: string;
   queries: ReportQuery[];
+  /** The queries are the person's: only they change them. */
+  locked?: boolean;
+}
+/** The queries a person asked a page for. */
+export interface Given {
+  queries: ReportQuery[];
+  /** The report being changed. */
+  report?: string;
 }
 /** What a report has on screen. The rows are never written to the disk by the app. */
 export interface Live {
@@ -46,6 +57,27 @@ function read(): Report[] {
 /** Pages written by Claude, with the numbers of saved queries. Kept on this computer. */
 export const sourceOf = (r: Report) => JSON.stringify([r.name, r.html, r.queries]);
 
+/** Runs one query of a report. */
+export async function runQuery(q: ReportQuery, session: string): Promise<ResultSet> {
+  const label = q.title ?? q.name;
+  const c = app.conn(q.connId);
+  if (!c) throw new Error(tr(`A conexão da consulta "${label}" foi excluída.`, `The connection of the query "${label}" was deleted.`));
+  if (!(await app.ensureConnected(c.id))) throw new Error(tr(`Não deu para conectar em ${c.name}.`, `Couldn't connect to ${c.name}.`));
+  return readSaved(session, q, c.driver, MAX_ROWS)
+    .catch((e) => {
+      throw new Error(`${label}: ${(e as Error).message ?? e}`);
+    })
+    .finally(() => void rpc('closeSession', { id: c.id, session }).catch(() => {}));
+}
+
+/** The name of a query in the page, from what the person calls it. */
+export function nameOf(title: string, taken: string[]): string {
+  const base = title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40).replace(/^(?=\d)/, 'q') || tr('consulta', 'query');
+  let name = base;
+  for (let i = 2; taken.includes(name); i++) name = `${base}_${i}`;
+  return name;
+}
+
 class Reports {
   list = $state<Report[]>(read());
   live = $state<Record<string, Live>>({});
@@ -74,6 +106,29 @@ class Reports {
     const wrong = problems(r.html);
     if (wrong.length) throw new Error(wrong.join('; '));
     this.keep(this.get(r.id) ? this.list.map((x) => (x.id === r.id ? r : x)) : [...this.list, r]);
+  }
+  /** The report an answer changes, if any. */
+  oldOf(d: Draft, connId: string | null, given?: Given): Report | undefined {
+    const same = this.list.filter((r) => r.name === d.title && r.queries.some((q) => q.connId === connId));
+    if (!given) return same[0];
+    if (given.report) return this.get(given.report);
+    // A new page for given queries never takes the place of another report.
+    const key = (l: ReportQuery[]) => JSON.stringify(l.map((q) => [q.name, q.connId, q.sql]).sort());
+    return same.find((r) => key(r.queries) === key(given.queries.filter((q) => d.queries.some((x) => x.name === q.name))));
+  }
+  /** Keeps the page of an answer. The SQL of given queries is always the person's, whatever the answer says. */
+  adopt(d: Draft, connId: string, schema: string | null, given?: Given): string {
+    const old = this.oldOf(d, connId, given);
+    const locked = !!given || !!old?.locked || d.queries.some((q) => !q.sql);
+    const queries = d.queries.map((q) => {
+      const mine = given?.queries.find((x) => x.name === q.name) ?? old?.queries.find((x) => x.name === q.name);
+      if (!locked) return { connId, schema, ...mine, ...q };
+      if (!mine) throw new Error(tr(`O Claude usou "${q.name}", que não está entre as suas consultas. Peça de novo.`, `Claude used "${q.name}", which is not among your queries. Ask again.`));
+      return { ...mine };
+    });
+    const r: Report = { id: old?.id ?? crypto.randomUUID().slice(0, 8), name: given?.report && old ? old.name : d.title, html: d.html, queries, ...(locked ? { locked } : {}) };
+    this.put(r);
+    return r.id;
   }
   rename(id: string, name: string) {
     const r = this.get(id);
@@ -109,15 +164,7 @@ class Reports {
       const next: ReportData = { data: {}, columns: {}, updatedAt: '' };
       const cut: string[] = [];
       for (const q of r.queries) {
-        const c = app.conn(q.connId);
-        if (!c) throw new Error(tr(`A conexão da consulta "${q.name}" foi excluída.`, `The connection of the query "${q.name}" was deleted.`));
-        if (!(await app.ensureConnected(c.id))) throw new Error(tr(`Não deu para conectar em ${c.name}.`, `Couldn't connect to ${c.name}.`));
-        const session = `report-${id}`;
-        const rs = await readSaved(session, q, c.driver, MAX_ROWS)
-          .catch((e) => {
-            throw new Error(`${q.name}: ${(e as Error).message ?? e}`);
-          })
-          .finally(() => void rpc('closeSession', { id: c.id, session }).catch(() => {}));
+        const rs = await runQuery(q, `report-${id}`);
         next.data[q.name] = rowsOf(rs);
         next.columns[q.name] = rs.columns.map((x) => x.name);
         if (rs.truncated) cut.push(q.name);

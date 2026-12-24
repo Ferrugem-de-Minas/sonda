@@ -57,7 +57,9 @@ impl Service {
             .to_string();
         let (joined, knowledge) = self.ai_joined(&conn);
         let mut message = String::new();
-        if a.session_id.is_none() {
+        if a.page_only {
+            // Everything it needs is in the message.
+        } else if a.session_id.is_none() {
             let mut tables: ai::SchemaTables = vec![];
             if let Ok(open) = self.pool(&a.id).await {
                 // The question doesn't wait for a slow list: there are tools.
@@ -108,7 +110,7 @@ impl Service {
         });
         std::fs::create_dir_all(&workdir)?;
         let mcp = match &self.mcp_command {
-            Some((program, args)) => {
+            Some((program, args)) if !a.page_only => {
                 let mut args = args.clone();
                 args.push(a.id.clone());
                 let mut env = vec![(
@@ -124,14 +126,23 @@ impl Service {
                 }
                 Some((program.clone(), args, env))
             }
-            None => None,
+            _ => None,
         };
         let turn = ai::Turn {
             claude,
             config,
             workdir,
-            knowledge,
-            rules: ai::rules(&conn.name, &driver, &joined),
+            knowledge: if a.page_only {
+                ai::Knowledge::default()
+            } else {
+                knowledge
+            },
+            rules: if a.page_only {
+                ai::page_rules()
+            } else {
+                ai::rules(&conn.name, &driver, &joined)
+            },
+            no_tools: a.page_only,
             message,
             resume: a.session_id,
             mcp,

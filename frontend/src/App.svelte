@@ -25,6 +25,8 @@
   import ImportConnectionsDialog from './features/connections/ImportConnectionsDialog.svelte';
   import PasswordDialog from './features/connections/PasswordDialog.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
+  import ReportDialog from './features/reports/ReportDialog.svelte';
+  import ReportQueries from './features/reports/ReportQueries.svelte';
   import VariablesDialog from './features/sql/VariablesDialog.svelte';
   import GitTabView from './features/git/GitTabView.svelte';
   import SettingsDialog from './features/settings/SettingsDialog.svelte';
@@ -345,6 +347,10 @@
   <PasswordDialog connId={app.dialog.connId} />
 {:else if app.dialog?.kind === 'confirm'}
   {#key app.dialog}<ConfirmDialog d={app.dialog} />{/key}
+{:else if app.dialog?.kind === 'report'}
+  {#key app.dialog}<ReportDialog connId={app.dialog.connId} picks={app.dialog.picks} />{/key}
+{:else if app.dialog?.kind === 'reportQueries'}
+  <ReportQueries id={app.dialog.report} />
 {:else if app.dialog?.kind === 'variables'}
   <VariablesDialog names={app.dialog.names} values={app.dialog.values} resolve={app.dialog.resolve} />
 {:else if app.dialog?.kind === 'settings'}

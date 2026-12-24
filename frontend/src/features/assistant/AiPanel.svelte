@@ -3,7 +3,8 @@
   import { app, type AiMessage } from '../../state/app.svelte';
   import { parse, type Inline } from './markdown';
   import ReportCard from '../reports/ReportCard.svelte';
-  import { readDraft } from '../reports/page';
+  import { readDraft, type Draft } from '../reports/page';
+  import type { Given } from '../../state/reports.svelte';
   import { isTauri, pickFolder } from '../../api';
   import type { AiEvent } from '../../api/generated/AiEvent';
   import Keys from '../../components/Keys.svelte';
@@ -72,6 +73,12 @@
     void [chat?.messages.length, last?.events?.length, last?.events?.at(-1)?.text.length];
     if (pinned && scroller) queueMicrotask(() => scroller && (scroller.scrollTop = scroller.scrollHeight));
   });
+
+  /** The person's queries a page was asked for, also when it is changed later in the conversation. */
+  function givenFor(d: Draft | null, at: number): Given | undefined {
+    const before = (chat?.messages.slice(0, at) ?? []).filter((m) => m.role === 'user');
+    return before.at(-1)?.given ?? [...before].reverse().find((m) => m.given && d?.queries.every((q) => m.given!.queries.some((g) => g.name === q.name)))?.given;
+  }
 
   function send(text = draft) {
     if (!connId || !text.trim() || running) return;
@@ -190,7 +197,7 @@
 
 {#snippet line(parts: Inline[])}{#each parts as p, i (i)}{#if p.t === 'code'}<code>{p.v}</code>{:else if p.t === 'b'}<b>{p.v}</b>{:else if p.t === 'i'}<i>{p.v}</i>{:else}{p.v}{/if}{/each}{/snippet}
 
-{#snippet markdown(text: string, actions = true)}
+{#snippet markdown(text: string, actions = true, at = 0)}
   {#each parse(text) as b, i (i)}
     {#if b.type === 'p'}<p>{@render line(b.parts)}</p>
     {:else if b.type === 'h'}<p class="h">{@render line(b.parts)}</p>
@@ -206,7 +213,8 @@
         </table>
       </div>
     {:else if b.type === 'code' && b.lang === 'html' && b.text.includes('application/sonda')}
-      <ReportCard draft={readDraft(b.text)} {connId} {actions} writing={running && !b.closed} />
+      {@const d = readDraft(b.text)}
+      <ReportCard draft={d} given={givenFor(d, at)} {connId} {actions} writing={running && !b.closed} />
     {:else if b.type === 'code'}
       <div class="code">
         <pre class="scroll-thin">{b.text}</pre>
@@ -337,7 +345,7 @@
             <div class="bot">
               {#each m.events ?? [] as e, ei (ei)}
                 {#if e.kind === 'text'}
-                  <div class="md">{@render markdown(e.text)}</div>
+                  <div class="md">{@render markdown(e.text, true, mi)}</div>
                 {:else if e.kind === 'tool'}
                   {@const t = toolLine(e)}
                   {#if t.detail}

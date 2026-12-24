@@ -348,6 +348,10 @@ pub struct AiAskArg {
     #[serde(default)]
     #[ts(as = "Option<String>", optional)]
     pub session_id: Option<String>,
+    /// Draw a page for queries the person wrote: no tools, so nothing is read from the database.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub page_only: bool,
     /// Answer with SQL only (the editor's `@ai`).
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]

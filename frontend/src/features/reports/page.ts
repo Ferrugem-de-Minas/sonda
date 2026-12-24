@@ -92,6 +92,7 @@ export const contents = (d: ReportData) =>
 
 export interface Draft {
   title: string;
+  /** Without SQL, they are the ones the person gave. */
   queries: { name: string; sql: string }[];
   html: string;
 }
@@ -103,8 +104,8 @@ export function readDraft(text: string): Draft | null {
   const head = HEAD.exec(text);
   if (!head) return null;
   try {
-    const { title, queries } = JSON.parse(head[1]) as { title?: unknown; queries?: Record<string, unknown> };
-    const list = Object.entries(queries ?? {}).map(([name, sql]) => ({ name, sql: String(sql) }));
+    const { title, queries } = JSON.parse(head[1]) as { title?: unknown; queries?: Record<string, unknown> | unknown[] };
+    const list = Array.isArray(queries) ? queries.map((name) => ({ name: String(name), sql: '' })) : Object.entries(queries ?? {}).map(([name, sql]) => ({ name, sql: String(sql) }));
     if (typeof title !== 'string' || !title.trim() || !list.length) return null;
     return { title: title.trim(), queries: list, html: text.replace(HEAD, '').trim() };
   } catch {
@@ -113,4 +114,4 @@ export function readDraft(text: string): Draft | null {
 }
 /** The same report as text, for the assistant to change. */
 export const writeDraft = (d: Draft) =>
-  `<script type="application/sonda">\n${JSON.stringify({ title: d.title, queries: Object.fromEntries(d.queries.map((q) => [q.name, q.sql])) }, null, 1).replace(/<\//g, '<\\/')}\n</script>\n${d.html}`;
+  `<script type="application/sonda">\n${JSON.stringify({ title: d.title, queries: d.queries.some((q) => q.sql) ? Object.fromEntries(d.queries.map((q) => [q.name, q.sql])) : d.queries.map((q) => q.name) }, null, 1).replace(/<\//g, '<\\/')}\n</script>\n${d.html}`;

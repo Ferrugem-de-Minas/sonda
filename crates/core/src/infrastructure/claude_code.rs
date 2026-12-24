@@ -364,6 +364,8 @@ pub struct Turn {
     pub resume: Option<String>,
     /// `program args… <id>` for the database server, with its environment.
     pub mcp: Option<McpServer>,
+    /// Only writes: no files, no database, nor the person's own servers.
+    pub no_tools: bool,
 }
 
 fn args(t: &Turn) -> Vec<String> {
@@ -376,10 +378,21 @@ fn args(t: &Turn) -> Vec<String> {
         "--append-system-prompt".into(),
         t.rules.clone(),
         "--allowedTools".into(),
-        ALLOWED_TOOLS.into(),
+        if t.no_tools { "" } else { ALLOWED_TOOLS }.into(),
         "--disallowedTools".into(),
         DENIED_TOOLS.into(),
     ];
+    if t.no_tools {
+        for x in [
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--mcp-config",
+            r#"{"mcpServers":{}}"#,
+        ] {
+            a.push(x.into());
+        }
+    }
     if let Some((program, pargs, env)) = &t.mcp {
         let env: serde_json::Map<String, Value> =
             env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
@@ -777,10 +790,9 @@ fn joined_rules(joined: &[JoinedDatabase]) -> String {
 }
 
 /// How to answer when the person asks for a report. `features/reports/page.ts` reads it.
-const REPORT_RULES: &str = r#"- Reports are the exception to answering in Markdown. When the person asks for a report, a presentation or an HTML page, the answer is a page that Sonda opens, never a text with tables: check with a few run_query calls that the queries work, and then answer with one or two sentences and a single ```html block. The block starts with <script type="application/sonda">{"title": "…", "queries": {"name": "SELECT …"}}</script> and goes on with the whole page (style, markup and scripts). Sonda runs the queries and gives their rows to the page in sonda.data.name, as arrays of objects by column name; sonda.updatedAt is the ISO date of the reading and sonda.locale the language. Rules of the page:
-  - never type a number, a name or a conclusion that came from the data: read everything from sonda.data in the script, and write sentences that stay true when the numbers change. Handle no rows and null.
+/// What a page of a report follows, whoever wrote its queries.
+const PAGE_RULES: &str = r#"  - never type a number, a name or a conclusion that came from the data: read everything from sonda.data in the script, and write sentences that stay true when the numbers change. Handle no rows and null.
   - no network, libraries, storage or attributes such as onclick: draw charts with SVG made by the script, use system fonts and addEventListener. Put values in with textContent, or escape them.
-  - queries only read, and bring totals ready to show, not raw rows: whoever gets the file can read everything in it. No personal data unless asked for.
   - content: a clear title, the main finding first, few numbers highlighted, charts with labels and units, good contrast, fits a phone, and @media print for A4.
   - in print, wrap each title with its text, legend and chart in one block with break-inside: avoid, so that no title stays on one page and its chart on the next; shrink heights and spaces so that a section fits; the paper is white, with no page-wide background colour; the notes at the end are small, so that no page is left with a line or two.
   - design it like an art director would for this subject and this audience, not like a template. Decide first on one idea for the page, a palette of one accent and its neutrals (a second colour only when it means something), and a type scale with real contrast between the biggest number and the text. Open with a cover that carries the main finding. Give sections different weights and layouts, following the story, instead of a grid of equal white cards on grey.
@@ -793,6 +805,25 @@ const REPORT_RULES: &str = r#"- Reports are the exception to answering in Markdo
     Dark: for a big screen across the room. Near-black background, huge light numbers, one luminous accent, thick marks, little text, each section filling about one screen. In print it becomes light.
     Minimal: almost nothing. White, a lot of space, one typeface, black with a single accent, no cards, borders or shadows, one idea at a time, hairline charts labelled directly.
   - to change a report, answer with the whole block again, with the same title."#;
+
+const REPORT_RULES: &str = r#"- Reports are the exception to answering in Markdown. When the person asks for a report, a presentation or an HTML page, the answer is a page that Sonda opens, never a text with tables: check with a few run_query calls that the queries work, and then answer with one or two sentences and a single ```html block. The block starts with <script type="application/sonda">{"title": "…", "queries": {"name": "SELECT …"}}</script> and goes on with the whole page (style, markup and scripts). Sonda runs the queries and gives their rows to the page in sonda.data.name, as arrays of objects by column name; sonda.updatedAt is the ISO date of the reading and sonda.locale the language. Rules of the page:
+  - queries only read, and bring totals ready to show, not raw rows: whoever gets the file can read everything in it. No personal data unless asked for."#;
+
+/// The person brings the queries, and the assistant only draws: it has no tools, and Sonda runs their
+/// SQL as it is, whatever the answer says.
+pub fn page_rules() -> String {
+    format!(
+        r#"You are inside Sonda, a database client. The person wrote the queries of a report, and you design its page. You have no tools and can't read the database: the message brings each query, its columns and maybe some sample rows.
+- Reply in the language the person writes in: one or two sentences and a single ```html block. The block starts with <script type="application/sonda">{{"title": "…", "queries": ["name", "name"]}}</script>, with the names you were given and no SQL, and goes on with the whole page (style, markup and scripts). Sonda runs the person's queries as they are and gives their rows to the page in sonda.data.name, as arrays of objects by column name (numbers as numbers, dates as text); sonda.updatedAt is the ISO date of the reading and sonda.locale the language.
+- The numbers are the person's, already checked. Use every query, for what its title says it is. Don't propose other queries, and don't rename what they measure. The script may add up, compare or take shares of the rows when what the columns mean allows it, never of values that can't be added, such as averages.
+- When the person asks for something that needs the database, say that this conversation only draws the page, and that a new conversation can read the database.
+- When something asked for isn't in the rows, leave it out of the page and say so in the sentence. Never make it up.
+- Sample rows only show the shape: the page gets all of them, and others next time. Without samples, go by the names and types, and handle values you didn't expect.
+- Rules of the page:
+{{PAGE_RULES}}"#
+    )
+    .replace("{PAGE_RULES}", PAGE_RULES)
+}
 
 /// The rules every turn carries.
 pub fn rules(conn_name: &str, driver: &str, joined: &[JoinedDatabase]) -> String {
@@ -807,13 +838,13 @@ pub fn rules(conn_name: &str, driver: &str, joined: &[JoinedDatabase]) -> String
          - Nunca tente alterar o banco. Quando a resposta for um comando, escreva o SQL num bloco ```sql em {dialect}, para a pessoa revisar e rodar.\n\
          - As pastas de conhecimento têm código e documentos que produzem ou usam este banco. Leia o que for relevante antes de concluir sobre a origem ou o significado dos dados, e cite os arquivos (caminho:linha).\n\
          - Quando a pessoa mandar uma consulta, explique o que ela faz, aponte erros e custos, e sugira uma versão melhor quando houver.\n\
-         - Prefira consultas pequenas: use LIMIT e agregações; não traga tabelas inteiras.\n{REPORT_RULES}", "You are inside Sonda, a database client, helping the person with the database \"{conn_name}\" ({dialect}).\n\
+         - Prefira consultas pequenas: use LIMIT e agregações; não traga tabelas inteiras.\n{REPORT_RULES}\n{PAGE_RULES}", "You are inside Sonda, a database client, helping the person with the database \"{conn_name}\" ({dialect}).\n\
          - Reply in English (or in the language the person writes in), direct and short, in Markdown.\n\
          - To look at the database, use the tools mcp__sonda__list_tables, describe_table, run_query and explain_query. They only read; nothing that changes data or structure runs.\n\
          - Never try to change the database. When the answer is a command, write the SQL in a ```sql block in {dialect}, for the person to review and run.\n\
          - The knowledge folders have code and documents that produce or use this database. Read what is relevant before drawing conclusions about the origin or meaning of the data, and cite the files (path:line).\n\
          - When the person sends a query, explain what it does, point out errors and costs, and suggest a better version when there is one.\n\
-         - Prefer small queries: use LIMIT and aggregations; don't bring in whole tables.\n{REPORT_RULES}"
+         - Prefer small queries: use LIMIT and aggregations; don't bring in whole tables.\n{REPORT_RULES}\n{PAGE_RULES}"
     )
 }
 
@@ -1022,6 +1053,7 @@ mod tests {
             rules: "r".into(),
             message: "m".into(),
             resume: Some("s1".into()),
+            no_tools: false,
             mcp: Some((
                 "/bin/sonda".into(),
                 vec!["--mcp-db".into(), "c1".into()],
@@ -1040,5 +1072,29 @@ mod tests {
         );
         let mcp: Value = serde_json::from_str(&at("--mcp-config")).unwrap();
         assert_eq!(mcp["mcpServers"]["sonda"]["args"][1], "c1");
+    }
+
+    #[test]
+    fn a_page_for_given_queries_has_no_tools() {
+        let t = Turn {
+            claude: "claude".into(),
+            config: AiConfig::default(),
+            workdir: "/tmp".into(),
+            knowledge: Knowledge::default(),
+            rules: page_rules(),
+            message: "m".into(),
+            resume: None,
+            mcp: None,
+            no_tools: true,
+        };
+        let a = args(&t);
+        let at = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
+        assert_eq!(at("--tools"), "");
+        assert_eq!(at("--allowedTools"), "");
+        assert_eq!(at("--mcp-config"), r#"{"mcpServers":{}}"#);
+        assert!(a.contains(&"--strict-mcp-config".to_string()));
+        assert!(!a.join(" ").contains("mcp__sonda"));
+        assert!(page_rules().contains(r#"{"title": "…", "queries": ["name", "name"]}"#));
+        assert!(page_rules().contains("Editorial: a business magazine"));
     }
 }

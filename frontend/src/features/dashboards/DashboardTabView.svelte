@@ -37,6 +37,7 @@
       <h2>{board.name}</h2>
       <label>{tr('Atualizar', 'Refresh')} <select class="input sm" bind:value={board.every} onchange={() => dashboards.save()}>{#each EVERY as [n, label] (n)}<option value={n}>{label}</option>{/each}</select></label>
       <button class="btn sm" onclick={() => tick++}><Icon name="refresh" size={13} />{tr('Atualizar agora', 'Refresh now')}</button>
+      {#if board.widgets.length}<button class="btn sm ghost" title={tr('Uma página para apresentar, com as consultas deste painel', 'A page to present, with the queries of this dashboard')} onclick={() => app.newReport(board.widgets[0].connId, board.widgets.map((w) => ({ name: w.id, title: w.title, connId: w.connId, schema: w.schema, sql: w.sql })))}><Icon name="report" size={13} />{tr('Criar relatório', 'Create report')}</button>{/if}
       <button class="btn sm ghost" onclick={rename}>{tr('Renomear', 'Rename')}</button>
       <button class="btn sm ghost" onclick={remove}>{tr('Excluir', 'Delete')}</button>
     </header>
