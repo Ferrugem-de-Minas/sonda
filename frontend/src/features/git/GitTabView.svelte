@@ -4,7 +4,11 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { locale, tr } from '../../lib/i18n';
   import { rpc } from '../../api';
-  import { app, type GitTab } from '../../state/app.svelte';
+  import { library } from '../../state/library.svelte';
+  import { projects } from '../../state/projects.svelte';
+  import type { GitTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { git, scriptOf } from '../../state/git.svelte';
   import type { GitCommit } from '../../api/generated/GitCommit';
   import type { GitFile } from '../../api/generated/GitFile';
@@ -14,7 +18,7 @@
   import DiffView from './DiffView.svelte';
 
   let { tab, visible }: { tab: GitTab; visible: boolean } = $props();
-  const project = $derived(app.project);
+  const project = $derived(projects.current);
   const s = $derived(git.status[project]);
   let busy = $state('');
   let error = $state('');
@@ -70,7 +74,7 @@
       message = '';
       shown = null;
       await history();
-      app.notify(tr('Versão salva', 'Version saved'), 'ok');
+      ui.notify(tr('Versão salva', 'Version saved'), 'ok');
     });
   const sync = (what: GitSync, prefer: 'mine' | 'theirs' | null = null) =>
     doing(what, async () => {
@@ -80,13 +84,13 @@
       if (files) clash = files;
       else {
         await history();
-        if (what === 'push') app.notify(tr('Versões enviadas', 'Versions sent'), 'ok');
-        else if (what === 'pull') app.notify(before ? tr('Scripts atualizados', 'Scripts updated') : tr('Tudo em dia', 'Up to date'), 'ok');
+        if (what === 'push') ui.notify(tr('Versões enviadas', 'Versions sent'), 'ok');
+        else if (what === 'pull') ui.notify(before ? tr('Scripts atualizados', 'Scripts updated') : tr('Tudo em dia', 'Up to date'), 'ok');
       }
     });
   function discard(files: GitFile[]) {
     const fresh = files.filter((f) => f.change === 'added').length;
-    app.confirm({
+    ui.confirm({
       title: files.length === 1 ? tr(`Desfazer ${files[0].path}?`, `Undo ${files[0].path}?`) : tr(`Desfazer ${files.length} arquivos?`, `Undo ${files.length} files?`),
       body: tr('Voltam à última versão salva.', 'They go back to the last version saved.') + (fresh ? tr(` ${fresh === 1 ? 'Um arquivo novo é apagado' : `${fresh} arquivos novos são apagados`}.`, ` ${fresh === 1 ? 'One new file is deleted' : `${fresh} new files are deleted`}.`) : ''),
       buttons: [{ label: tr('Desfazer', 'Undo'), tone: 'danger', action: () => void doing('discard', async () => (await git.discard(project, files.map((f) => f.path)), (shown = null))) }],
@@ -94,7 +98,7 @@
   }
   function changeBranch(to: string) {
     if (to) return void doing('branch', async () => (await git.switch(project, to, false), await history()));
-    app.confirm({
+    ui.confirm({
       title: tr('Novo ramo', 'New branch'),
       body: tr('Um caminho separado para mudar os scripts sem mexer no principal.', 'A separate path to change the scripts without touching the main one.'),
       input: { label: tr('Nome', 'Name'), value: '' },
@@ -158,7 +162,7 @@
   {:else if s.folder === null}
     <div class="center">
       <h3>{tr(`Guarde as versões de ${where}`, `Keep the versions of ${where}`)}</h3>
-      <p>{tr('Volte a qualquer versão de um script e compartilhe a pasta com a equipe, com o Git.', 'Go back to any version of a script and share the folder with the team, with Git.')}{#if !project && app.projects.length} {tr('Para um repositório por projeto, escolha antes o projeto no topo da barra lateral.', 'For one repository per project, first choose the project at the top of the side panel.')}{/if}</p>
+      <p>{tr('Volte a qualquer versão de um script e compartilhe a pasta com a equipe, com o Git.', 'Go back to any version of a script and share the folder with the team, with Git.')}{#if !project && projects.all.length} {tr('Para um repositório por projeto, escolha antes o projeto no topo da barra lateral.', 'For one repository per project, first choose the project at the top of the side panel.')}{/if}</p>
       <button class="btn primary lg" disabled={!!busy} onclick={() => doing('start', async () => (await git.start(project, null), await history()))}>{tr('Começar', 'Start')}</button>
       <form onsubmit={(e) => (e.preventDefault(), void doing('start', async () => (await git.start(project, url), (url = ''), await history())))}>
         <input class="input mono" bind:value={url} placeholder={tr('ou traga um: git@example.com:equipe/scripts.git', 'or bring one: git@example.com:team/scripts.git')} aria-label={tr('Endereço do repositório', 'Address of the repository')} spellcheck="false" />
@@ -208,8 +212,8 @@
           {@const open = scriptOf(s, shown.path)}
           <div class="what">
             <b>{shown.path}</b><small>{shown.commit ? when(shown.commit.at) : tr('desde a última versão', 'since the last version')}</small><span class="grow"></span>
-            {#if shown.commit && texts}<button class="btn sm" onclick={() => app.newSqlTab(open?.connId ?? undefined, texts!.after)}>{tr('Abrir esta versão', 'Open this version')}</button>{/if}
-            {#if open}<button class="btn sm" onclick={() => app.openScript(open)}>{tr('Abrir script', 'Open script')}</button>{/if}
+            {#if shown.commit && texts}<button class="btn sm" onclick={() => workspace.newSqlTab(open?.connId ?? undefined, texts!.after)}>{tr('Abrir esta versão', 'Open this version')}</button>{/if}
+            {#if open}<button class="btn sm" onclick={() => library.openScript(open)}>{tr('Abrir script', 'Open script')}</button>{/if}
           </div>
           {#if texts}<DiffView before={texts.before} after={texts.after} />{:else}<div class="center"><span class="spin"></span></div>{/if}
         {:else}<div class="center"><p>{tr('Escolha um arquivo para ver o que mudou.', 'Choose a file to see what changed.')}</p></div>{/if}

@@ -1,7 +1,8 @@
+import { traits } from '../lib/traits';
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { canCancelQuery, canEndSession, endSessionSql, engineOf, hasAccounts, hasCharts, hasHeavy, hasLocks, HELD, onlyRunning, SESSIONS, WAITS } from '../features/admin/serverSql';
-import { chartPoints, chartSql, readCharts, readHeavy, type HeavySort } from '../features/admin/heavy';
+import { canCancelQuery, canEndSession, endSessionSql, engineOf, hasAccounts, hasCharts, hasHeavy, hasLocks, hasMutations, HELD, onlyRunning, SESSIONS, WAITS } from '../lib/sql/serverSql';
+import { chartPoints, chartSql, readCharts, readHeavy, type HeavySort } from '../lib/sql/heavy';
 import type { UserChange } from '../api/generated/UserChange';
 import type { Cell, SavedConnection } from '../api/types';
 import { find, hideText, show, type Handler } from './bridge';
@@ -17,7 +18,7 @@ const withAccounts = (c: SavedConnection) => {
   if (!hasAccounts(c)) throw new Error('users are managed with run_sql in this database');
 };
 const notSqlite = (c: SavedConnection) => {
-  if (c.driver === 'sqlite') throw new Error('SQLite is a file: it has no server, sessions or users');
+  if (traits(c.driver).file) throw new Error('SQLite is a file: it has no server, sessions or users');
 };
 /** The screens use these Portuguese column names; Claude gets English ones. */
 const ENGLISH: Record<string, string> = { usuario: 'user', banco: 'database', aplicacao: 'application', cliente: 'client', estado: 'state', espera: 'waiting', segundos: 'seconds', transacao: 'transaction_seconds', consulta: 'query', objeto: 'object', modo: 'mode', concedida: 'granted', quantas: 'count', w_id: 'waiting_session', w_user: 'waiting_user', w_query: 'waiting_query', w_secs: 'waiting_seconds', b_id: 'blocking_session', b_user: 'blocking_user', b_state: 'blocking_state', b_query: 'blocking_query', b_xact: 'blocking_transaction_seconds' };
@@ -56,7 +57,7 @@ export const admin: Record<string, Handler> = {
     notSqlite(c);
     const engine = engineOf(c);
     if (!hasLocks(engine)) throw new Error('Sonda does not know how to list the locks of this database; use run_sql');
-    if (engine === 'clickhouse') return `pending mutations:\n${table(records(await readOne(c, HELD.clickhouse, call, { limit: 2000 })))}`;
+    if (hasMutations(engine)) return `pending mutations:\n${table(records(await readOne(c, HELD.clickhouse, call, { limit: 2000 })))}`;
     const waits = WAITS[engine] ? records(await readOne(c, WAITS[engine], call, { limit: 2000 })) : [];
     const held = !HELD[engine] ? 'not available in this database' : await readOne(c, HELD[engine], call, { limit: 500 }).then((r) => table(records(r)), (e) => `couldn't be read: ${message(e)}`);
     return `who waits for whom:\n${table(waits)}\n\nlocks held:\n${held}`;
@@ -129,7 +130,7 @@ export const admin: Record<string, Handler> = {
     const c = await open(a.connection, call);
     withAccounts(c);
     writable(c);
-    const who = { name: a.name as string, host: (a.host ?? (c.driver === 'mysql' ? '%' : null)) as string | null };
+    const who = { name: a.name as string, host: (a.host ?? (traits(c.driver).accountHost ? '%' : null)) as string | null };
     let make: (password: string) => UserChange;
     switch (a.action) {
       case 'create':

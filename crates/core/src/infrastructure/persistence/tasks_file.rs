@@ -25,13 +25,7 @@ impl Tasks {
     }
 
     fn write(&self, list: &[Task]) -> Result<()> {
-        if let Some(d) = self.file.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let tmp = self.file.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(list)?)?;
-        std::fs::rename(tmp, &self.file)?;
-        Ok(())
+        super::replace_file::replace_file(&self.file, &serde_json::to_string_pretty(list)?)
     }
 
     pub fn get(&self, id: &str) -> Result<Task> {

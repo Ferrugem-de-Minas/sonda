@@ -1,6 +1,11 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app, formatCount, type SearchTab } from '../../state/app.svelte';
+  import { formatCount } from '../../lib/units';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { runner } from '../../state/runner.svelte';
+  import type { SearchTab } from '../../state/types';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc } from '../../api';
   import type { NameHit } from '../../api/generated/NameHit';
   import type { DataHit } from '../../api/generated/DataHit';
@@ -9,22 +14,22 @@
 
   let { tab }: { tab: SearchTab } = $props();
 
-  const conn = $derived(app.conn(tab.connId));
-  const schemas = $derived((app.schemas[tab.connId] ?? []).filter((s) => !s.system || tab.schema === s.name));
+  const conn = $derived(connections.get(tab.connId));
+  const schemas = $derived((catalog.schemas[tab.connId] ?? []).filter((s) => !s.system || tab.schema === s.name));
 
   // The text search needs one schema: start on the connection's default one.
   $effect(() => {
     if (tab.mode !== 'data' || tab.schema) return;
     // The schema list comes with the connection.
-    if (!app.schemas[tab.connId]) return void app.ensureConnected(tab.connId).catch(() => {});
-    const pick = app.sqlSchema({ connId: tab.connId });
+    if (!catalog.schemas[tab.connId]) return void connections.ensureConnected(tab.connId).catch(() => {});
+    const pick = runner.sqlSchema({ connId: tab.connId });
     if (pick) tab.schema = pick;
   });
 
   let text = $state('');
   let input: HTMLInputElement | undefined = $state();
   $effect(() => {
-    if (app.activeTabId === tab.id) queueMicrotask(() => input?.focus());
+    if (workspace.activeTabId === tab.id) queueMicrotask(() => input?.focus());
   });
 
   // ------------------------------------------------------------ names
@@ -41,7 +46,7 @@
     namesError = null;
     const started = performance.now();
     try {
-      await app.ensureConnected(tab.connId);
+      await connections.ensureConnected(tab.connId);
       const r = await rpc('searchNames', { id: tab.connId, text: t, system });
       names = { text: t, ...r, ms: performance.now() - started };
     } catch (e) {
@@ -62,7 +67,7 @@
   });
 
   function openHit(h: NameHit) {
-    app.openTable(tab.connId, h.schema, h.name, h.kind);
+    workspace.openTable(tab.connId, h.schema, h.name, h.kind);
   }
 
   /** The matched part of a name, for bold; `*` searches show no mark. */
@@ -94,9 +99,9 @@
     dataError = null;
     const started = performance.now();
     try {
-      await app.ensureConnected(tab.connId);
-      await app.loadObjects(tab.connId, schema);
-      const objs = app.objects[`${tab.connId}|${schema}`];
+      await connections.ensureConnected(tab.connId);
+      await catalog.loadObjects(tab.connId, schema);
+      const objs = catalog.objects[`${tab.connId}|${schema}`];
       if (!Array.isArray(objs)) throw new Error(objs && typeof objs === 'object' ? objs.error : tr('Não consegui ler as tabelas do esquema.', "Couldn't read the schema's tables."));
       const kinds = views ? ['table', 'partitioned', 'matview', 'view', 'foreign'] : ['table', 'partitioned', 'matview'];
       const tables = (objs as ObjectInfo[]).filter((o) => kinds.includes(o.kind));
@@ -137,7 +142,7 @@
 
   function openRows(r: Row) {
     if (!data) return;
-    app.openTable(tab.connId, data.schema, r.table, r.kind, r.filter);
+    workspace.openTable(tab.connId, data.schema, r.table, r.kind, r.filter);
   }
 
   function go() {

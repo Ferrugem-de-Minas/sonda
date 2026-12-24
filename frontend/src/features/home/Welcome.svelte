@@ -1,6 +1,13 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { assistant } from '../../state/assistant.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { journal } from '../../state/journal.svelte';
+  import { library } from '../../state/library.svelte';
+  import { projects } from '../../state/projects.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { badge, databaseLabel } from '../../lib/dialects.svelte';
   import { colorOf } from '../connections/databases';
   import { environmentOf } from '../connections/environments';
@@ -13,73 +20,73 @@
   // The connections used last come first.
   const recent = $derived.by(() => {
     const last = new Map<string, number>();
-    for (const h of app.history) if (!last.has(h.connId)) last.set(h.connId, h.at);
-    return [...app.mine].sort((a, b) => (last.get(b.id) ?? 0) - (last.get(a.id) ?? 0)).slice(0, 9);
+    for (const h of journal.all) if (!last.has(h.connId)) last.set(h.connId, h.at);
+    return [...projects.mine].sort((a, b) => (last.get(b.id) ?? 0) - (last.get(a.id) ?? 0)).slice(0, 9);
   });
-  const scripts = $derived([...app.shownScripts].sort((a, b) => Number(b.favorite) - Number(a.favorite)).slice(0, 6));
-  void app.loadScripts();
+  const scripts = $derived([...projects.shownScripts].sort((a, b) => Number(b.favorite) - Number(a.favorite)).slice(0, 6));
+  void library.loadScripts();
 
   async function open(id: string) {
-    app.activeConnId = id;
-    if (app.needsPassword(id)) app.dialog = { kind: 'password', connId: id };
-    else if (await app.ensureConnected(id)) app.expanded[`c:${id}`] = true;
+    connections.activeId = id;
+    if (connections.needsPassword(id)) ui.dialog = { kind: 'password', connId: id };
+    else if (await connections.ensureConnected(id)) catalog.expanded[`c:${id}`] = true;
   }
 </script>
 
 <div class="home scroll-thin">
-  {#if !app.mine.length && app.project}
+  {#if !projects.mine.length && projects.current}
     <section class="first">
-      <h1>{app.project}</h1>
+      <h1>{projects.current}</h1>
       <p>{tr('Este projeto ainda não tem conexões. Crie uma, ou traga outra com o botão direito em “Mover para o projeto”.', 'This project has no connections yet. Create one, or bring another with a right-click on “Move to project”.')}</p>
-      <div class="go"><button class="btn primary lg" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" />{tr('Nova conexão', 'New connection')}</button></div>
+      <div class="go"><button class="btn primary lg" onclick={() => (ui.dialog = { kind: 'connection', config: null })}><Icon name="plus" />{tr('Nova conexão', 'New connection')}</button></div>
     </section>
-  {:else if !app.connections.length}
+  {:else if !connections.all.length}
     <section class="first">
       <h1>{tr('Conecte seu primeiro banco', 'Connect your first database')}</h1>
       <p>{tr('PostgreSQL, MySQL, SQLite e ClickHouse sem instalar nada. Oracle, SQL Server, DuckDB, Snowflake e outros 40 com o driver baixado na hora.', 'PostgreSQL, MySQL, SQLite and ClickHouse with nothing to install. Oracle, SQL Server, DuckDB, Snowflake and 40 others with the driver downloaded on the spot.')}</p>
       <div class="go">
-        <button class="btn primary lg" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" />{tr('Nova conexão', 'New connection')}</button>
-        <button class="btn lg" onclick={() => (app.dialog = { kind: 'importConnections' })}><Icon name="download" />{tr('Trazer do DBeaver', 'Bring from DBeaver')}</button>
+        <button class="btn primary lg" onclick={() => (ui.dialog = { kind: 'connection', config: null })}><Icon name="plus" />{tr('Nova conexão', 'New connection')}</button>
+        <button class="btn lg" onclick={() => (ui.dialog = { kind: 'importConnections' })}><Icon name="download" />{tr('Trazer do DBeaver', 'Bring from DBeaver')}</button>
       </div>
     </section>
   {:else}
     <section>
       <div class="head">
         <h1>{tr('Onde vamos trabalhar?', 'Where to?')}</h1>
-        <button class="btn" onclick={() => (app.dialog = { kind: 'connection', config: null })}><Icon name="plus" size={14} />{tr('Nova conexão', 'New connection')}</button>
-        <button class="btn primary" onclick={() => app.newSqlTab()}><Icon name="sql" size={14} />{tr('Novo editor SQL', 'New SQL editor')}</button>
+        <button class="btn" onclick={() => (ui.dialog = { kind: 'connection', config: null })}><Icon name="plus" size={14} />{tr('Nova conexão', 'New connection')}</button>
+        <button class="btn primary" onclick={() => workspace.newSqlTab()}><Icon name="sql" size={14} />{tr('Novo editor SQL', 'New SQL editor')}</button>
       </div>
       <div class="cards">
         {#each recent as c (c.id)}
           {@const env = environmentOf(c.environment)}
-          <button class="card" class:busy={app.connecting[c.id]} onclick={() => open(c.id)}>
+          <button class="card" class:busy={connections.connecting[c.id]} onclick={() => open(c.id)}>
             <span class="tile" style:--c={colorOf(c.jdbc?.driver, c.driver)} aria-hidden="true">{badge(c)}</span>
             <span class="t"><b>{c.name}</b><small>{c.folder ? c.folder + ' · ' : ''}{databaseLabel(c)}{c.host && !c.jdbc?.sources?.length ? ` · ${c.host}` : ''}</small></span>
             {#if env}<i style:--e={env.color}>{env.short}</i>{/if}
-            {#if app.connecting[c.id]}<span class="spin"></span>{:else if app.servers[c.id]}<span class="on" title={tr('Conectado', 'Connected')}></span>{/if}
+            {#if connections.connecting[c.id]}<span class="spin"></span>{:else if connections.servers[c.id]}<span class="on" title={tr('Conectado', 'Connected')}></span>{/if}
           </button>
         {/each}
       </div>
     </section>
     <QueryTogether {recent} />
-    {#if dashboards.list.filter((x) => app.showsDashboard(x)).length}
+    {#if dashboards.list.filter((x) => projects.showsDashboard(x)).length}
       <section>
         <h2>{tr('Painéis', 'Dashboards')}</h2>
-        {#each dashboards.list.filter((x) => app.showsDashboard(x)) as d (d.id)}<button class="line" onclick={() => app.openDashboard(d.id)}><Icon name="chart" size={14} /><span>{d.name}</span></button>{/each}
+        {#each dashboards.list.filter((x) => projects.showsDashboard(x)) as d (d.id)}<button class="line" onclick={() => workspace.openDashboard(d.id)}><Icon name="chart" size={14} /><span>{d.name}</span></button>{/each}
       </section>
     {/if}
     {#if recent.length}
       <section>
         <h2>{tr('Relatórios', 'Reports')}</h2>
-        {#each reports.list.filter((x) => app.showsReport(x)) as r (r.id)}<button class="line" onclick={() => app.openReport(r.id)}><Icon name="report" size={14} /><span>{r.name}</span></button>{/each}
-        <button class="line" onclick={() => app.newReport()}><Icon name="plus" size={14} /><span>{tr('Novo relatório', 'New report')}</span><small>{tr('uma página para apresentar, feita pelo Claude', 'a page to present, made by Claude')}</small></button>
+        {#each reports.list.filter((x) => projects.showsReport(x)) as r (r.id)}<button class="line" onclick={() => workspace.openReport(r.id)}><Icon name="report" size={14} /><span>{r.name}</span></button>{/each}
+        <button class="line" onclick={() => assistant.newReport()}><Icon name="plus" size={14} /><span>{tr('Novo relatório', 'New report')}</span><small>{tr('uma página para apresentar, feita pelo Claude', 'a page to present, made by Claude')}</small></button>
       </section>
     {/if}
     {#if scripts.length}
       <section>
         <h2>{'Scripts'}</h2>
         {#each scripts as s (s.path)}
-          <button class="line" onclick={() => app.openScript(s)}><Icon name="script" size={14} /><span>{s.name}</span><small>{app.conn(s.connId)?.name ?? ''}</small></button>
+          <button class="line" onclick={() => library.openScript(s)}><Icon name="script" size={14} /><span>{s.name}</span><small>{connections.get(s.connId)?.name ?? ''}</small></button>
         {/each}
       </section>
     {/if}

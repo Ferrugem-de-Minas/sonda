@@ -1,45 +1,37 @@
 <script lang="ts">
-  import { locale, tr } from '../../lib/i18n';
-  import { app, editCount, formatBytes, formatCount, noEdits, quoteIdent, type TableTab } from '../../state/app.svelte';
+  import { traits } from '../../lib/traits';
+  import { tr } from '../../lib/i18n';
+  import { quoteIdent } from '../../lib/dialects.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { loader } from '../../state/loader.svelte';
+  import { runner } from '../../state/runner.svelte';
+  import { tasks } from '../../state/tasks.svelte';
+  import type { TableTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc, FORMATS } from '../../api';
   import { sqlLiteral, type SelectionStats } from '../../lib/format';
   import { CODE_KINDS, qualified } from '../../lib/dialects.svelte';
   import type { Cell } from '../../api/types';
-  import type { RowChange } from '../../api/generated/RowChange';
-  import type { CellValue } from '../../api/generated/CellValue';
   import StructureView from './StructureView.svelte';
-  import { conditions, unwrap } from './conditions';
-  import type { CellPick } from '../details/pick';
-  import { foreignKeys, incoming, type Incoming } from './relations';
-  import Grid, { type FilterOp, type Sort } from '../../components/Grid.svelte';
+  import type { CellPick } from '../../lib/pick';
+  import { foreignKeys, incoming } from './relations';
+  import Grid from '../../components/Grid.svelte';
+  import type { Sort } from '../../components/grid/cells';
   import Icon from '../../components/Icon.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
-  import StatsBar from '../../components/StatsBar.svelte';
+  import { also, compares, isOneOf, pointsTo, valuesSql } from '../../lib/sql/filters';
+  import { RowEditor } from './rowEditor.svelte';
+  import TableFilter from './TableFilter.svelte';
+  import TableFooter from './TableFooter.svelte';
+  import TableHead from './TableHead.svelte';
 
   let { tab }: { tab: TableTab } = $props();
 
-  const conn = $derived(app.conn(tab.connId));
+  const conn = $derived(connections.get(tab.connId));
   const d = $derived(tab.details);
   const isRoutine = $derived(CODE_KINDS.includes(tab.objKind));
-  const KIND: Record<string, string> = {
-    table: tr('Tabela', 'Table'),
-    partitioned: tr('Tabela particionada', 'Partitioned table'),
-    view: 'View',
-    matview: tr('View materializada', 'Materialized view'),
-    dictionary: tr('Dicionário', 'Dictionary'),
-    foreign: tr('Tabela estrangeira', 'Foreign table'),
-    function: tr('Função', 'Function'),
-    procedure: tr('Procedimento', 'Procedure'),
-    sequence: tr('Sequência', 'Sequence'),
-    trigger: 'Trigger',
-    package: tr('Pacote', 'Package'),
-    synonym: tr('Sinônimo', 'Synonym'),
-    type: tr('Tipo', 'Type'),
-    event: tr('Evento agendado', 'Scheduled event'),
-    extension: tr('Extensão', 'Extension'),
-    system: tr('Tabela do sistema', 'System table'),
-  };
-
   const views = $derived(
     isRoutine
       ? ([['ddl', tr('Definição', 'Definition')]] as const)
@@ -49,54 +41,28 @@
         ] as const),
   );
 
-  let whereDraft = $state('');
-  let orderDraft = $state('');
-  $effect(() => {
-    whereDraft = tab.where;
-    orderDraft = tab.orderBy;
-  });
-
-  async function applyFilter() {
-    if (blockedByEdits()) return;
-    tab.sort = [];
-    tab.where = whereDraft;
-    tab.orderBy = orderDraft;
-    tab.loading = true;
-    try {
-      await app.loadTableData(tab);
-    } catch (e) {
-      app.notify(String((e as Error).message ?? e), 'error');
-    } finally {
-      tab.loading = false;
-    }
-  }
-
   async function more() {
     // New rows sit after the loaded ones; loading more would move them.
     if (tab.loading || tab.edits.added.length) return;
     tab.loading = true;
     try {
-      await app.loadTableData(tab, true);
+      await loader.loadTableData(tab, true);
     } finally {
       tab.loading = false;
     }
   }
 
   function openInEditor() {
-    app.newSqlTab(tab.connId, (tab.view !== 'data' && d?.ddl ? d.ddl : app.tableSql(tab)) + '\n', tab.schema);
+    workspace.newSqlTab(tab.connId, (tab.view !== 'data' && d?.ddl ? d.ddl : loader.tableSql(tab)) + '\n', tab.schema);
   }
 
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
-      app.notify(tr('Copiado', 'Copied'), 'ok');
+      ui.notify(tr('Copiado', 'Copied'), 'ok');
     } catch {
-      app.notify(tr('Não foi possível copiar', "Couldn't copy"), 'error');
+      ui.notify(tr('Não foi possível copiar', "Couldn't copy"), 'error');
     }
-  }
-
-  function key(e: KeyboardEvent) {
-    if (e.key === 'Enter') void applyFilter();
   }
 
   const keys = $derived(foreignKeys(tab.connId, tab.schema, tab.name, d));
@@ -105,181 +71,34 @@
 
   const dialect = $derived(conn?.driver ?? 'postgres');
   const quoted = $derived(qualified(tab.schema, tab.name, dialect));
-  const base = $derived(tab.data && !tab.data.error ? tab.data.rows : []);
-  const cols = $derived(tab.data?.columns ?? []);
-  const pending = $derived(editCount(tab.edits));
+  const rows = new RowEditor(() => tab);
+  const cols = $derived(rows.cols);
   let stats = $state<SelectionStats | null>(null);
   let recordView = $state(false);
-  let saving = $state(false);
+  /** What is typed in the filter and not applied yet. */
+  let draft = $state({ where: '', order: '' });
+  $effect(() => {
+    draft = { where: tab.where, order: tab.orderBy };
+  });
   let menu = $state<{ x: number; y: number; items: (MenuItem | '-')[] } | null>(null);
-
-  /** Why the grid is read-only, or null when it can be edited. */
-  const readOnlyReason = $derived.by(() => {
-    if (conn?.readOnly) return tr('A conexão é somente leitura.', 'The connection is read-only.');
-    if (dialect === 'clickhouse') return tr('O ClickHouse não altera linhas uma a uma; use o editor SQL.', "ClickHouse doesn't change rows one by one; use the SQL editor.");
-    if (!['table', 'partitioned', 'foreign'].includes(tab.objKind)) return tr('Views e tabelas do sistema não são editáveis aqui.', "Views and system tables can't be edited here.");
-    return null;
-  });
-
-  /**
-   * Columns that find a row again: the primary key, else a unique index on
-   * columns that can't be NULL, else every column that can be compared.
-   */
-  const keyInfo = $derived.by(() => {
-    const names = new Set(cols.map((c) => c.name));
-    const pk = d?.columns.filter((c) => c.primaryKey).map((c) => c.name) ?? [];
-    if (pk.length && pk.every((n) => names.has(n))) return { cols: pk, weak: false };
-    const notNull = new Set(d?.columns.filter((c) => !c.nullable).map((c) => c.name) ?? []);
-    const uq = d?.indexes.find((i) => i.unique && i.columns.length && i.columns.every((n) => notNull.has(n) && names.has(n)));
-    if (uq) return { cols: uq.columns, weak: false };
-    const comparable = cols.filter((c) => c.kind !== 'binary' && !(dialect === 'postgres' && c.typeName.toLowerCase() === 'json') && !/^(float|double|real)/i.test(c.typeName)).map((c) => c.name);
-    return { cols: comparable, weak: true };
-  });
-
-  const editable = $derived(!readOnlyReason && !!tab.data && !tab.data.error && keyInfo.cols.length > 0);
-
-  const autoColumn = (name: string) => {
-    const m = d?.columns.find((c) => c.name === name);
-    return !!m && (/identity|auto_increment|generated|autoincrement/i.test(m.extra ?? '') || /nextval\(/i.test(m.default ?? ''));
-  };
-
-  const shown = $derived.by(() => {
-    const e = tab.edits;
-    const rows = base.map((r, i) => (e.changed[i] ? r.map((v, c) => (c in e.changed[i] ? e.changed[i][c] : v)) : r));
-    for (const a of e.added) rows.push(a.values);
-    return rows;
-  });
-  const rowMarks = $derived.by(() => {
-    const m: Record<number, 'new' | 'del'> = {};
-    for (const i of tab.edits.deleted) m[i] = 'del';
-    tab.edits.added.forEach((_, j) => (m[base.length + j] = 'new'));
-    return m;
-  });
-  const editedCells = $derived.by(() => {
-    const set = new Set<string>();
-    for (const [r, cs] of Object.entries(tab.edits.changed)) for (const c of Object.keys(cs)) set.add(`${r}:${c}`);
-    tab.edits.added.forEach((a, j) => a.set.forEach((c) => set.add(`${base.length + j}:${c}`)));
-    return set;
-  });
-  const defaults = $derived.by(() => {
-    const set = new Set<string>();
-    tab.edits.added.forEach((a, j) => cols.forEach((_, c) => !a.set.includes(c) && set.add(`${base.length + j}:${c}`)));
-    return set;
-  });
-
-  function same(a: Cell, b: Cell) {
-    return a === b || (a !== null && b !== null && String(a) === String(b));
-  }
-
-  function onEdit(row: number, col: number, value: Cell) {
-    const e = tab.edits;
-    if (row >= base.length) {
-      const a = e.added[row - base.length];
-      if (!a) return;
-      a.values[col] = value;
-      if (!a.set.includes(col)) a.set.push(col);
-      return;
-    }
-    const orig = base[row][col];
-    const cur = { ...(e.changed[row] ?? {}) };
-    if (same(orig, value)) delete cur[col];
-    else cur[col] = value;
-    if (Object.keys(cur).length) e.changed[row] = cur;
-    else delete e.changed[row];
-  }
 
   let grid: ReturnType<typeof Grid> | undefined = $state();
 
   function addRow() {
-    tab.edits.added.push({ values: cols.map(() => null), set: [] });
+    rows.append(1);
     recordView = false;
-    void grid?.reveal(shown.length - 1, Math.max(0, cols.findIndex((c) => !autoColumn(c.name))));
+    toLastRow();
   }
-
-  function duplicateRows(rows: number[]) {
-    for (const r of rows) {
-      const src = shown[r];
-      if (!src) continue;
-      const set = cols.map((_, i) => i).filter((i) => !autoColumn(cols[i].name));
-      tab.edits.added.push({ values: src.map((v, i) => (set.includes(i) ? v : null)), set });
-    }
-    void grid?.reveal(shown.length - 1, Math.max(0, cols.findIndex((c) => !autoColumn(c.name))));
+  function duplicateRows(list: number[]) {
+    rows.duplicate(list);
+    toLastRow();
   }
-
-  function deleteRows(rows: number[]) {
-    const e = tab.edits;
-    const existing = rows.filter((r) => r < base.length);
-    const fresh = rows.filter((r) => r >= base.length).map((r) => r - base.length);
-    if (existing.length && existing.every((r) => e.deleted.includes(r))) {
-      e.deleted = e.deleted.filter((r) => !existing.includes(r));
-    } else {
-      for (const r of existing) if (!e.deleted.includes(r)) e.deleted.push(r);
-    }
-    for (const j of fresh.sort((a, b) => b - a)) e.added.splice(j, 1);
-  }
-
-  function discard() {
-    tab.edits = noEdits();
-  }
-
-  /** What was edited: everything, or only in one row. */
-  function changes(only?: number): RowChange[] {
-    const mine = (r: number) => only === undefined || r === only;
-    const e = tab.edits;
-    const idx = (n: string) => cols.findIndex((c) => c.name === n);
-    const key = (r: number): CellValue[] => keyInfo.cols.map((n) => ({ column: n, value: base[r][idx(n)] }));
-    const out: RowChange[] = [];
-    for (const [r, cs] of Object.entries(e.changed)) {
-      const row = Number(r);
-      if (e.deleted.includes(row) || !mine(row)) continue;
-      out.push({ kind: 'update', key: key(row), values: Object.entries(cs).map(([c, v]) => ({ column: cols[Number(c)].name, value: v })) });
-    }
-    for (const r of e.deleted.filter(mine).sort((a, b) => a - b)) out.push({ kind: 'delete', key: key(r) });
-    for (const a of e.added.filter((_, j) => mine(base.length + j))) out.push({ kind: 'insert', values: [...a.set].sort((x, y) => x - y).map((c) => ({ column: cols[c].name, value: a.values[c] })) });
-    return out;
-  }
-
-  async function save(dryRun = false, sure = dryRun) {
-    if (!pending || saving) return;
-    // In production the SQL is always shown first.
-    if (!sure && app.isProduction(tab.connId)) return save(true);
-    saving = true;
-    try {
-      const r = await rpc('saveChanges', { id: tab.connId, schema: tab.schema, table: tab.name, columns: cols, changes: changes(), dryRun });
-      if (dryRun) {
-        app.confirm({
-          title: tr(`SQL de ${pending} ${pending === 1 ? 'alteração' : 'alterações'}`, `SQL for ${pending} ${pending === 1 ? 'change' : 'changes'}`),
-          body: keyInfo.weak
-            ? tr(`${tab.name} não tem chave primária, então cada linha é achada por todas as colunas. Se houver linhas iguais, o salvamento para sem mudar nada.`, `${tab.name} has no primary key, so each row is matched by all its columns. If there are identical rows, saving stops without changing anything.`)
-            : tr('Tudo roda numa transação: se um comando falhar ou mudar mais de uma linha, nada é salvo.', 'Everything runs in one transaction: if a command fails or changes more than one row, nothing is saved.'),
-          sql: r.statements.join(';\n') + ';',
-          buttons: [{ label: tr('Salvar', 'Save'), tone: 'primary', action: () => save(false, true) }],
-        });
-        return;
-      }
-      if (r.saved) {
-        app.notify(`${pending} ${pending === 1 ? tr('alteração salva', 'change saved') : tr('alterações salvas', 'changes saved')} ${tr('em', 'in')} ${tab.name}`, 'ok');
-        await app.reloadTableData(tab);
-      } else if (r.error) {
-        app.notify(r.error.message, 'error');
-      }
-    } catch (e) {
-      app.notify(String((e as Error).message ?? e), 'error');
-    } finally {
-      saving = false;
-    }
-  }
-
-  function blockedByEdits() {
-    if (!pending) return false;
-    app.notify(tr('Salve ou descarte as alterações antes de filtrar ou ordenar.', 'Save or discard the changes before filtering or sorting.'), 'error');
-    return true;
-  }
+  const toLastRow = () => void grid?.reveal(rows.rows.length - 1, rows.firstCol);
 
   function onSort(sort: Sort[]) {
-    if (blockedByEdits()) return;
+    if (rows.blocks()) return;
     tab.sort = sort.map((s) => ({ col: cols[s.col].name, dir: s.dir }));
-    void app.reloadTableData(tab);
+    void loader.reloadTableData(tab);
   }
   const sortState = $derived.by(() => {
     return tab.sort.flatMap((s) => {
@@ -288,45 +107,22 @@
     });
   });
 
-  function onFilter(col: number, op: FilterOp, value: Cell) {
-    if (blockedByEdits()) return;
-    const c = cols[col];
-    const name = quoteIdent(c.name, dialect);
-    const cond = op === 'null' ? `${name} IS NULL` : op === 'notnull' ? `${name} IS NOT NULL` : `${name} ${op} ${sqlLiteral(value, c, dialect)}`;
-    tab.where = tab.where.trim() ? `(${tab.where.trim()}) AND ${cond}` : cond;
-    whereDraft = tab.where;
-    void app.reloadTableData(tab);
+  /** Filters by one more condition, on top of what is filtered now. */
+  function filterAlso(condition: string) {
+    if (rows.blocks()) return;
+    tab.where = also(tab.where, condition);
+    void loader.reloadTableData(tab);
   }
-
   /** Asks the database, which knows the rows that aren't loaded; what is filtered now stays filtered. */
   async function onValues(col: number) {
-    const name = quoteIdent(cols[col].name, dialect);
-    const where = tab.where.trim() ? `\nWHERE ${tab.where.trim()}` : '';
-    const sql = `SELECT ${name}, COUNT(*) AS n\nFROM ${quoted}${where}\nGROUP BY ${name}\nORDER BY 2 DESC`;
-    const [rs] = (await rpc('query', { id: tab.connId, session: `values-${tab.id}`, sql, mode: 'exact', limit: 1000 })).results;
+    const [rs] = (await rpc('query', { id: tab.connId, session: `values-${tab.id}`, sql: valuesSql(quoted, cols[col].name, tab.where, dialect), mode: 'exact', limit: 1000 })).results;
     if (rs.error) throw new Error(rs.error.message);
     return rs.rows.map((r) => ({ value: r[0], count: Number(r[1]) }));
-  }
-  function onFilterIn(col: number, values: Cell[]) {
-    if (blockedByEdits()) return;
-    const name = quoteIdent(cols[col].name, dialect);
-    const real = values.filter((v) => v !== null).map((v) => sqlLiteral(v, cols[col], dialect));
-    // Oracle takes at most 1000 values in one list.
-    const lists = Array.from({ length: Math.ceil(real.length / 1000) }, (_, i) => real.slice(i * 1000, i * 1000 + 1000));
-    const parts = [...lists.map((l) => (l.length === 1 ? `${name} = ${l[0]}` : `${name} IN (${l.join(', ')})`)), ...(values.includes(null) ? [`${name} IS NULL`] : [])];
-    const cond = parts.length > 1 ? `(${parts.join(' OR ')})` : parts[0];
-    tab.where = whereDraft = tab.where.trim() ? `(${tab.where.trim()}) AND ${cond}` : cond;
-    void app.reloadTableData(tab);
-  }
-  function appendRows(n: number) {
-    const first = shown.length;
-    for (let i = 0; i < n; i++) tab.edits.added.push({ values: cols.map(() => null), set: [] });
-    return first;
   }
 
   /** The rows of other tables that point to this one. */
   function rowActions(row: number): (MenuItem | '-')[] {
-    if (!['table', 'partitioned'].includes(tab.objKind) || dialect === 'clickhouse' || row >= base.length) return [];
+    if (!['table', 'partitioned'].includes(tab.objKind) || !traits(dialect).editsRows || row >= rows.base.length) return [];
     const at = { x: innerWidth / 2 - 130, y: innerHeight / 3 };
     return [{ label: tr('Linhas que usam esta…', 'Rows that use this one…'), icon: 'link', action: () => void showUses(row, at) }];
   }
@@ -334,24 +130,15 @@
     try {
       const links = await incoming(tab.connId, tab.schema, tab.name);
       const items = links.flatMap((l) => {
-        const where = whereOf(l, row);
-        return where ? [{ label: l.from, icon: 'table', hint: l.fromColumns.join(', '), action: () => app.openTable(tab.connId, tab.schema, l.from, 'table', where) }] : [];
+        const where = pointsTo(l.fromColumns, l.toColumns, cols, rows.base[row], dialect);
+        return where ? [{ label: l.from, icon: 'table', hint: l.fromColumns.join(', '), action: () => workspace.openTable(tab.connId, tab.schema, l.from, 'table', where) }] : [];
       });
       if (items.length) menu = { ...at, items };
-      else app.notify(tr(`Nenhuma tabela de ${tab.schema} aponta para ${tab.name}.`, `No table in ${tab.schema} points to ${tab.name}.`), 'info');
+      else ui.notify(tr(`Nenhuma tabela de ${tab.schema} aponta para ${tab.name}.`, `No table in ${tab.schema} points to ${tab.name}.`), 'info');
     } catch (e) {
-      app.notify(String((e as Error).message ?? e), 'error');
+      ui.notify(String((e as Error).message ?? e), 'error');
     }
   }
-  function whereOf(l: Incoming, row: number): string | null {
-    const out = l.toColumns.map((c, k) => {
-      const i = cols.findIndex((x) => x.name === c);
-      const v = i < 0 ? null : base[row][i];
-      return v === null ? null : `${quoteIdent(l.fromColumns[k], dialect)} = ${sqlLiteral(v, cols[i], dialect)}`;
-    });
-    return out.length && out.every(Boolean) ? out.join(' AND ') : null;
-  }
-
   const keyColumns = $derived.by(() => {
     const m: Record<number, string> = {};
     for (const c of keys) {
@@ -366,7 +153,7 @@
     const fk = keys.find((c) => c.columns.length === 1 && c.columns[0] === cols[col].name);
     if (!fk) return;
     const refCol = fk.refColumns[0] ?? cols[col].name;
-    app.openTable(tab.connId, fk.refSchema ?? tab.schema, fk.refTable, 'table', `${quoteIdent(refCol, dialect)} = ${sqlLiteral(value, cols[col], dialect)}`);
+    workspace.openTable(tab.connId, fk.refSchema ?? tab.schema, fk.refTable, 'table', `${quoteIdent(refCol, dialect)} = ${sqlLiteral(value, cols[col], dialect)}`);
   }
 
   function exportMenu(e: MouseEvent) {
@@ -378,83 +165,44 @@
         ...FORMATS.map((f) => ({
           label: f.label,
           hint: f.note,
-          action: () => tab.data && app.exportResult(tab.connId, { ...tab.data, statement: app.tableSql(tab) }, f.id, tab.name, undefined, quoted),
+          action: () => tab.data && runner.exportResult(tab.connId, { ...tab.data, statement: loader.tableSql(tab) }, f.id, tab.name, undefined, quoted),
         })),
         '-',
-        { label: tr('Salvar como tarefa…', 'Save as task…'), icon: 'event', hint: tr('Para exportar de novo depois', 'To export again later'), action: () => app.openTasks(app.exportTask(tab.connId, app.tableSql(tab), null, tab.name)) },
+        { label: tr('Salvar como tarefa…', 'Save as task…'), icon: 'event', hint: tr('Para exportar de novo depois', 'To export again later'), action: () => workspace.openTasks(tasks.exportTask(tab.connId, loader.tableSql(tab), null, tab.name)) },
       ],
     };
   }
 
-  function clearFilter() {
-    if (blockedByEdits()) return;
-    tab.where = whereDraft = '';
-    tab.sort = [];
-    tab.orderBy = orderDraft = '';
-    void app.reloadTableData(tab);
-  }
-
-  const pinned = $derived(app.isFavorite(tab.connId, tab.schema, tab.name));
-  const computedKey = $derived(app.computedKey(tab));
+  const computedKey = $derived(catalog.computedKey(tab));
 
   /** The selected row, with what this table knows about it. */
   const picked = $derived.by((): CellPick | null => {
     const p = grid?.picked();
     if (!p) return null;
     const at = p.at;
-    const key = keyInfo.weak ? [] : keyInfo.cols.map((n) => p.values[cols.findIndex((c) => c.name === n)]);
-    const old = at < base.length;
-    return { ...p, name: old && key.length ? `${tab.name} ${key.join(', ')}` : undefined, before: old ? (c) => base[at][c] : undefined, restore: old ? (c) => onEdit(at, c, base[at][c]) : undefined, sql: rowSql };
+    const key = rows.key.weak ? [] : rows.key.cols.map((n) => p.values[cols.findIndex((c) => c.name === n)]);
+    const old = at < rows.base.length;
+    return { ...p, name: old && key.length ? `${tab.name} ${key.join(', ')}` : undefined, before: old ? (c) => rows.base[at][c] : undefined, restore: old ? (c) => rows.edit(at, c, rows.base[at][c]) : undefined, sql: rowSql };
   });
-  $effect(() => app.pickFrom(tab.id, () => picked));
+  $effect(() => ui.pickFrom(tab.id, () => picked));
 
   // The SQL that saves the selected row, while it has changes.
   let rowSql = $state<string | null>(null);
   $effect(() => {
     const at = grid?.picked()?.at;
-    const list = at === undefined || app.shownPanel !== 'details' ? [] : changes(at);
+    const list = at === undefined || ui.shownPanel !== 'details' ? [] : rows.changes(at);
     if (!list.length) return void (rowSql = null);
     let live = true;
     const wait = setTimeout(async () => {
-      const r = await rpc('saveChanges', { id: tab.connId, schema: tab.schema, table: tab.name, columns: cols, changes: list, dryRun: true }).catch(() => null);
-      if (live) rowSql = r?.statements.length ? r.statements.join(';\n') + ';' : null;
+      const sql = await rows.sqlOf(list);
+      if (live) rowSql = sql;
     }, 150);
     return () => ((live = false), clearTimeout(wait));
   });
-
-  const filters = $derived(conditions(tab.where));
-  function removeFilter(i: number) {
-    if (blockedByEdits()) return;
-    tab.where = whereDraft = filters.filter((_, k) => k !== i).join(' AND ');
-    void app.reloadTableData(tab);
-  }
 </script>
 
 <section class="tt">
-  <header class="head">
-    <div class="title">
-      <span class="kindicon"><Icon name={tab.objKind === 'system' ? 'table' : tab.objKind} size={18} /></span>
-      <div>
-        <h2><span class="schema">{tab.schema}.</span>{tab.name}</h2>
-        <p>
-          {KIND[tab.objKind] ?? tab.objKind}
-          {#if d?.engine && d.engine !== 'View' && d.engine !== 'Dictionary'}· {d.engine}{/if}
-          {#if d?.rowEstimate != null}· ~{formatCount(d.rowEstimate)} {tr('linhas', 'rows')}{/if}
-          {#if d?.sizeBytes != null}· {formatBytes(d.sizeBytes)}{/if}
-          {#if conn}· <span class="connname" style:--c={conn.color ?? 'var(--faint)'}>{conn.name}</span>{/if}
-          {#if d?.comment}<span class="comment">— {d.comment}</span>{/if}
-        </p>
-      </div>
-    </div>
-    <div class="actions">
-      {#if ['table', 'partitioned'].includes(tab.objKind) && !conn?.readOnly}
-        <button class="btn sm" onclick={() => app.openDesign(tab.connId, tab.schema, tab.name)}><Icon name="edit" size={14} />{tr('Editar estrutura', 'Edit structure')}</button>
-      {/if}
-      <button class="btn sm" onclick={openInEditor}><Icon name="sql" size={14} />{tr('Abrir no editor', 'Open in editor')}</button>
-      <button class="btn sm icon ghost" class:on={pinned} aria-pressed={pinned} title={pinned ? tr('Soltar do alto da árvore', 'Unpin from the top of the tree') : tr('Fixar no alto da árvore', 'Pin to the top of the tree')} aria-label={tr('Fixar', 'Pin')} onclick={() => app.toggleFavorite(tab.connId, tab.schema, tab.name, tab.objKind)}><Icon name="pin" size={15} /></button>
-      <button class="btn sm icon ghost" title={tr('Atualizar', 'Refresh')} aria-label={tr('Atualizar', 'Refresh')} onclick={() => app.refreshTable(tab, tab.view === 'data')}><Icon name="refresh" size={15} /></button>
-    </div>
-  </header>
+  <TableHead {tab} onOpen={openInEditor} />
 
   <nav class="views">
     {#each views as [v, label] (v)}
@@ -468,25 +216,7 @@
     {:else if !d && tab.loading}
       <div class="loading"><span class="pulse"></span>{tr('Carregando…', 'Loading…')}</div>
     {:else if tab.view === 'data'}
-      <div class="filter">
-        <label class="f where">
-          <span>WHERE</span>
-          <input class="mono" placeholder={d?.columns[0] ? `${d.columns[0].name} > 100` : ''} bind:value={whereDraft} onkeydown={key} spellcheck="false" />
-        </label>
-        <label class="f order">
-          <span>ORDER BY</span>
-          <input class="mono" placeholder={d?.columns.find((c) => c.primaryKey)?.name ?? d?.columns[0]?.name ?? ''} bind:value={orderDraft} onkeydown={key} spellcheck="false" />
-        </label>
-        <button class="btn sm" onclick={applyFilter} disabled={tab.loading}><Icon name="filter" size={13} />{tr('Aplicar', 'Apply')}</button>
-      </div>
-      {#if filters.length}
-        <div class="chips" role="group" aria-label={tr('Filtros', 'Filters')}>
-          {#each filters as f, i (i + f)}
-            <span class="chip" title={f}><span>{unwrap(f)}</span><button aria-label={tr(`Tirar o filtro ${unwrap(f)}`, `Remove the filter ${unwrap(f)}`)} title={tr('Tirar', 'Remove')} onclick={() => removeFilter(i)}><Icon name="close" size={11} /></button></span>
-          {/each}
-          {#if filters.length > 1}<button class="btn sm ghost" onclick={clearFilter}>{tr('Limpar', 'Clear')}</button>{/if}
-        </div>
-      {/if}
+      <TableFilter {tab} {rows} bind:draft />
       <div class="gridwrap">
         {#if tab.data?.error}
           <div class="err"><Icon name="warn" size={16} />{tab.data.error.message}</div>
@@ -494,9 +224,9 @@
           <Grid
             bind:this={grid}
             columns={cols}
-            rows={shown}
-            computed={app.computed[computedKey]}
-            onComputed={(list) => app.setComputed(computedKey, list)}
+            rows={rows.rows}
+            computed={catalog.computed[computedKey]}
+            onComputed={(list) => catalog.setComputed(computedKey, list)}
             truncated={tab.data.truncated}
             loading={tab.loading}
             onLoadMore={more}
@@ -504,20 +234,20 @@
             tableName={quoted}
             {sortState}
             {onSort}
-            {editable}
-            {rowMarks}
-            {editedCells}
-            {defaults}
-            {onEdit}
-            onDeleteRows={deleteRows}
+            editable={rows.editable}
+            rowMarks={rows.marks.rows}
+            editedCells={rows.marks.changed}
+            defaults={rows.marks.defaults}
+            onEdit={rows.edit}
+            onDeleteRows={rows.remove}
             onDuplicateRows={duplicateRows}
             onAddRow={addRow}
-            {onFilter}
+            onFilter={(col, op, value) => filterAlso(compares(cols[col], op, value, dialect))}
             {onValues}
-            {onFilterIn}
-            onAppendRows={appendRows}
+            onFilterIn={(col, values) => filterAlso(isOneOf(cols[col], values, dialect))}
+            onAppendRows={rows.append}
             {rowActions}
-            onInspect={() => app.showPanel('details')}
+            onInspect={() => ui.showPanel('details')}
             {keyColumns}
             onFollowKey={followKey}
             bind:stats
@@ -526,33 +256,7 @@
           {#if tab.loading}<div class="busy"></div>{/if}
         {/if}
       </div>
-      {#if tab.data && !tab.data.error}
-        <footer class="foot">
-          {#if pending}
-            <span class="pending"><b>{pending}</b> {pending === 1 ? tr('alteração pendente', 'pending change') : tr('alterações pendentes', 'pending changes')}</span>
-            <button class="btn sm primary" onclick={() => save()} disabled={saving}><Icon name="save" size={13} />{tr('Salvar', 'Save')}</button>
-            <button class="btn sm" onclick={() => save(true)} disabled={saving}><Icon name="sql" size={13} />{tr('Ver SQL', 'View SQL')}</button>
-            <button class="btn sm ghost" onclick={discard} disabled={saving}><Icon name="undo" size={13} />{tr('Descartar', 'Discard')}</button>
-          {:else}
-            <span><b>{tab.data.rows.length.toLocaleString(locale)}</b> {tab.data.rows.length === 1 ? tr('carregada', 'loaded') : tr('carregadas', 'loaded')}{d?.rowEstimate != null ? ` ${tr('de', 'of')} ~${formatCount(d.rowEstimate)}` : ''}</span>
-            <span class="muted">{tab.data.durationMs < 1 ? '<1 ms' : `${Math.round(tab.data.durationMs)} ms`}</span>
-            {#if tab.data.truncated}<button class="btn sm ghost" onclick={more} disabled={tab.loading}>{tr('Carregar mais', 'Load more')}</button>{/if}
-            {#if tab.where || tab.sort.length}<button class="btn sm ghost" onclick={clearFilter}><Icon name="close" size={12} />{tab.where ? (tab.sort.length ? tr('Limpar filtro e ordem', 'Clear filter and order') : tr('Limpar filtro', 'Clear filter')) : tr('Limpar ordem', 'Clear order')}</button>{/if}
-          {/if}
-          <span class="grow"></span>
-          <StatsBar {stats} />
-          {#if editable}
-            <button class="btn sm ghost" onclick={addRow} title={tr('Nova linha', 'New row')}><Icon name="plus" size={13} />{tr('Linha', 'Row')}</button>
-          {:else if readOnlyReason}
-            <span class="muted ro" title={readOnlyReason}><Icon name="lock" size={12} />{tr('somente leitura', 'read-only')}</span>
-          {/if}
-          {#if editable && keyInfo.weak && pending}
-            <span class="weak" title={tr('Sem chave primária, cada linha é achada por todas as colunas.', 'Without a primary key, each row is matched by all its columns.')}><Icon name="warn" size={12} />{tr('sem chave', 'no key')}</span>
-          {/if}
-          <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title={tr('Ver uma linha por vez', 'View one row at a time')}><Icon name="record" size={13} />{tr('Registro', 'Record')}</button>
-          <button class="btn sm" onclick={exportMenu}><Icon name="download" size={14} />{tr('Exportar', 'Export')}</button>
-        </footer>
-      {/if}
+      {#if tab.data && !tab.data.error}<TableFooter {tab} data={tab.data} {rows} {stats} bind:recordView onMore={more} onAdd={addRow} onExport={exportMenu} />{/if}
     {:else if tab.view === 'structure' && d}
       <StructureView {tab} {d} {copy} />
     {:else if tab.view === 'ddl'}
@@ -569,129 +273,11 @@
 {/if}
 
 <style>
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--line);
-  }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    max-width: 340px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    font: 12px var(--mono);
-    color: var(--ink-2);
-  }
-  .chip span {
-    padding: 3px 0 3px 8px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .chip button {
-    all: unset;
-    display: grid;
-    padding: 5px 7px;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .chip button:hover {
-    color: var(--ink);
-  }
-  .chip button:focus-visible {
-    outline: 2px solid var(--accent);
-    border-radius: 5px;
-  }
-  .pending {
-    color: var(--yellow);
-  }
-  .pending b {
-    color: var(--ink);
-  }
-  .ro,
-  .weak {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 12px;
-  }
-  .weak {
-    color: var(--yellow);
-  }
-  .btn.on {
-    color: var(--accent);
-    border-color: var(--accent);
-  }
   .tt {
     display: flex;
     flex-direction: column;
     height: 100%;
     background: var(--panel);
-  }
-  .head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
-    padding: 14px 18px 10px;
-  }
-  .title {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    min-width: 0;
-  }
-  .kindicon {
-    width: 36px;
-    height: 36px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    border-radius: 9px;
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  h2 {
-    margin: 0;
-    font: 600 18px/1.2 var(--display);
-    letter-spacing: -0.01em;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .schema {
-    color: var(--faint);
-    font-weight: 500;
-  }
-  .head p {
-    margin: 3px 0 0;
-    font-size: 12.5px;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .connname::before {
-    content: '';
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--c);
-    margin-right: 5px;
-    vertical-align: 1px;
-  }
-  .comment {
-    font-style: italic;
-  }
-  .actions {
-    display: flex;
-    gap: 6px;
-    flex: none;
   }
   .views {
     display: flex;
@@ -728,71 +314,10 @@
     flex-direction: column;
     min-height: 0;
   }
-  .filter {
-    display: flex;
-    gap: 8px;
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel-2);
-  }
-  .f {
-    display: flex;
-    align-items: center;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--panel);
-    min-width: 0;
-  }
-  .f:focus-within {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
-  }
-  .where {
-    flex: 3;
-  }
-  .order {
-    flex: 1.3;
-  }
-  .f span {
-    padding: 0 8px 0 10px;
-    font: 600 10.5px var(--mono);
-    letter-spacing: 0.04em;
-    color: var(--teal);
-    white-space: nowrap;
-  }
-  .f input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    outline: none;
-    background: transparent;
-    height: 28px;
-    color: var(--ink);
-    font-size: 12.5px;
-  }
-  .mono {
-    font-family: var(--mono);
-  }
   .gridwrap {
     position: relative;
     flex: 1;
     min-height: 0;
-  }
-  .foot {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 36px;
-    padding: 0 10px;
-    border-top: 1px solid var(--line);
-    font-size: 12.5px;
-    background: var(--panel-2);
-  }
-  .grow {
-    flex: 1;
-  }
-  .muted {
-    color: var(--muted);
   }
   .err {
     margin: 16px;

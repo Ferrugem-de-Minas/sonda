@@ -1,10 +1,11 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { ui } from '../../state/ui.svelte';
   import Icon from '../../components/Icon.svelte';
 
   let { connId }: { connId: string } = $props();
-  const conn = $derived(app.conn(connId));
+  const conn = $derived(connections.get(connId));
   let password = $state('');
   let busy = $state(false);
   let input: HTMLInputElement | undefined = $state();
@@ -13,24 +14,24 @@
   async function go(e: Event) {
     e.preventDefault();
     busy = true;
-    const ok = await app.connect(connId, password);
+    const ok = await connections.connect(connId, password);
     busy = false;
-    if (ok) app.dialog = null;
+    if (ok) ui.dialog = null;
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (app.dialog = null)} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (ui.dialog = null)} />
 
-<div class="backdrop" role="presentation" onclick={() => (app.dialog = null)}></div>
+<div class="backdrop" role="presentation" onclick={() => (ui.dialog = null)}></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pwtitle"><form onsubmit={go}>
   <div class="icon"><Icon name="lock" size={18} /></div>
   <h2 id="pwtitle">{tr('Senha para', 'Password for')} {conn?.name}</h2>
   <p class="who">{conn?.user}@{conn?.host}{conn?.port ? ':' + conn.port : ''}</p>
   <input class="input mono" type="password" bind:this={input} bind:value={password} autocomplete="current-password" aria-label={tr('Senha', 'Password')} />
-  {#if app.connectErrors[connId]}<p class="err">{app.connectErrors[connId]}</p>{/if}
+  {#if connections.connectErrors[connId]}<p class="err">{connections.connectErrors[connId]}</p>{/if}
   <p class="note">{tr('Fica só na memória até você fechar o programa.', 'Kept only in memory until you close the program.')}</p>
   <div class="actions">
-    <button type="button" class="btn ghost" onclick={() => (app.dialog = null)}>{tr('Cancelar', 'Cancel')}</button>
+    <button type="button" class="btn ghost" onclick={() => (ui.dialog = null)}>{tr('Cancelar', 'Cancel')}</button>
     <button type="submit" class="btn primary" disabled={busy}>{busy ? tr('Conectando…', 'Connecting…') : tr('Conectar', 'Connect')}</button>
   </div>
 </form></div>

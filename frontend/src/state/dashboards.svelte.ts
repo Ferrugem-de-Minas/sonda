@@ -1,6 +1,6 @@
 import { rpc } from '../api';
 import type { ResultSet } from '../api/types';
-import type { ChartSpec } from '../features/sql/chartData';
+import type { ChartSpec } from '../lib/chartData';
 import { tr } from '../lib/i18n';
 
 export interface Widget {

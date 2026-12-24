@@ -1,8 +1,8 @@
 import { rpc } from '../api';
 import type { ResultSet } from '../api/types';
-import { compose, MAX_ROWS, problems, rowsOf, type Draft, type ReportData } from '../features/reports/page';
+import { compose, MAX_ROWS, problems, rowsOf, type Draft, type ReportData } from '../lib/reportPage';
 import { tr } from '../lib/i18n';
-import { app } from './app.svelte';
+import { connections } from './connections.svelte';
 import { readSaved } from './dashboards.svelte';
 
 export interface ReportQuery {
@@ -60,9 +60,9 @@ export const sourceOf = (r: Report) => JSON.stringify([r.name, r.html, r.queries
 /** Runs one query of a report. */
 export async function runQuery(q: ReportQuery, session: string): Promise<ResultSet> {
   const label = q.title ?? q.name;
-  const c = app.conn(q.connId);
+  const c = connections.get(q.connId);
   if (!c) throw new Error(tr(`A conexão da consulta "${label}" foi excluída.`, `The connection of the query "${label}" was deleted.`));
-  if (!(await app.ensureConnected(c.id))) throw new Error(tr(`Não deu para conectar em ${c.name}.`, `Couldn't connect to ${c.name}.`));
+  if (!(await connections.ensureConnected(c.id))) throw new Error(tr(`Não deu para conectar em ${c.name}.`, `Couldn't connect to ${c.name}.`));
   return readSaved(session, q, c.driver, MAX_ROWS)
     .catch((e) => {
       throw new Error(`${label}: ${(e as Error).message ?? e}`);

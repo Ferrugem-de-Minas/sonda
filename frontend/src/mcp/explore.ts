@@ -1,6 +1,7 @@
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app, quoteIdent } from '../state/app.svelte';
+import { quoteIdent } from '../lib/dialects.svelte';
+import { catalog } from '../state/catalog.svelte';
 import type { TableDetails } from '../api/types';
 import { hideText, type Handler } from './bridge';
 import { fullName, message, object, open, readOne, resultText } from './common';
@@ -41,7 +42,7 @@ export const explore: Record<string, Handler> = {
     const { name } = await object(c, a.schema, a.table);
     let order = a.order_by as string | undefined;
     if (!order) {
-      const d = await app.tableDetails(c.id, a.schema, name).catch(() => null);
+      const d = await catalog.tableDetails(c.id, a.schema, name).catch(() => null);
       order = d?.columns.filter((x) => x.primaryKey).map((x) => quoteIdent(x.name, c.driver)).join(', ');
     }
     const sql = `SELECT * FROM ${fullName(c, a.schema, name)}${a.where?.trim() ? `\nWHERE ${a.where}\n` : ''}${order ? `\nORDER BY ${order}` : ''}`;
@@ -93,12 +94,12 @@ export const explore: Record<string, Handler> = {
       if (!d.columns.some((x) => x.name === col)) throw new Error(`"${t.name}" has no column "${col}"`);
     }
     const k = { connId: c.id, schema: a.schema as string, from: from.name, fromColumns: [a.column as string], to: to.name, toColumns: [a.ref_column as string] };
-    const there = app.virtualKeys.some((x) => JSON.stringify(x) === JSON.stringify(k));
+    const there = catalog.virtualKeys.some((x) => JSON.stringify(x) === JSON.stringify(k));
     if (a.remove) {
       if (!there) throw new Error('that relation was not noted');
-      app.removeVirtualKey(k);
-    } else if (!there) app.addVirtualKey(k);
-    call.done(tr(`Relação ${k.from} → ${k.to}`, `Relation ${k.from} → ${k.to}`), async () => (a.remove ? app.addVirtualKey(k) : app.removeVirtualKey(k), true));
+      catalog.removeVirtualKey(k);
+    } else if (!there) catalog.addVirtualKey(k);
+    call.done(tr(`Relação ${k.from} → ${k.to}`, `Relation ${k.from} → ${k.to}`), async () => (a.remove ? catalog.addVirtualKey(k) : catalog.removeVirtualKey(k), true));
     return a.remove ? 'removed' : 'noted; the database was not changed';
   },
 

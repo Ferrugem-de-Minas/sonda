@@ -1,6 +1,12 @@
 <script lang="ts">
+  import { traits } from '../../lib/traits';
   import { locale, tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { loader } from '../../state/loader.svelte';
+  import { projects } from '../../state/projects.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc } from '../../api';
   import type { CopyTableResult } from '../../api/generated/CopyTableResult';
   import type { CopyMode } from '../../api/generated/CopyMode';
@@ -10,9 +16,9 @@
   let { connId, schema, tables }: { connId: string; schema: string; tables: string[] } = $props();
 
   const DATA_KINDS = ['table', 'partitioned', 'view', 'matview', 'foreign'];
-  const source = $derived(app.conn(connId));
+  const source = $derived(connections.get(connId));
   const all = $derived.by(() => {
-    const o = app.objects[`${connId}|${schema}`];
+    const o = catalog.objects[`${connId}|${schema}`];
     return Array.isArray(o) ? o.filter((x) => DATA_KINDS.includes(x.kind)) : [];
   });
 
@@ -22,7 +28,7 @@
   const shown = $derived(all.filter((o) => !filter || o.name.toLowerCase().includes(filter.toLowerCase())));
   const chosen = $derived(all.filter((o) => picked[o.name]).map((o) => o.name));
 
-  const targets = $derived(app.mine.filter((c) => !c.readOnly));
+  const targets = $derived(projects.mine.filter((c) => !c.readOnly));
   let targetId = $state<string>('');
   let targetSchema = $state<string>('');
   let mode = $state<CopyMode>('create');
@@ -35,10 +41,10 @@
   let error = $state<string | null>(null);
 
   $effect(() => {
-    void app.loadObjects(connId, schema);
+    void catalog.loadObjects(connId, schema);
   });
 
-  const targetSchemas = $derived((app.schemas[targetId] ?? []).filter((s) => !s.system));
+  const targetSchemas = $derived((catalog.schemas[targetId] ?? []).filter((s) => !s.system));
 
   async function chooseTarget(id: string) {
     targetId = id;
@@ -49,10 +55,10 @@
     if (!id) return;
     connecting = true;
     try {
-      if (!(await app.ensureConnected(id))) return;
-      if (!app.schemas[id]) await app.loadSchemas(id);
-      const list = (app.schemas[id] ?? []).filter((s) => !s.system);
-      const info = app.servers[id];
+      if (!(await connections.ensureConnected(id))) return;
+      if (!catalog.schemas[id]) await catalog.loadSchemas(id);
+      const list = (catalog.schemas[id] ?? []).filter((s) => !s.system);
+      const info = connections.servers[id];
       targetSchema =
         (list.find((s) => s.name === schema) ?? list.find((s) => s.name === info?.database) ?? list.find((s) => s.name === 'public') ?? list[0])?.name ??
         '';
@@ -96,12 +102,12 @@
       results = await rpc('copyTables', arg(false));
       const ok = results.filter((r) => !r.result.error);
       const rows = ok.reduce((n, r) => n + r.result.rows, 0);
-      void app.loadObjects(targetId, targetSchema, true);
-      for (const t of app.tabs) {
-        if (t.kind === 'table' && t.connId === targetId && t.schema === targetSchema && ok.some((r) => r.table === t.name)) void app.refreshTable(t);
+      void catalog.loadObjects(targetId, targetSchema, true);
+      for (const t of workspace.tabs) {
+        if (t.kind === 'table' && t.connId === targetId && t.schema === targetSchema && ok.some((r) => r.table === t.name)) void loader.refreshTable(t);
       }
       if (ok.length === results.length) {
-        app.notify(tr(`${ok.length === 1 ? '1 tabela copiada' : `${ok.length} tabelas copiadas`}, ${rows.toLocaleString(locale)} linhas`, `${ok.length === 1 ? '1 table copied' : `${ok.length} tables copied`}, ${rows.toLocaleString(locale)} rows`), 'ok');
+        ui.notify(tr(`${ok.length === 1 ? '1 tabela copiada' : `${ok.length} tabelas copiadas`}, ${rows.toLocaleString(locale)} linhas`, `${ok.length === 1 ? '1 table copied' : `${ok.length} tables copied`}, ${rows.toLocaleString(locale)} rows`), 'ok');
       }
     } catch (e) {
       error = String((e as Error).message ?? e);
@@ -111,7 +117,7 @@
   }
 
   function close() {
-    app.dialog = null;
+    ui.dialog = null;
   }
 
   const MODES: { id: CopyMode; title: string; text: string }[] = [
@@ -150,7 +156,7 @@
       </ul>
     </div>
     <footer>
-      <span class="small muted">{tr('Em', 'In')} {app.conn(targetId)?.name} · {targetSchema}</span>
+      <span class="small muted">{tr('Em', 'In')} {connections.get(targetId)?.name} · {targetSchema}</span>
       <button class="btn primary" onclick={close}>{tr('Fechar', 'Close')}</button>
     </footer>
   {:else}
@@ -170,7 +176,7 @@
               {#if o.rowEstimate != null}<span class="rows">{o.rowEstimate.toLocaleString(locale)}</span>{/if}
             </label>
           {:else}
-            <p class="muted small pad">{Array.isArray(app.objects[`${connId}|${schema}`]) ? tr('Nenhuma tabela.', 'No tables.') : tr('Carregando…', 'Loading…')}</p>
+            <p class="muted small pad">{Array.isArray(catalog.objects[`${connId}|${schema}`]) ? tr('Nenhuma tabela.', 'No tables.') : tr('Carregando…', 'Loading…')}</p>
           {/each}
         </div>
         <div class="listfoot">
@@ -239,7 +245,7 @@
 
     <footer>
       <span class="small muted">
-        {#if app.conn(targetId)?.driver === 'clickhouse'}{tr('O ClickHouse não desfaz: se der erro no meio, as linhas anteriores ficam.', "ClickHouse can't undo: if there is an error midway, the earlier rows stay.")}{:else}{tr('Cada tabela vai numa transação.', 'Each table runs in its own transaction.')}{/if}
+        {#if !traits(connections.get(targetId)?.driver).transactions}{tr('O ClickHouse não desfaz: se der erro no meio, as linhas anteriores ficam.', "ClickHouse can't undo: if there is an error midway, the earlier rows stay.")}{:else}{tr('Cada tabela vai numa transação.', 'Each table runs in its own transaction.')}{/if}
       </span>
       <button class="btn ghost" onclick={close} disabled={running}>{tr('Cancelar', 'Cancel')}</button>
       <button
@@ -249,7 +255,7 @@
         onclick={() => {
           const draft = {
             id: '',
-            name: tr(`Copiar para ${app.conn(targetId)?.name ?? 'outra conexão'}`, `Copy to ${app.conn(targetId)?.name ?? 'another connection'}`),
+            name: tr(`Copiar para ${connections.get(targetId)?.name ?? 'outra conexão'}`, `Copy to ${connections.get(targetId)?.name ?? 'another connection'}`),
             job: { export: null, backup: null, copy: { sourceId: connId, sourceSchema: schema, tables: [...chosen], targetId, targetSchema, mode: mode === 'create' ? ('replace' as CopyMode) : mode, dryRun: false } },
             folder: '',
             fileName: '',
@@ -257,7 +263,7 @@
             runs: [],
           };
           close();
-          app.openTasks(draft);
+          workspace.openTasks(draft);
         }}><Icon name="event" size={13} />{tr('Salvar como tarefa', 'Save as task')}</button>
       <button class="btn primary" onclick={run} disabled={!ready || running || previewProblems.length > 0}>
         {#if running}<span class="spin"></span>{tr('Copiando…', 'Copying…')}{:else}<Icon name="copy" size={13} />{tr('Copiar', 'Copy')} {chosen.length === 1 ? tr('1 tabela', '1 table') : tr(`${chosen.length} tabelas`, `${chosen.length} tables`)}{/if}

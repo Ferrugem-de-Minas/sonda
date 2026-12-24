@@ -1,12 +1,14 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
   import { rpc } from '../../api';
-  import { app } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { journal } from '../../state/journal.svelte';
+  import { ui } from '../../state/ui.svelte';
   import Icon from '../../components/Icon.svelte';
-  import { tools, type Tool } from './maintenance';
+  import { tools, type Tool } from '../../lib/sql/maintenance';
 
   let { connId, schema, tables }: { connId: string; schema: string; tables: string[] } = $props();
-  const conn = $derived(app.conn(connId));
+  const conn = $derived(connections.get(connId));
   const driver = $derived(conn?.driver ?? 'postgres');
   const list = $derived(tools(driver, schema, tables[0] ?? null));
   let pick = $state<string | null>(null);
@@ -21,12 +23,12 @@
     running = true;
     log = [];
     try {
-      await app.ensureConnected(connId);
+      await connections.ensureConnected(connId);
       for (const [i, sql] of statements.entries()) {
         const r = await rpc('query', { id: connId, session, sql, mode: 'all', limit: 500 });
         const name = tables[i] ?? schema;
         for (const rs of r.results) {
-          app.remember({ sql: rs.statement, connId, at: Date.now(), ms: rs.durationMs, ok: !rs.error });
+          journal.remember({ sql: rs.statement, connId, at: Date.now(), ms: rs.durationMs, ok: !rs.error });
           if (rs.error) log.push({ text: `${name}: ${rs.error.message}`, bad: true });
           else {
             log.push(...rs.messages.map((text) => ({ text })));
@@ -44,8 +46,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && !running && (app.dialog = null)} />
-<div class="modal-backdrop" role="presentation" onclick={() => !running && (app.dialog = null)}></div>
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !running && (ui.dialog = null)} />
+<div class="modal-backdrop" role="presentation" onclick={() => !running && (ui.dialog = null)}></div>
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mttitle" style:--w="600px">
   <h2 id="mttitle">{tr('Manutenção', 'Maintenance')} · {tables.length === 1 ? tables[0] : tables.length ? tr(`${tables.length} tabelas`, `${tables.length} tables`) : schema}</h2>
   {#if !list.length}
@@ -67,7 +69,7 @@
     {/if}
   {/if}
   <div class="actions">
-    <button class="btn ghost" onclick={() => (running ? rpc('cancel', { id: connId, session }).catch(() => {}) : (app.dialog = null))}>{running ? tr('Cancelar', 'Cancel') : tr('Fechar', 'Close')}</button>
+    <button class="btn ghost" onclick={() => (running ? rpc('cancel', { id: connId, session }).catch(() => {}) : (ui.dialog = null))}>{running ? tr('Cancelar', 'Cancel') : tr('Fechar', 'Close')}</button>
     {#if list.length}<button class="btn primary" disabled={running || conn?.readOnly} title={conn?.readOnly ? tr('A conexão é somente leitura.', 'The connection is read-only.') : ''} onclick={run}><Icon name="play" size={13} />{tr('Rodar', 'Run')}</button>{/if}
   </div>
 </div>

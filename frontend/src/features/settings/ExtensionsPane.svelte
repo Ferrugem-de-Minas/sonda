@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
   import { isTauri, pickFolder } from '../../api';
-  import { app } from '../../state/app.svelte';
+  import { prefs } from '../../state/prefs.svelte';
   import { brings, extensions } from '../../state/extensions.svelte';
   import type { Extension } from '../../api/generated/Extension';
   import Icon from '../../components/Icon.svelte';
@@ -72,7 +72,7 @@
       {#if removing === e.id}
         <div class="ask">
           <b>{tr(`Remover ${m?.name ?? e.id}?`, `Remove ${m?.name ?? e.id}?`)}</b>
-          <button class="btn danger sm" onclick={() => ((removing = null), void doing(e.id, async () => { await extensions.remove(e.id); if (app.settings.theme.startsWith(`${e.id}.`)) app.setSettings({ theme: 'auto' }); }))}>{tr('Remover', 'Remove')}</button>
+          <button class="btn danger sm" onclick={() => ((removing = null), void doing(e.id, async () => { await extensions.remove(e.id); if (prefs.settings.theme.startsWith(`${e.id}.`)) prefs.setSettings({ theme: 'auto' }); }))}>{tr('Remover', 'Remove')}</button>
           <button class="btn sm ghost" onclick={() => (removing = null)}>{tr('Cancelar', 'Cancel')}</button>
         </div>
       {/if}

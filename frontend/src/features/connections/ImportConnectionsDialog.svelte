@@ -3,7 +3,8 @@
   import { tr } from '../../lib/i18n';
   import { isTauri, pickFolder, rpc } from '../../api';
   import type { FoundConnection } from '../../api/generated/FoundConnection';
-  import { app } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { ui } from '../../state/ui.svelte';
   import Icon from '../../components/Icon.svelte';
 
   let folder = $state('');
@@ -21,7 +22,7 @@
     try {
       list = await rpc('dbeaverConnections', { folder: folder.trim() || null });
       chosen.clear();
-      for (const c of list) if (!c.problem && !app.connections.some((o) => o.name === c.name && (o.folder ?? '') === c.folder)) chosen.add(c.id);
+      for (const c of list) if (!c.problem && !connections.all.some((o) => o.name === c.name && (o.folder ?? '') === c.folder)) chosen.add(c.id);
     } catch (e) {
       error = String((e as Error).message ?? e);
     } finally {
@@ -43,9 +44,9 @@
     error = '';
     try {
       const saved = await rpc('importDbeaver', { folder: folder.trim() || null, ids: [...chosen], passwords });
-      await app.loadConnections();
-      app.dialog = null;
-      app.notify(saved.length === 1 ? tr(`${saved[0].name} veio do DBeaver`, `${saved[0].name} came from DBeaver`) : tr(`${saved.length} conexões vieram do DBeaver`, `${saved.length} connections came from DBeaver`), 'ok');
+      await connections.load();
+      ui.dialog = null;
+      ui.notify(saved.length === 1 ? tr(`${saved[0].name} veio do DBeaver`, `${saved[0].name} came from DBeaver`) : tr(`${saved.length} conexões vieram do DBeaver`, `${saved.length} connections came from DBeaver`), 'ok');
     } catch (e) {
       error = String((e as Error).message ?? e);
     } finally {
@@ -55,13 +56,13 @@
   const toggle = (id: string) => (chosen.has(id) ? chosen.delete(id) : chosen.add(id));
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (app.dialog = null)} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (ui.dialog = null)} />
 
-<div class="modal-backdrop" role="presentation" onclick={() => (app.dialog = null)}></div>
+<div class="modal-backdrop" role="presentation" onclick={() => (ui.dialog = null)}></div>
 <div class="modal im" role="dialog" aria-modal="true" aria-labelledby="imtitle" style:--w="640px">
   <header>
     <h2 id="imtitle">{tr('Trazer conexões do DBeaver', 'Bring connections from DBeaver')}</h2>
-    <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={() => (app.dialog = null)}><Icon name="close" size={14} /></button>
+    <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={() => (ui.dialog = null)}><Icon name="close" size={14} /></button>
   </header>
   {#if list?.length}
     <div class="all">
@@ -89,7 +90,7 @@
   </div>
   {#if error}<p class="err">{error}</p>{/if}
   <footer>
-    <button class="btn ghost" onclick={() => (app.dialog = null)}>{tr('Cancelar', 'Cancel')}</button>
+    <button class="btn ghost" onclick={() => (ui.dialog = null)}>{tr('Cancelar', 'Cancel')}</button>
     <button class="btn primary" disabled={busy || !chosen.size} onclick={bring}>{chosen.size ? tr(`Trazer ${chosen.size}`, `Bring ${chosen.size}`) : tr('Trazer', 'Bring')}</button>
   </footer>
 </div>

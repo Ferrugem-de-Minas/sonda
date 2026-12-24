@@ -1,6 +1,9 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app, type DashboardTab } from '../../state/app.svelte';
+  import { assistant } from '../../state/assistant.svelte';
+  import type { DashboardTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { dashboards } from '../../state/dashboards.svelte';
   import Icon from '../../components/Icon.svelte';
   import WidgetCard from './WidgetCard.svelte';
@@ -23,11 +26,11 @@
   ];
   function rename() {
     if (!board) return;
-    app.confirm({ title: tr('Renomear painel', 'Rename dashboard'), body: '', input: { label: tr('Nome', 'Name'), value: board.name }, buttons: [{ label: tr('Renomear', 'Rename'), tone: 'primary', action: (n) => ((board.name = n), (tab.title = n), dashboards.save()) }] });
+    ui.confirm({ title: tr('Renomear painel', 'Rename dashboard'), body: '', input: { label: tr('Nome', 'Name'), value: board.name }, buttons: [{ label: tr('Renomear', 'Rename'), tone: 'primary', action: (n) => ((board.name = n), (tab.title = n), dashboards.save()) }] });
   }
   function remove() {
     if (!board) return;
-    app.confirm({ title: tr(`Excluir o painel ${board.name}?`, `Delete the dashboard ${board.name}?`), body: tr('As consultas dele também saem. Os bancos não mudam.', 'Its queries go too. The databases do not change.'), buttons: [{ label: tr('Excluir', 'Delete'), tone: 'danger', action: () => (dashboards.remove(board.id), app.closeTab(tab.id)) }] });
+    ui.confirm({ title: tr(`Excluir o painel ${board.name}?`, `Delete the dashboard ${board.name}?`), body: tr('As consultas dele também saem. Os bancos não mudam.', 'Its queries go too. The databases do not change.'), buttons: [{ label: tr('Excluir', 'Delete'), tone: 'danger', action: () => (dashboards.remove(board.id), workspace.closeTab(tab.id)) }] });
   }
 </script>
 
@@ -37,7 +40,7 @@
       <h2>{board.name}</h2>
       <label>{tr('Atualizar', 'Refresh')} <select class="input sm" bind:value={board.every} onchange={() => dashboards.save()}>{#each EVERY as [n, label] (n)}<option value={n}>{label}</option>{/each}</select></label>
       <button class="btn sm" onclick={() => tick++}><Icon name="refresh" size={13} />{tr('Atualizar agora', 'Refresh now')}</button>
-      {#if board.widgets.length}<button class="btn sm ghost" title={tr('Uma página para apresentar, com as consultas deste painel', 'A page to present, with the queries of this dashboard')} onclick={() => app.newReport(board.widgets[0].connId, board.widgets.map((w) => ({ name: w.id, title: w.title, connId: w.connId, schema: w.schema, sql: w.sql })))}><Icon name="report" size={13} />{tr('Criar relatório', 'Create report')}</button>{/if}
+      {#if board.widgets.length}<button class="btn sm ghost" title={tr('Uma página para apresentar, com as consultas deste painel', 'A page to present, with the queries of this dashboard')} onclick={() => assistant.newReport(board.widgets[0].connId, board.widgets.map((w) => ({ name: w.id, title: w.title, connId: w.connId, schema: w.schema, sql: w.sql })))}><Icon name="report" size={13} />{tr('Criar relatório', 'Create report')}</button>{/if}
       <button class="btn sm ghost" onclick={rename}>{tr('Renomear', 'Rename')}</button>
       <button class="btn sm ghost" onclick={remove}>{tr('Excluir', 'Delete')}</button>
     </header>
@@ -45,7 +48,7 @@
       <div class="cards">{#each board.widgets as w (w.id)}<WidgetCard {board} widget={w} {visible} {tick} />{/each}</div>
     {:else}
       <p>{tr('Rode uma consulta no editor e clique em “Pôr no painel”, embaixo do resultado.', 'Run a query in the editor and click “Add to dashboard”, below the result.')}</p>
-      <button class="btn primary" onclick={() => app.newSqlTab()}><Icon name="sql" size={14} />{tr('Novo editor SQL', 'New SQL editor')}</button>
+      <button class="btn primary" onclick={() => workspace.newSqlTab()}><Icon name="sql" size={14} />{tr('Novo editor SQL', 'New SQL editor')}</button>
     {/if}
   </div>
 {/if}

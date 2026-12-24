@@ -1,14 +1,17 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import Icon from '../../components/Icon.svelte';
-  import { blank, build, placeOf, recipes, script, visible, type Field, type Values } from './newObject';
+  import { blank, build, placeOf, recipes, script, visible, type Field, type Values } from '../../lib/sql/newObject';
   import { optionsOf, runAll } from './create';
 
   let { connId, schema, kind = null, values = {}, done }: { connId: string; schema: string; kind?: string | null; values?: Values; done?: () => void } = $props();
 
-  const conn = $derived(app.conn(connId));
+  const conn = $derived(connections.get(connId));
   const at = $derived(conn ? placeOf(conn, schema) : null);
   const list = $derived(at ? recipes(at) : []);
   let picked = $state(untrack(() => kind));
@@ -53,12 +56,12 @@
     running = true;
     error = null;
     try {
-      await app.ensureConnected(connId);
+      await connections.ensureConnected(connId);
       await runAll(conn, written.sql);
-      app.notify(tr(`${String(v.name).trim()} foi criado.`, `${String(v.name).trim()} was created.`), 'ok');
-      app.dialog = null;
-      if (recipe.kind === 'schema') await app.loadSchemas(connId);
-      else await app.loadObjects(connId, schema, true);
+      ui.notify(tr(`${String(v.name).trim()} foi criado.`, `${String(v.name).trim()} was created.`), 'ok');
+      ui.dialog = null;
+      if (recipe.kind === 'schema') await catalog.loadSchemas(connId);
+      else await catalog.loadObjects(connId, schema, true);
       done?.();
     } catch (e) {
       error = String((e as Error).message ?? e);
@@ -68,8 +71,8 @@
   }
   function toEditor() {
     if (!conn || !written.sql.length) return void (touched = true);
-    app.dialog = null;
-    app.newSqlTab(connId, script(written.sql, conn.driver), schema);
+    ui.dialog = null;
+    workspace.newSqlTab(connId, script(written.sql, conn.driver), schema);
   }
 
   /** Tab writes two spaces in the code; Escape gives the key back to the window. */
@@ -83,7 +86,7 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !running) app.dialog = null; if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void run(); }} />
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !running) ui.dialog = null; if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void run(); }} />
 <div class="modal-backdrop" role="presentation"></div>
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="notitle" style:--w="860px">
   <h2 id="notitle">{tr('Criar', 'Create')} <small>{conn?.name}{schema ? ` · ${schema}` : ''}</small></h2>
@@ -130,7 +133,7 @@
   <div class="actions">
     <button class="btn ghost" onclick={toEditor} disabled={running}><Icon name="sql" size={14} />{tr('Abrir no editor', 'Open in the editor')}</button>
     <span class="grow"></span>
-    <button class="btn ghost" onclick={() => (app.dialog = null)} disabled={running}>{tr('Cancelar', 'Cancel')}</button>
+    <button class="btn ghost" onclick={() => (ui.dialog = null)} disabled={running}>{tr('Cancelar', 'Cancel')}</button>
     <button class="btn primary" onclick={run} disabled={running || conn?.readOnly} title={conn?.readOnly ? tr('A conexão é somente leitura.', 'The connection is read-only.') : 'Ctrl Enter'}>{#if running}<span class="spin"></span>{/if}{tr('Criar', 'Create')}</button>
   </div>
 </div>

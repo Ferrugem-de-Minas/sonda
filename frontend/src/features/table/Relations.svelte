@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app, type TableTab } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import type { TableTab } from '../../state/types';
+  import { workspace } from '../../state/workspace.svelte';
   import type { TableDetails } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
   import { foreignKeys, incoming } from './relations';
@@ -13,21 +15,21 @@
   let toColumn = $state('');
   let theirs = $state<string[]>([]);
   const tables = $derived.by(() => {
-    const l = app.objects[`${tab.connId}|${tab.schema}`];
+    const l = catalog.objects[`${tab.connId}|${tab.schema}`];
     return (Array.isArray(l) ? l : []).filter((o) => ['table', 'partitioned', 'view', 'matview', 'foreign'].includes(o.kind)).map((o) => o.name);
   });
   function start() {
     adding = true;
     column ||= details.columns[0]?.name ?? '';
-    void app.loadObjects(tab.connId, tab.schema);
+    void catalog.loadObjects(tab.connId, tab.schema);
   }
   async function pick() {
-    const d = await app.tableDetails(tab.connId, tab.schema, to).catch(() => null);
+    const d = await catalog.tableDetails(tab.connId, tab.schema, to).catch(() => null);
     theirs = d?.columns.map((c) => c.name) ?? [];
     toColumn = d?.columns.find((c) => c.primaryKey)?.name ?? theirs[0] ?? '';
   }
   function add() {
-    app.addVirtualKey({ connId: tab.connId, schema: tab.schema, from: tab.name, fromColumns: [column], to, toColumns: [toColumn] });
+    catalog.addVirtualKey({ connId: tab.connId, schema: tab.schema, from: tab.name, fromColumns: [column], to, toColumns: [toColumn] });
     adding = false;
     to = toColumn = '';
   }
@@ -37,7 +39,7 @@
   <section>
     <h3>{tr(`${tab.name} aponta para`, `${tab.name} points to`)}</h3>
     {#each out as c (c.name)}
-      <div class="item"><button onclick={() => app.openTable(tab.connId, c.refSchema ?? tab.schema, c.refTable, 'table')}><Icon name="table" size={15} /><b>{c.refTable}</b><code>{c.columns.join(', ')} → {c.refColumns.join(', ')}</code></button>{#if c.mine}<button class="x" title={tr('Relação anotada por você. Tirar', 'Relation noted by you. Remove')} aria-label={tr('Tirar a relação', 'Remove the relation')} onclick={() => app.removeVirtualKey(c.mine!)}><Icon name="close" size={12} /></button>{/if}</div>
+      <div class="item"><button onclick={() => workspace.openTable(tab.connId, c.refSchema ?? tab.schema, c.refTable, 'table')}><Icon name="table" size={15} /><b>{c.refTable}</b><code>{c.columns.join(', ')} → {c.refColumns.join(', ')}</code></button>{#if c.mine}<button class="x" title={tr('Relação anotada por você. Tirar', 'Relation noted by you. Remove')} aria-label={tr('Tirar a relação', 'Remove the relation')} onclick={() => catalog.removeVirtualKey(c.mine!)}><Icon name="close" size={12} /></button>{/if}</div>
     {:else}<p>{tr('Nenhuma chave estrangeira.', 'No foreign keys.')}</p>{/each}
     {#if adding}
       <form onsubmit={(e) => (e.preventDefault(), add())}>
@@ -51,15 +53,15 @@
   </section>
   <section>
     <h3>{tr(`Apontam para ${tab.name}`, `Point to ${tab.name}`)}</h3>
-    {#await (app.virtualKeys.length, incoming(tab.connId, tab.schema, tab.name))}
+    {#await (catalog.virtualKeys.length, incoming(tab.connId, tab.schema, tab.name))}
       <p><span class="spin"></span> {tr('Lendo as chaves do esquema…', 'Reading the keys of the schema…')}</p>
     {:then links}
       {#each links as l (l.from + l.name + l.fromColumns.join())}
-        <button onclick={() => app.openTable(tab.connId, tab.schema, l.from, 'table')}><Icon name="table" size={15} /><b>{l.from}</b><code>{l.fromColumns.join(', ')} → {l.toColumns.join(', ')}</code></button>
+        <button onclick={() => workspace.openTable(tab.connId, tab.schema, l.from, 'table')}><Icon name="table" size={15} /><b>{l.from}</b><code>{l.fromColumns.join(', ')} → {l.toColumns.join(', ')}</code></button>
       {:else}<p>{tr(`Nenhuma tabela de ${tab.schema}.`, `No table in ${tab.schema}.`)}</p>{/each}
     {:catch e}<p class="bad">{String(e?.message ?? e)}</p>{/await}
   </section>
-  <button class="btn" onclick={() => app.openDiagram(tab.connId, tab.schema)}><Icon name="schema" size={14} />{tr('Abrir o diagrama do esquema', 'Open the schema diagram')}</button>
+  <button class="btn" onclick={() => workspace.openDiagram(tab.connId, tab.schema)}><Icon name="schema" size={14} />{tr('Abrir o diagrama do esquema', 'Open the schema diagram')}</button>
 </div>
 
 <style>

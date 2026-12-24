@@ -10,8 +10,3 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 
 export default mount(App, { target: document.getElementById('app')! });
-
-// Screen tests drive the app through this handle; it only exists with ?e2e in the address.
-if (new URLSearchParams(location.search).has('e2e')) {
-  void import('./state/app.svelte').then(({ app }) => ((window as unknown as { __app: unknown }).__app = app));
-}

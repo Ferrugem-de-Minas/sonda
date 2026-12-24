@@ -1,5 +1,10 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
+  export interface Menu {
+    x: number;
+    y: number;
+    items: (MenuItem | '-')[];
+  }
   export interface MenuItem {
     label: string;
     icon?: string;

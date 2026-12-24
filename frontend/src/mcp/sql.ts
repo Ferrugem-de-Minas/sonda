@@ -1,10 +1,11 @@
+import { traits } from '../lib/traits';
 import { rpc } from '../api';
 import { tr } from '../lib/i18n';
-import { app } from '../state/app.svelte';
+import { catalog } from '../state/catalog.svelte';
 import { MAKERS, chance, make, suggest, type Maker } from '../features/table/mock';
-import { tools as maintenanceTools } from '../features/admin/maintenance';
-import { explainSql, quoteIdent } from '../lib/dialects.svelte';
-import { canDrop, canRename, dropSql, emptySql, renameSql } from '../features/sidebar/objectSql';
+import { tools as maintenanceTools } from '../lib/sql/maintenance';
+import { canAnalyze, explainSql, quoteIdent } from '../lib/dialects.svelte';
+import { canDrop, canRename, dropSql, emptySql, renameSql } from '../lib/sql/objectSql';
 import type { Cell, SavedConnection } from '../api/types';
 import type { ForeignKeyDesign } from '../api/generated/ForeignKeyDesign';
 import type { IndexDesign } from '../api/generated/IndexDesign';
@@ -74,7 +75,7 @@ export const sql: Record<string, Handler> = {
     }
     if (!reads) {
       writable(c);
-      if (a.keep_open && c.driver === 'clickhouse') throw new Error('ClickHouse has no transactions: use it without keep_open');
+      if (a.keep_open && !traits(c.driver).transactions) throw new Error('ClickHouse has no transactions: use it without keep_open');
       await confirmChange(
         c,
         statements.length === 1 ? tr('Rodar este comando?', 'Run this statement?') : tr(`Rodar estes ${statements.length} comandos?`, `Run these ${statements.length} statements?`),
@@ -92,9 +93,9 @@ export const sql: Record<string, Handler> = {
       call.done(tr(`SQL em "${c.name}": ${a.sql.trim().slice(0, 120)}`, `SQL in "${c.name}": ${a.sql.trim().slice(0, 120)}`));
       if (a.schema) refresh(c, a.schema);
       else if (/^\s*(create|drop|alter|rename)\b/im.test(a.sql)) {
-        void app.loadSchemas(c.id);
+        void catalog.loadSchemas(c.id);
         // The open schemas too: the new table shows up in the tree.
-        for (const key of Object.keys(app.objects)) if (key.startsWith(`${c.id}|`)) void app.loadObjects(c.id, key.slice(c.id.length + 1), true);
+        for (const key of Object.keys(catalog.objects)) if (key.startsWith(`${c.id}|`)) void catalog.loadObjects(c.id, key.slice(c.id.length + 1), true);
       }
       // What is still in an open transaction only shows up after the commit.
       if (!r.inTransaction) refreshTables(c);
@@ -123,7 +124,7 @@ export const sql: Record<string, Handler> = {
     const body = statements[0].text.trim().replace(/;\s*$/, '');
     if (a.analyze && !(await rpc('onlyReads', { sql: body, dialect: c.driver }))) throw new Error('with analyze the statement runs, so it must only read');
     if (/^\s*explain\b/i.test(body)) throw new Error('send the statement without EXPLAIN');
-    if (a.analyze && ['oracle', 'sqlserver', 'ansi', 'hive'].includes(c.driver)) throw new Error('"analyze" does not work with this database');
+    if (a.analyze && !canAnalyze(c.driver) && !traits(c.driver).file) throw new Error('"analyze" does not work with this database');
     // Read as text, the plan of PostgreSQL is much shorter than its JSON.
     const text = explainSql(c.driver, body, !!a.analyze).replace(/, FORMAT JSON\)|FORMAT JSON\)/, (m) => (m.startsWith(',') ? ')' : 'COSTS)'));
     const results = await read(c, text, call, { schema: a.schema, limit: 5000 });
@@ -255,7 +256,7 @@ export const sql: Record<string, Handler> = {
   generate_rows: async (a, call) => {
     const c = await open(a.connection, call);
     writable(c);
-    if (c.driver === 'clickhouse') throw new Error('in ClickHouse use run_sql with generateRandom or numbers');
+    if (!traits(c.driver).editsRows) throw new Error('in ClickHouse use run_sql with generateRandom or numbers');
     const { name } = await object(c, a.schema, a.table);
     const d = await rpc('table', { id: c.id, schema: a.schema, name });
     const columns = await columnsOf(c, a.schema, name, call);

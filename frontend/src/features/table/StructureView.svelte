@@ -1,7 +1,12 @@
 <script lang="ts">
   /** Everything about a table in one page: its columns, indexes, constraints, relations and DDL. */
+  import { traits } from '../../lib/traits';
   import { tr } from '../../lib/i18n';
-  import { app, formatBytes, formatCount, quoteIdent, type TableTab } from '../../state/app.svelte';
+  import { quoteIdent } from '../../lib/dialects.svelte';
+  import { formatBytes, formatCount } from '../../lib/units';
+  import { connections } from '../../state/connections.svelte';
+  import type { TableTab } from '../../state/types';
+  import { workspace } from '../../state/workspace.svelte';
   import type { TableDetails } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
   import Relations from './Relations.svelte';
@@ -9,11 +14,11 @@
 
   let { tab, d, copy }: { tab: TableTab; d: TableDetails; copy: (text: string) => void } = $props();
 
-  const conn = $derived(app.conn(tab.connId));
+  const conn = $derived(connections.get(tab.connId));
   const keys = $derived(foreignKeys(tab.connId, tab.schema, tab.name, d));
   const targets = $derived([...new Set(keys.map((k) => k.refTable))]);
   const pk = $derived(d.columns.filter((c) => c.primaryKey).map((c) => c.name));
-  const hasRelations = $derived(['table', 'partitioned'].includes(tab.objKind) && conn?.driver !== 'clickhouse');
+  const hasRelations = $derived(['table', 'partitioned'].includes(tab.objKind) && traits(conn?.driver).relations);
   const hasComments = $derived(d.columns.some((c) => c.comment));
   const CONSTRAINT: Record<string, string> = { primary: tr('Chave primária', 'Primary key'), foreign: tr('Chave estrangeira', 'Foreign key'), unique: tr('Única', 'Unique'), check: tr('Verificação', 'Check'), exclusion: tr('Exclusão', 'Exclusion') };
 
@@ -81,7 +86,7 @@
             <td class="mono dim">{c.default ?? ''}</td>
             <td class="keys">
               {#if c.primaryKey}<span class="tag primary"><Icon name="key" size={11} />{tr('primária', 'primary')}</span>{/if}
-              {#if ref}<button class="tag foreign" title={tr(`Abrir ${ref.table}`, `Open ${ref.table}`)} onclick={() => app.openTable(tab.connId, ref.schema, ref.table, 'table')}><Icon name="link" size={11} />{ref.table}.{ref.column}</button>{/if}
+              {#if ref}<button class="tag foreign" title={tr(`Abrir ${ref.table}`, `Open ${ref.table}`)} onclick={() => workspace.openTable(tab.connId, ref.schema, ref.table, 'table')}><Icon name="link" size={11} />{ref.table}.{ref.column}</button>{/if}
               {#each indexesOf(c.name) as i (i.name)}<span class="tag" class:second={!i.first} title={`${i.name} (${i.columns.join(', ')})`}>{(i.unique ? tr('única', 'unique') : tr('índice', 'index')) + (i.columns.length > 1 ? ` ${i.columns.indexOf(c.name) + 1}/${i.columns.length}` : '')}</span>{/each}
             </td>
             {#if hasComments}<td class="dim">{c.comment ?? ''}</td>{/if}

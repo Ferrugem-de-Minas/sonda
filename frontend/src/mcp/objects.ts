@@ -1,17 +1,18 @@
+import { traits } from '../lib/traits';
 import { tr } from '../lib/i18n';
-import { app } from '../state/app.svelte';
+import { catalog } from '../state/catalog.svelte';
 import { runAll } from '../features/objects/create';
-import { blank, build, placeOf, recipes, script, type Field, type Values } from '../features/objects/newObject';
-import { dropPolicySql, POLICIES_SQL, policiesOf, STATE_SQL, switchSql, type Switch } from '../features/objects/rowSecurity';
-import { canMove, dropSpaceSql, moveSql, SPACES } from '../features/admin/spaces';
-import { engineOf } from '../features/admin/serverSql';
+import { blank, build, placeOf, recipes, script, type Field, type Values } from '../lib/sql/newObject';
+import { dropPolicySql, POLICIES_SQL, policiesOf, STATE_SQL, switchSql, type Switch } from '../lib/sql/rowSecurity';
+import { areFilegroups, canMove, dropSpaceSql, moveSql, SPACES } from '../lib/sql/spaces';
+import { engineOf } from '../lib/sql/serverSql';
 import type { SavedConnection } from '../api/types';
 import type { Call, Handler } from './bridge';
 import { change, fullName, label, noHidden, object, open, readOne, refresh, rowsText, sqlItem, writable } from './common';
 
 const needs = (f: Field) => `${f.key}${f.required && !f.when ? ' (required)' : ''}${f.type === 'check' ? ': true or false' : f.type === 'many' ? ': list' : ''}${f.options ? `, one of ${f.options.join(' | ')}` : ''}${f.when ? `, only when ${f.when[0]} is ${f.when.slice(1).map((x) => x || 'empty').join(' or ')}` : ''}${typeof f.value === 'string' && f.value ? `, default ${JSON.stringify(f.value)}` : f.type === 'check' && f.value ? ', default true' : ''}`;
 const postgres = (c: SavedConnection) => {
-  if (c.driver !== 'postgres') throw new Error('row security exists only in PostgreSQL');
+  if (!traits(c.driver).rowSecurity) throw new Error('row security exists only in PostgreSQL');
 };
 async function confirmed(c: SavedConnection, title: string, yes: string, sql: string, note: string[], call: Call) {
   await call.confirm(title, [label(c), ...note, sqlItem(sql)], yes);
@@ -35,7 +36,7 @@ export const objects: Record<string, Handler> = {
     const statements = build(r, { ...blank(r), ...typed }, at);
     await call.confirm(tr(`Criar ${a.name}?`, `Create ${a.name}?`), [`${label(c)}${a.schema ? `, ${a.schema}` : ''}`, r.label, sqlItem(script(statements, c.driver))], tr('Criar', 'Create'));
     await runAll(c, statements);
-    if (a.kind === 'schema') await app.loadSchemas(c.id);
+    if (a.kind === 'schema') await catalog.loadSchemas(c.id);
     else if (a.schema) refresh(c, a.schema, [], true);
     call.done(tr(`${a.name} criado em "${c.name}"`, `${a.name} created in "${c.name}"`));
     return `created:\n${script(statements, c.driver)}`;
@@ -75,7 +76,7 @@ export const objects: Record<string, Handler> = {
     writable(c);
     const engine = engineOf(c);
     if (a.action === 'drop') {
-      if (!SPACES[engine] || engine === 'sqlserver') throw new Error('this database has no tablespaces to delete');
+      if (!SPACES[engine] || areFilegroups(engine)) throw new Error('this database has no tablespaces to delete');
       await confirmed(c, tr(`Excluir o tablespace ${a.name}?`, `Delete the tablespace ${a.name}?`), tr('Excluir', 'Delete'), dropSpaceSql(engine, c.driver, a.name), [], call);
       call.done(tr(`Tablespace ${a.name} excluído`, `Tablespace ${a.name} deleted`));
       return 'deleted';

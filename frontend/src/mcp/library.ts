@@ -2,14 +2,19 @@ import { rpc } from '../api';
 import { around, lineDiff } from '../lib/lineDiff';
 import { git } from '../state/git.svelte';
 import { tr } from '../lib/i18n';
-import { app } from '../state/app.svelte';
+import { connections } from '../state/connections.svelte';
+import { library } from '../state/library.svelte';
+import { projects } from '../state/projects.svelte';
+import { tasks } from '../state/tasks.svelte';
+import { ui } from '../state/ui.svelte';
+import { workspace } from '../state/workspace.svelte';
 import type { ScriptInfo } from '../api/generated/ScriptInfo';
 import type { Task } from '../api/generated/Task';
 import type { TaskJob } from '../api/generated/TaskJob';
 import { absolute, find, hideText, restore, show, type Args, type Call, type Handler } from './bridge';
 import { connection, label, noHidden, object, open, plain, sqlItem } from './common';
 
-const connName = (id: string | null | undefined) => app.conn(id)?.name ?? null;
+const connName = (id: string | null | undefined) => connections.get(id)?.name ?? null;
 
 async function script(path: string): Promise<ScriptInfo> {
   const wanted = path.replace(/\.sql$/i, '');
@@ -19,13 +24,13 @@ const readIf = (path: string) => rpc('readScript', { path }).catch(() => null);
 
 /** The text as the app has it: an open tab writes its script a moment after typing. */
 async function settle(path: string) {
-  for (const t of app.tabs) if (t.kind === 'sql' && t.scriptPath === path) await app.flushScript(t);
+  for (const t of workspace.tabs) if (t.kind === 'sql' && t.scriptPath === path) await library.flushScript(t);
 }
 
 async function write(path: string, text: string, connId?: string) {
   const info = await rpc('saveScript', { path, text, connId });
-  for (const t of app.tabs) if (t.kind === 'sql' && t.scriptPath === path) [t.sql, t.savedText] = [text, text];
-  await app.loadScripts();
+  for (const t of workspace.tabs) if (t.kind === 'sql' && t.scriptPath === path) [t.sql, t.savedText] = [text, text];
+  await library.loadScripts();
   return info;
 }
 
@@ -64,11 +69,11 @@ const when = (ms: number) => new Date(ms).toLocaleString('sv').slice(0, 16);
 
 /** Without "project", the one on screen; an empty name is the whole folder. */
 function place(wanted?: string): string {
-  if (wanted === undefined) return app.project;
-  return wanted && find(app.projects, wanted, (p) => [p], 'project');
+  if (wanted === undefined) return projects.current;
+  return wanted && find(projects.all, wanted, (p) => [p], 'project');
 }
 
-export const library: Record<string, Handler> = {
+export const libraryTools: Record<string, Handler> = {
   view_versions: async (a) => {
     const project = place(a.project);
     const s = await git.refresh(project);
@@ -152,7 +157,7 @@ export const library: Record<string, Handler> = {
     call.done(
       before === null ? tr(`Script ${path} criado`, `Script ${path} created`) : tr(`Script ${path} alterado`, `Script ${path} changed`),
       restore(() => readIf(path), a.text, async () => {
-        if (before === null) await app.deleteScript(await script(path));
+        if (before === null) await library.deleteScript(await script(path));
         else await write(path, before);
       }),
     );
@@ -165,18 +170,18 @@ export const library: Record<string, Handler> = {
     if (a.new_path) {
       const r = await rpc('renameScript', { from: s.path, to: a.new_path });
       path = r.path;
-      for (const t of app.tabs) if (t.kind === 'sql' && t.scriptPath === s.path) [t.scriptPath, t.title] = [r.path, r.name];
+      for (const t of workspace.tabs) if (t.kind === 'sql' && t.scriptPath === s.path) [t.scriptPath, t.title] = [r.path, r.name];
     }
     const meta = { favorite: a.favorite as boolean | undefined, connId: a.connection && connection(a.connection).id };
     if (meta.favorite !== undefined || meta.connId) await rpc('setScriptMeta', { path, ...meta });
-    await app.loadScripts();
+    await library.loadScripts();
     const seen = async () => (await rpc('listScripts')).filter((x) => x.path === path).map((x) => [x.path, x.favorite, x.connId]);
     call.done(
       tr(`Script ${s.path} alterado`, `Script ${s.path} changed`),
       restore(seen, await seen(), async () => {
-        if (path !== s.path) await app.renameScript(await script(path), s.path);
+        if (path !== s.path) await library.renameScript(await script(path), s.path);
         await rpc('setScriptMeta', { path: s.path, favorite: s.favorite, connId: s.connId ?? undefined });
-        await app.loadScripts();
+        await library.loadScripts();
       }),
     );
     return `saved ${path}`;
@@ -189,13 +194,13 @@ export const library: Record<string, Handler> = {
       await settle(s.path);
       const text = await rpc('readScript', { path: s.path });
       await rpc('deleteScript', { path: s.path });
-      for (const t of app.tabs) if (t.kind === 'sql' && t.scriptPath === s.path) [t.scriptPath, t.savedText] = [null, ''];
+      for (const t of workspace.tabs) if (t.kind === 'sql' && t.scriptPath === s.path) [t.scriptPath, t.savedText] = [null, ''];
       call.done(tr(`Script ${s.path} excluído`, `Script ${s.path} deleted`), restore(() => readIf(s.path), null, async () => {
         await write(s.path, text, s.connId ?? undefined);
         if (s.favorite) await rpc('setScriptMeta', { path: s.path, favorite: true });
       }));
     }
-    await app.loadScripts();
+    await library.loadScripts();
     return `deleted: ${list.map((s) => s.path).join(', ')}`;
   },
 
@@ -204,10 +209,10 @@ export const library: Record<string, Handler> = {
   set_favorite: async (a, call) => {
     const c = await open(a.connection, call);
     const { name, kind } = await object(c, a.schema, a.name);
-    if (app.isFavorite(c.id, a.schema, name) === a.on) return a.on ? 'it is already a favorite' : 'it is not a favorite';
-    const set = async (on: boolean) => void (app.favorites = await rpc('setFavorite', { favorite: { connId: c.id, schema: a.schema, name, kind }, on }));
+    if (library.isFavorite(c.id, a.schema, name) === a.on) return a.on ? 'it is already a favorite' : 'it is not a favorite';
+    const set = async (on: boolean) => void (library.favorites = await rpc('setFavorite', { favorite: { connId: c.id, schema: a.schema, name, kind }, on }));
     await set(a.on);
-    call.done(a.on ? tr(`${name} fixada`, `${name} pinned`) : tr(`${name} não está mais fixada`, `${name} unpinned`), restore(async () => app.isFavorite(c.id, a.schema, name), a.on, () => set(!a.on)));
+    call.done(a.on ? tr(`${name} fixada`, `${name} pinned`) : tr(`${name} não está mais fixada`, `${name} unpinned`), restore(async () => library.isFavorite(c.id, a.schema, name), a.on, () => set(!a.on)));
     return a.on ? 'added' : 'removed';
   },
 
@@ -233,7 +238,7 @@ export const library: Record<string, Handler> = {
     await call.confirm(
       before ? tr(`Mudar a tarefa ${before.name}?`, `Change the task ${before.name}?`) : tr(`Criar a tarefa ${next.name}?`, `Create the task ${next.name}?`),
       [
-        ...new Set(ids.map((id) => label(app.conn(id)!))),
+        ...new Set(ids.map((id) => label(connections.get(id)!))),
         sqlItem(jobText(job)),
         ...(job.copy?.mode === 'replace' ? [tr('A cada vez, apaga antes as linhas que estão no destino.', 'Each time, it deletes the rows at the target first.')] : []),
         ...(job.copy ? [] : [`${next.folder}/${next.fileName}`]),
@@ -241,21 +246,21 @@ export const library: Record<string, Handler> = {
       ],
       tr('Salvar', 'Save'),
     );
-    const saved = plain(await app.saveTask(next));
+    const saved = plain(await tasks.save(next));
     const seen = async () => (await rpc('listTasks')).filter((t) => t.id === saved.id).map((t) => ({ ...t, runs: [] }));
-    call.done(tr(`Tarefa "${saved.name}" salva`, `Task "${saved.name}" saved`), restore(seen, [{ ...saved, runs: [] }], () => (before ? app.saveTask(before) : app.deleteTask(saved.id))));
+    call.done(tr(`Tarefa "${saved.name}" salva`, `Task "${saved.name}" saved`), restore(seen, [{ ...saved, runs: [] }], () => (before ? tasks.save(before) : tasks.remove(saved.id))));
     return `saved ${saved.id}`;
   },
 
   run_task: async (a, call) => {
     const t = await task(a.task);
-    if (app.taskRunning[t.id]) throw new Error('it is already running');
+    if (tasks.running[t.id]) throw new Error('it is already running');
     const copy = t.job.copy;
-    if (copy) await call.confirm(tr(`Rodar a tarefa ${t.name}?`, `Run the task ${t.name}?`), [jobText(t.job), label(app.conn(copy.targetId)!)], tr('Rodar', 'Run'));
+    if (copy) await call.confirm(tr(`Rodar a tarefa ${t.name}?`, `Run the task ${t.name}?`), [jobText(t.job), label(connections.get(copy.targetId)!)], tr('Rodar', 'Run'));
     for (const id of [t.job.export?.id, t.job.backup?.id, copy?.sourceId, copy?.targetId]) if (id) await open(id, call);
-    await app.loadTasks();
-    const r = await app.runTask(t.id);
-    if (!r) throw new Error(app.toast?.text ?? 'the task did not run');
+    await tasks.load();
+    const r = await tasks.run(t.id);
+    if (!r) throw new Error(ui.toast?.text ?? 'the task did not run');
     if (!r.ok) throw new Error(r.message);
     call.done(tr(`Tarefa "${t.name}" rodada`, `Task "${t.name}" run`));
     return `${r.message}${r.file ? ` ${r.file}` : ''}`;
@@ -267,9 +272,9 @@ export const library: Record<string, Handler> = {
     for (const t of list) {
       await rpc('deleteTask', { id: t.id });
       // It comes back with the same id, without the history of runs.
-      call.done(tr(`Tarefa "${t.name}" excluída`, `Task "${t.name}" deleted`), restore(async () => (await rpc('listTasks')).some((x) => x.id === t.id), false, () => app.saveTask(plain(t))));
+      call.done(tr(`Tarefa "${t.name}" excluída`, `Task "${t.name}" deleted`), restore(async () => (await rpc('listTasks')).some((x) => x.id === t.id), false, () => tasks.save(plain(t))));
     }
-    await app.loadTasks();
+    await tasks.load();
     return `deleted: ${list.map((t) => t.name).join(', ')}`;
   },
 };

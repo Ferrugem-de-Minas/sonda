@@ -39,11 +39,10 @@ impl Extensions {
     }
 
     fn write(&self, known: &BTreeMap<String, Known>) -> Result<()> {
-        std::fs::create_dir_all(&self.root)?;
-        let tmp = self.root.join("extensions.json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(known)?)?;
-        std::fs::rename(tmp, self.root.join("extensions.json"))?;
-        Ok(())
+        crate::infrastructure::persistence::replace_file::replace_file(
+            &self.root.join("extensions.json"),
+            &serde_json::to_string_pretty(known)?,
+        )
     }
 
     fn folder(&self, id: &str) -> Result<PathBuf> {

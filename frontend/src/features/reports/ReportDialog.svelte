@@ -1,6 +1,9 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app, inStyle, reportStyles } from '../../state/app.svelte';
+  import { inStyle, reportStyles } from '../../lib/reportPage';
+  import { assistant } from '../../state/assistant.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { ui } from '../../state/ui.svelte';
   import { nameOf, type ReportQuery } from '../../state/reports.svelte';
   import Icon from '../../components/Icon.svelte';
   import { candidates, describe, personalIn, readAll, SAMPLE, unique, type Pick } from './given';
@@ -40,8 +43,8 @@
     if (!ready) return;
     const text = what.trim();
     if (!mine) {
-      app.dialog = null;
-      return app.askReport(connId, tr(`Faça um relatório em página HTML para apresentar: ${text}`, `Make a report as an HTML page to present: ${text}`) + inStyle(style));
+      ui.dialog = null;
+      return assistant.askReport(connId, tr(`Faça um relatório em página HTML para apresentar: ${text}`, `Make a report as an HTML page to present: ${text}`) + inStyle(style));
     }
     error = null;
     const names: string[] = [];
@@ -58,8 +61,8 @@
       if (who.length && !careful.length) return void (careful = who);
       const head = tr('Faça um relatório em página HTML para apresentar, com as minhas consultas', 'Make a report as an HTML page to present, with my queries') + (text ? `: ${text}` : '.') + inStyle(style);
       const said = `${head}\n\n${queries.map((q) => `- ${q.title}`).join('\n')}\n\n${sample ? tr(`Foram o SQL, as colunas e até ${SAMPLE} linhas de cada uma.`, `The SQL, the columns and up to ${SAMPLE} rows of each were sent.`) : tr('Foram só o SQL e as colunas, sem nenhuma linha.', 'Only the SQL and the columns were sent, with no rows.')}`;
-      app.dialog = null;
-      app.askReport(queries[0].connId, said, { prompt: `${head}\n\n${describe(reads, sample)}`, given: { queries } });
+      ui.dialog = null;
+      assistant.askReport(queries[0].connId, said, { prompt: `${head}\n\n${describe(reads, sample)}`, given: { queries } });
     } catch (e) {
       error = String((e as Error).message ?? e);
     } finally {
@@ -68,14 +71,14 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && !step && (app.dialog = null)} />
-<div class="modal-backdrop" role="presentation" onclick={() => !step && (app.dialog = null)}></div>
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !step && (ui.dialog = null)} />
+<div class="modal-backdrop" role="presentation" onclick={() => !step && (ui.dialog = null)}></div>
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rptitle" style:--w="680px">
   <form onsubmit={(e) => (e.preventDefault(), void ask())}>
     <h2 id="rptitle">{tr('Novo relatório', 'New report')}</h2>
     <div class="from" role="tablist">
       <button type="button" role="tab" aria-selected={mine} class:on={mine} onclick={() => (mine = true)}><b>{tr('Com as minhas consultas', 'With my queries')}</b><small>{tr('o Claude só desenha; o seu SQL não muda', "Claude only designs; your SQL doesn't change")}</small></button>
-      <button type="button" role="tab" aria-selected={!mine} class:on={!mine} onclick={() => (mine = false)}><b>{tr('O Claude escreve as consultas', 'Claude writes the queries')}</b><small>{tr(`lendo ${app.conn(connId)?.name ?? ''}`, `reading ${app.conn(connId)?.name ?? ''}`)}</small></button>
+      <button type="button" role="tab" aria-selected={!mine} class:on={!mine} onclick={() => (mine = false)}><b>{tr('O Claude escreve as consultas', 'Claude writes the queries')}</b><small>{tr(`lendo ${connections.get(connId)?.name ?? ''}`, `reading ${connections.get(connId)?.name ?? ''}`)}</small></button>
     </div>
     {#if mine}
       {#if list.length > 8}<input class="input" bind:value={filter} placeholder={tr('Filtrar consultas', 'Filter queries')} aria-label={tr('Filtrar consultas', 'Filter queries')} />{/if}
@@ -88,7 +91,7 @@
             <div>
               {#if on}<input class="input sm" value={titles[p.key] ?? p.title} oninput={(e) => (titles[p.key] = e.currentTarget.value)} aria-label={tr('O que a consulta mostra', 'What the query shows')} title={tr('Diga o que a consulta mostra: é assim que o Claude entende os números', 'Say what the query shows: it is how Claude understands the numbers')} />
               {:else}<button type="button" class="name" onclick={() => toggle(p.key)}>{p.title}</button>{/if}
-              <small title={p.sql}>{app.conn(p.connId)?.name} · <span class="mono">{line(p.sql)}</span></small>
+              <small title={p.sql}>{connections.get(p.connId)?.name} · <span class="mono">{line(p.sql)}</span></small>
             </div>
           </div>
         {:else}
@@ -112,7 +115,7 @@
     {#if careful.length}<p class="note" role="alert"><Icon name="warn" size={14} />{tr(`Parece haver dado pessoal ou segredo em ${careful.join(', ')}. Desmarque as linhas de exemplo, ou envie assim mesmo.`, `There may be personal data or secrets in ${careful.join(', ')}. Turn the sample rows off, or send it anyway.`)}</p>{/if}
     {#if error}<p class="note bad" role="alert"><Icon name="warn" size={14} />{error}</p>{/if}
     <div class="actions">
-      <button type="button" class="btn ghost" disabled={!!step} onclick={() => (app.dialog = null)}>{tr('Cancelar', 'Cancel')}</button>
+      <button type="button" class="btn ghost" disabled={!!step} onclick={() => (ui.dialog = null)}>{tr('Cancelar', 'Cancel')}</button>
       <button type="submit" class="btn primary" disabled={!ready}>{#if step}<span class="spin sm"></span>{tr(`Lendo ${step}…`, `Reading ${step}…`)}{:else if careful.length}{tr('Enviar assim mesmo', 'Send anyway')}{:else}{tr('Pedir ao Claude', 'Ask Claude')}{/if}</button>
     </div>
   </form>

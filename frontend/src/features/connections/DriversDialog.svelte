@@ -7,7 +7,8 @@
   import type { DriverStatus } from '../../api/generated/DriverStatus';
   import type { JdbcDriver } from '../../api/generated/JdbcDriver';
   import { badge } from '../../lib/dialects.svelte';
-  import { app } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { ui } from '../../state/ui.svelte';
   import { drivers, megabytes } from '../../state/drivers.svelte';
   import Icon from '../../components/Icon.svelte';
   import { colorOf } from './databases';
@@ -32,7 +33,7 @@
     const rank = (d: DriverStatus) => (d.custom ? 0 : d.id === 'trevo' ? 1 : d.installed ? 2 : 3);
     return [...list].sort((a, b) => rank(a) - rank(b));
   });
-  const users = (id: string) => app.connections.filter((c) => c.jdbc?.driver === id);
+  const users = (id: string) => connections.all.filter((c) => c.jdbc?.driver === id);
 
   const DIALECTS: { id: Dialect; label: string }[] = [
     { id: 'ansi', label: tr('Padrão ("nome", FETCH FIRST)', 'Standard ("name", FETCH FIRST)') },
@@ -99,7 +100,7 @@
     error = '';
     try {
       const saved = await drivers.save($state.snapshot(form));
-      if (connect) app.dialog = { kind: 'connection', config: { jdbc: { driver: saved.id, url: null, properties: {}, sources: [] }, driver: saved.dialect, port: saved.port ?? null } };
+      if (connect) ui.dialog = { kind: 'connection', config: { jdbc: { driver: saved.id, url: null, properties: {}, sources: [] }, driver: saved.dialect, port: saved.port ?? null } };
       else form = null;
     } catch (e) {
       fail(e);
@@ -110,7 +111,7 @@
 
   function remove(d: DriverStatus) {
     const inUse = users(d.id).map((c) => c.name);
-    app.confirm({
+    ui.confirm({
       title: d.custom ? tr(`Excluir o driver ${d.name}?`, `Delete the driver ${d.name}?`) : tr(`Apagar os arquivos de ${d.name}?`, `Delete the files of ${d.name}?`),
       body: d.custom
         ? inUse.length
@@ -125,22 +126,22 @@
             try {
               await (d.custom ? drivers.remove(d.id) : drivers.removeFiles(d.id));
             } catch (e) {
-              app.notify(String((e as Error).message ?? e), 'error');
+              ui.notify(String((e as Error).message ?? e), 'error');
             }
-            app.dialog = { kind: 'drivers' };
+            ui.dialog = { kind: 'drivers' };
           },
         },
       ],
     });
   }
   const use = (d: DriverStatus) =>
-    (app.dialog = { kind: 'connection', config: { jdbc: { driver: d.id, url: null, properties: {}, sources: [] }, driver: d.dialect, port: d.port ?? null } });
+    (ui.dialog = { kind: 'connection', config: { jdbc: { driver: d.id, url: null, properties: {}, sources: [] }, driver: d.dialect, port: d.port ?? null } });
   const size = (d: DriverStatus) => d.files.reduce((n, f) => n + f.size, 0);
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (form && !add ? (form = null) : (app.dialog = null))} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (form && !add ? (form = null) : (ui.dialog = null))} />
 
-<div class="modal-backdrop" role="presentation" onclick={() => (app.dialog = null)}></div>
+<div class="modal-backdrop" role="presentation" onclick={() => (ui.dialog = null)}></div>
 <div class="modal dd" role="dialog" aria-modal="true" aria-labelledby="ddtitle" style:--w="780px">
   <header>
     {#if form}<button class="btn icon ghost" aria-label={tr('Voltar para a lista', 'Back to the list')} onclick={() => ((form = null), (error = ''))}><span class="back"><Icon name="chevron" size={15} /></span></button>{/if}
@@ -149,7 +150,7 @@
       <input class="input find" placeholder={tr('Procurar', 'Search')} aria-label={tr('Procurar driver', 'Search drivers')} bind:value={query} />
       <button class="btn primary" onclick={() => ((form = blank()), (classes = []), (error = ''))}><Icon name="plus" size={14} />{tr('Adicionar driver', 'Add driver')}</button>
     {/if}
-    <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={() => (app.dialog = null)}><Icon name="close" size={14} /></button>
+    <button class="btn icon ghost" aria-label={tr('Fechar', 'Close')} onclick={() => (ui.dialog = null)}><Icon name="close" size={14} /></button>
   </header>
 
   {#if form}

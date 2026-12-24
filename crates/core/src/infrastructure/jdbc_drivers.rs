@@ -92,13 +92,10 @@ impl JdbcDrivers {
     }
 
     fn write(&self, list: &[JdbcDriver]) -> Result<()> {
-        if let Some(d) = self.list.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let tmp = self.list.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(list)?)?;
-        std::fs::rename(tmp, &self.list)?;
-        Ok(())
+        crate::infrastructure::persistence::replace_file::replace_file(
+            &self.list,
+            &serde_json::to_string_pretty(list)?,
+        )
     }
 
     pub fn all(&self) -> Result<Vec<JdbcDriver>> {

@@ -1,12 +1,17 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app, type BuilderTab } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { runner } from '../../state/runner.svelte';
+  import type { BuilderTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import Icon from '../../components/Icon.svelte';
   import { foreignKeys } from '../table/relations';
-  import { OPS, takesValue, toSql, type Aggregate, type BuilderField, type BuilderJoin, type BuilderTable } from './build';
+  import { OPS, takesValue, toSql, type Aggregate, type BuilderField, type BuilderJoin, type BuilderTable } from '../../lib/sql/queryBuilder';
 
   let { tab }: { tab: BuilderTab } = $props();
-  const conn = $derived(app.conn(tab.connId));
+  const conn = $derived(connections.get(tab.connId));
   const driver = $derived(conn?.driver ?? 'postgres');
   const q = $derived(tab.query);
   const sql = $derived(toSql(q, driver));
@@ -15,12 +20,12 @@
   $effect(() => {
     schema ||= tab.schema;
   });
-  const schemas = $derived((app.schemas[tab.connId] ?? []).filter((s) => !s.system || s.name === tab.schema));
+  const schemas = $derived((catalog.schemas[tab.connId] ?? []).filter((s) => !s.system || s.name === tab.schema));
   $effect(() => {
-    if (schema) void app.loadObjects(tab.connId, schema);
+    if (schema) void catalog.loadObjects(tab.connId, schema);
   });
   const objects = $derived.by(() => {
-    const list = app.objects[`${tab.connId}|${schema}`];
+    const list = catalog.objects[`${tab.connId}|${schema}`];
     return (Array.isArray(list) ? list : []).filter((o) => ['table', 'partitioned', 'view', 'matview', 'foreign', 'dictionary'].includes(o.kind) && o.name.toLowerCase().includes(find.toLowerCase()));
   });
 
@@ -42,7 +47,7 @@
 
   async function add(name: string, place = schema) {
     try {
-      const d = await app.tableDetails(tab.connId, place, name);
+      const d = await catalog.tableDetails(tab.connId, place, name);
       let alias = name;
       for (let n = 2; q.tables.some((t) => t.alias === alias); n++) alias = `${name}_${n}`;
       const t: BuilderTable = { alias, schema: place, name, columns: d.columns.map((c) => ({ name: c.name, type: c.dataType, key: c.primaryKey })) };
@@ -54,7 +59,7 @@
         if (join) break;
       }
       for (const other of join ? [] : q.tables) {
-        const od = await app.tableDetails(tab.connId, other.schema, other.name);
+        const od = await catalog.tableDetails(tab.connId, other.schema, other.name);
         const k = foreignKeys(tab.connId, other.schema, other.name, od).find((f) => f.refTable === name && (f.refSchema ?? other.schema) === place);
         if (!k) continue;
         join = { kind: 'INNER', left: other.alias, leftColumns: k.columns, right: alias, rightColumns: k.refColumns };
@@ -65,10 +70,10 @@
       else if (q.tables.length > 1) {
         const first = q.tables[0];
         q.joins.push({ kind: 'INNER', left: first.alias, leftColumns: [first.columns[0].name], right: alias, rightColumns: [t.columns[0].name] });
-        app.notify(tr(`Nenhuma chave liga ${name} às outras. Confira as colunas da junção.`, `No key ties ${name} to the others. Check the columns of the join.`), 'info');
+        ui.notify(tr(`Nenhuma chave liga ${name} às outras. Confira as colunas da junção.`, `No key ties ${name} to the others. Check the columns of the join.`), 'info');
       }
     } catch (e) {
-      app.notify(String((e as Error).message ?? e), 'error');
+      ui.notify(String((e as Error).message ?? e), 'error');
     }
   }
   function drop(alias: string) {
@@ -88,9 +93,9 @@
   const columns = (alias: string) => q.tables.find((t) => t.alias === alias)?.columns ?? [];
 
   function open(run: boolean) {
-    const t = app.newSqlTab(tab.connId, sql + '\n', tab.schema);
-    const live = t && app.tabs.find((x) => x.id === t.id);
-    if (run && live?.kind === 'sql') void app.run(live, 'all', 0);
+    const t = workspace.newSqlTab(tab.connId, sql + '\n', tab.schema);
+    const live = t && workspace.tabs.find((x) => x.id === t.id);
+    if (run && live?.kind === 'sql') void runner.run(live, 'all', 0);
   }
 </script>
 

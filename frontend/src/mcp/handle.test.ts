@@ -57,11 +57,16 @@ db.invoke = async (cmd: string, args: any) => {
 // Both ways of reaching the Rust side: a module that skips the mock ends up here.
 vi.stubGlobal('window', Object.assign(globalThis.window ?? {}, { __TAURI_INTERNALS__: { invoke: db.invoke } }));
 
-const { app } = await import('../state/app.svelte');
+const { catalog } = await import('../state/catalog.svelte');
+const { connections } = await import('../state/connections.svelte');
+const { library } = await import('../state/library.svelte');
+const { prefs } = await import('../state/prefs.svelte');
+const { tasks } = await import('../state/tasks.svelte');
+const { workspace } = await import('../state/workspace.svelte');
 const { handlers } = await import('./handle');
 const { DECLINED, HIDDEN, history, run, testCall } = await import('./bridge');
 const text = async (files: Record<string, () => Promise<unknown>>) => (await Promise.all(Object.values(files).map((f) => f()))).join('\n');
-const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob(['../state/app.svelte.ts', '../state/drivers.svelte.ts', '../state/nativeBackups.svelte.ts', '../state/safeBackups.svelte.ts', '../state/git.svelte.ts', '../state/extensions.svelte.ts'], { query: '?raw', import: 'default' })));
+const sources = (await text(import.meta.glob('./*.ts', { query: '?raw', import: 'default' }))) + (await text(import.meta.glob(['../state/*.svelte.ts'], { query: '?raw', import: 'default' })));
 const rpcTypes = await text(import.meta.glob('../api/generated/rpc.ts', { query: '?raw', import: 'default' }));
 
 const go = (name: string, args: any = {}, call = testCall()) => run(handlers, name, args, call);
@@ -71,8 +76,12 @@ const conn = (id: string, extra = {}) => ({ id, name: id, driver: 'postgres', ho
 
 beforeEach(async () => {
   Object.assign(db, { calls: [], connections: [conn('shop'), conn('prod', { readOnly: true })], scripts: {}, tasks: [], rows: [], error: null, exists: false, bundled: false, inTransaction: false, findings: [] });
-  Object.assign(app, { servers: {}, schemas: {}, objects: {}, tabs: [], tableCache: {}, tasks: [], scripts: [] });
-  await app.loadConnections();
+  Object.assign(connections, { servers: {} });
+  Object.assign(catalog, { schemas: {}, objects: {}, tableCache: {} });
+  Object.assign(workspace, { tabs: [] });
+  Object.assign(tasks, { all: [] });
+  Object.assign(library, { scripts: [] });
+  await connections.load();
   history.set([]);
   db.calls = [];
 });
@@ -91,7 +100,7 @@ it('heavy queries are only read, and say what the server is missing', async () =
   expect(call.asked).toEqual([]);
   expect(called('query')[0].sql).toBe('BEGIN READ ONLY');
   db.connections = [conn('file', { driver: 'sqlite' })];
-  await app.loadConnections();
+  await connections.load();
   await expect(go('list_heavy_queries', { connection: 'file' })).rejects.toThrow('SQLite');
 });
 
@@ -135,7 +144,7 @@ it('a report takes its numbers from the queries, and only leaves after a yes', a
   expect(live().data?.data).toEqual({ sales: [{ id: 7, api_token: '</script><b>x' }] });
   expect(live().page).not.toContain('</script><b>');
   expect(called('query')).toHaveLength(1);
-  expect(app.activeTab).toMatchObject({ kind: 'report', title: 'Sales' });
+  expect(workspace.activeTab).toMatchObject({ kind: 'report', title: 'Sales' });
 
   // What isn't passed stays, and what can't work changes nothing.
   const before = JSON.stringify(reports.list);
@@ -196,12 +205,12 @@ it('an open transaction is seen by the next reads, and committing asks', async (
 
 it('free SQL reloads the open tables, but not over what the person is editing', async () => {
   await go('connect', { connection: 'shop' });
-  app.openTable('shop', 'public', 'orders', 'table');
-  app.openTable('shop', 'public', 'users', 'table');
+  workspace.openTable('shop', 'public', 'orders', 'table');
+  workspace.openTable('shop', 'public', 'users', 'table');
   const reads = (table: string) => called('query').filter((q) => q.session.startsWith('data-') && q.sql.includes(table)).length;
   await vi.waitFor(() => expect([reads('orders'), reads('users')]).toEqual([1, 1]));
-  await vi.waitFor(() => expect(app.tabs.every((t) => t.kind === 'table' && !t.loading)).toBe(true));
-  const users = app.tabs.find((t) => t.kind === 'table' && t.name === 'users')!;
+  await vi.waitFor(() => expect(workspace.tabs.every((t) => t.kind === 'table' && !t.loading)).toBe(true));
+  const users = workspace.tabs.find((t) => t.kind === 'table' && t.name === 'users')!;
   if (users.kind === 'table') users.edits.deleted.push(0);
 
   await go('run_sql', { connection: 'shop', sql: 'update orders set id = 2' });
@@ -310,7 +319,7 @@ it('a new connection says its environment', async () => {
 
 it('in production, what reaches a whole table asks for its name', async () => {
   db.connections = [conn('shop', { environment: 'production' })];
-  await app.loadConnections();
+  await connections.load();
   const sql = 'delete from orders';
   await expect(go('run_sql', { connection: 'shop', sql }, testCall())).rejects.toThrow(DECLINED);
   await expect(go('run_sql', { connection: 'shop', sql }, testCall(() => ({ name: 'order' })))).rejects.toThrow(DECLINED);
@@ -337,14 +346,14 @@ it('scripts, tasks and preferences come back with undo', async () => {
   await go('save_script', { path: 'b/new.sql', text: 'x' });
   await go('delete_scripts', { paths: ['a'] });
   await go('save_task', { name: 'daily', folder: '/tmp', every_minutes: 60, export: { connection: 'shop', sql: 'select 1', format: 'csv' } });
-  const row = app.settings.rowLimit;
+  const row = prefs.settings.rowLimit;
   await go('edit_settings', { row_limit: 5 });
   expect(Object.keys(db.scripts)).toEqual(['b/new.sql']);
   expect(db.tasks[0]).toMatchObject({ name: 'daily', everyMinutes: 60, fileName: 'daily-{data}_{hora}.csv' });
   await go('undo');
   expect(db.scripts).toEqual({ 'a.sql': 'select 1' });
   expect(db.tasks).toEqual([]);
-  expect(app.settings.rowLimit).toBe(row);
+  expect(prefs.settings.rowLimit).toBe(row);
 });
 
 it('a tested backup says when the test failed, and restoring asks and goes into a new database', async () => {
@@ -355,7 +364,7 @@ it('a tested backup says when the test failed, and restoring asks and goes into 
   expect(out).toContain('2 tables, 5 rows');
   expect(out).toContain('THE TEST FAILED: Lost rows.');
   // In production, the temporary database has to be allowed.
-  app.conn('prod')!.environment = 'production';
+  connections.get('prod')!.environment = 'production';
   await expect(go('tested_backup', { connection: 'prod' }, no())).rejects.toThrow(DECLINED);
   await expect(go('tested_backup', { connection: 'shop', action: 'restore', path: '/b.dump' }, no())).rejects.toThrow(DECLINED);
   expect(called('safeRestore')).toEqual([]);

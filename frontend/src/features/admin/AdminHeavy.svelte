@@ -1,14 +1,18 @@
 <script lang="ts">
   import { locale, tr } from '../../lib/i18n';
-  import { app, type SessionsTab } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { runner } from '../../state/runner.svelte';
+  import type { SessionsTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc } from '../../api';
-  import { engineOf, hasHeavy } from './serverSql';
-  import { fullText, heavyProblem, readHeavy, type Heavy, type HeavyQuery, type HeavySort } from './heavy';
+  import { engineOf, hasHeavy } from '../../lib/sql/serverSql';
+  import { COUNTS_ROWS, planHint, SINCE_RESET, fullText, heavyProblem, readHeavy, type Heavy, type HeavyQuery, type HeavySort } from '../../lib/sql/heavy';
   import Icon from '../../components/Icon.svelte';
 
   let { tab }: { tab: SessionsTab } = $props();
 
-  const conn = $derived(app.conn(tab.connId));
+  const conn = $derived(connections.get(tab.connId));
   const engine = $derived(engineOf(conn));
 
   let sort = $state<HeavySort>('total_ms');
@@ -47,7 +51,7 @@
     const mine = ++turn;
     loading = true;
     try {
-      await app.ensureConnected(tab.connId);
+      await connections.ensureConnected(tab.connId);
       const r = await readHeavy(run, engine, by, period);
       // A newer choice of order or period is already on its way.
       if (mine !== turn) return;
@@ -81,29 +85,22 @@
     return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
   }
   const share = (q: HeavyQuery) => (whole > 0 ? (q.totalMs / whole) * 100 : 0);
-  const readLabel = $derived(engine === 'mysql' || engine === 'clickhouse' ? tr('Linhas lidas', 'Rows read') : tr('Blocos lidos', 'Blocks read'));
-
-  function whyNot(q: HeavyQuery) {
-    if (q.plannable) return tr('Mostra como o banco executa, sem rodar a consulta', 'Shows how the database runs it, without running the query');
-    if (engine === 'postgres' && q.database && q.database !== conn?.database) return tr(`Rodou no banco "${q.database}": conecte nele para ver o plano`, `It ran in the database "${q.database}": connect to it to see the plan`);
-    if (engine === 'postgres' && /\$\d/.test(q.text)) return tr('Os valores não ficam guardados: abra no editor e troque $1, $2… por valores reais', "The values aren't kept: open it in the editor and replace $1, $2… with real values");
-    return tr('O servidor não guarda o bastante deste comando para montar o plano', "The server doesn't keep enough of this command to build the plan");
-  }
+  const readLabel = $derived(COUNTS_ROWS.includes(engine) ? tr('Linhas lidas', 'Rows read') : tr('Blocos lidos', 'Blocks read'));
 
   async function send(q: HeavyQuery, plan: boolean) {
     try {
       const sql = await fullText(run, engine, q);
-      app.newSqlTab(tab.connId, sql, engine === 'mysql' || engine === 'clickhouse' ? q.database || null : null);
+      workspace.newSqlTab(tab.connId, sql, COUNTS_ROWS.includes(engine) ? q.database || null : null);
       // The tab as the screen sees it, so that the plan shows up.
-      const t = app.activeTab;
-      if (plan && t?.kind === 'sql') await app.explain(t, sql, false);
+      const t = workspace.activeTab;
+      if (plan && t?.kind === 'sql') await runner.explain(t, sql, false);
     } catch (e) {
-      app.notify(String((e as Error).message ?? e), 'error');
+      ui.notify(String((e as Error).message ?? e), 'error');
     }
   }
 
   function turnOn(sql: string) {
-    app.confirm({
+    ui.confirm({
       title: tr('Começar a contar as consultas?', 'Start counting queries?'),
       body: tr('Cria a extensão pg_stat_statements neste banco. Ela já vem com o PostgreSQL e não muda nenhuma tabela.', 'Creates the pg_stat_statements extension in this database. It comes with PostgreSQL and changes no table.'),
       sql,
@@ -116,7 +113,7 @@
               await run(sql);
               await load(sort, hours);
             } catch (e) {
-              app.notify(String((e as Error).message ?? e), 'error');
+              ui.notify(String((e as Error).message ?? e), 'error');
             }
           },
         },
@@ -128,7 +125,7 @@
 {#snippet code(sql: string)}
   <div class="code">
     <pre class="mono">{sql}</pre>
-    <button class="btn sm ghost" onclick={() => navigator.clipboard.writeText(sql).then(() => app.notify(tr('Copiado.', 'Copied.'), 'ok'))}><Icon name="copy" size={13} />{tr('Copiar', 'Copy')}</button>
+    <button class="btn sm ghost" onclick={() => navigator.clipboard.writeText(sql).then(() => ui.notify(tr('Copiado.', 'Copied.'), 'ok'))}><Icon name="copy" size={13} />{tr('Copiar', 'Copy')}</button>
   </div>
 {/snippet}
 
@@ -224,9 +221,9 @@
                   {#if q.last}<span>{tr('Última vez', 'Last run')}: <b>{q.last}</b> {tr('(hora do servidor)', '(server time)')}</span>{/if}
                   <span class="grow"></span>
                   <button class="btn sm" onclick={() => send(q, false)}>{tr('Abrir no editor', 'Open in editor')}</button>
-                  <button class="btn sm primary" disabled={!q.plannable} title={whyNot(q)} onclick={() => send(q, true)}><Icon name="plan" size={13} />{tr('Ver plano', 'See plan')}</button>
+                  <button class="btn sm primary" disabled={!q.plannable} title={planHint(engine, conn?.database, q)} onclick={() => send(q, true)}><Icon name="plan" size={13} />{tr('Ver plano', 'See plan')}</button>
                 </div>
-                {#if !q.plannable}<p class="why">{whyNot(q)}.</p>{/if}
+                {#if !q.plannable}<p class="why">{planHint(engine, conn?.database, q)}.</p>{/if}
               </div>
             {/if}
           </div>
@@ -241,7 +238,7 @@
       <span>
         {#if list.store}{tr('Contado pelo Query Store do banco', "Counted by the database's Query Store")}
         {:else if list.byPeriod}{tr('Contado pelo system.query_log', 'Counted by system.query_log')}
-        {:else if engine === 'postgres' || engine === 'mysql'}{tr('Contado desde a última vez que as estatísticas foram zeradas', 'Counted since the statistics were last reset')}
+        {:else if SINCE_RESET.includes(engine)}{tr('Contado desde a última vez que as estatísticas foram zeradas', 'Counted since the statistics were last reset')}
         {:else}{tr('Só o que ainda está na memória do servidor', "Only what is still in the server's memory")}{/if}
       </span>
       <span class="grow"></span>

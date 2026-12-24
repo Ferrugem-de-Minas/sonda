@@ -1,8 +1,13 @@
 <script lang="ts">
   /** Backup in one step, tested, and restored into a new database. */
+  import { databaseLabel } from '../../lib/dialects.svelte';
+  import { traits } from '../../lib/traits';
   import { locale, tr } from '../../lib/i18n';
   import { rpc, isTauri } from '../../api';
-  import { app, formatBytes, type SessionsTab } from '../../state/app.svelte';
+  import { formatBytes } from '../../lib/units';
+  import { connections } from '../../state/connections.svelte';
+  import type { SessionsTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
   import { fileName, safeBackups, stamp } from '../../state/safeBackups.svelte';
   import type { BackupRecord } from '../../api/generated/BackupRecord';
   import type { SafeCheck } from '../../api/generated/SafeCheck';
@@ -12,8 +17,8 @@
   import Icon from '../../components/Icon.svelte';
 
   let { tab, supported = $bindable() }: { tab: SessionsTab; supported: boolean | null } = $props();
-  const conn = $derived(app.conn(tab.connId));
-  const sqlite = $derived(conn?.driver === 'sqlite');
+  const conn = $derived(connections.get(tab.connId));
+  const sqlite = $derived(traits(conn?.driver).file);
   const production = $derived(conn?.environment === 'production');
   const nf = new Intl.NumberFormat(locale);
 
@@ -30,7 +35,7 @@
   };
   async function look(first = false) {
     try {
-      if (!(await app.ensureConnected(tab.connId))) return;
+      if (!(await connections.ensureConnected(tab.connId))) return;
       const p = await rpc('safePlan', { id: tab.connId, tools: safeBackups.tools() });
       supported = p.supported;
       if (first) {
@@ -131,7 +136,7 @@
     const made = p?.restored?.database;
     const current = conn?.database || 'postgres';
     if (!made) return;
-    app.confirm({
+    ui.confirm({
       title: tr(`Trocar ${current} por ${made}?`, `Replace ${current} with ${made}?`),
       body: tr(
         `O banco restaurado passa a se chamar ${current}. O atual não é apagado: fica guardado com outro nome. Quem estiver conectado aos dois cai na hora, e o que foi gravado depois do backup fica só no antigo.`,
@@ -190,7 +195,7 @@
         <p>{tr('Uma cópia do banco inteiro, testada antes de você precisar dela.', 'A copy of the whole database, tested before you need it.')}</p>
       </div>
     </header>
-    {#if conn?.driver === 'mysql'}
+    {#if traits(conn?.driver).schemaIsDatabase}
       <label class="line"><span>{tr('Banco', 'Database')}</span>
         <select class="input" bind:value={database} disabled={busy} onchange={() => plan && !changing && (path = suggest(plan))}>{#each plan.databases as d (d)}<option value={d}>{d}</option>{/each}</select>
       </label>
@@ -265,7 +270,7 @@
     {#if checking}<p class="muted"><span class="spin sm"></span> {tr('Examinando o backup…', 'Examining the backup…')}</p>{/if}
     {#if check}
       <div class="exam">
-        <p><b>{base(from)}</b>{#if check.server || check.tables}{' '}<small>{[/^\d/.test(check.server) ? `${conn?.driver === 'mysql' ? 'MySQL' : 'PostgreSQL'} ${check.server}` : check.server.split(' on ')[0], check.tables ? `${nf.format(check.tables)} ${tr('tabelas', 'tables')}` : ''].filter(Boolean).join(' · ')}</small>{/if}</p>
+        <p><b>{base(from)}</b>{#if check.server || check.tables}{' '}<small>{[/^\d/.test(check.server) ? `${databaseLabel({ driver: conn?.driver ?? 'postgres' })} ${check.server}` : check.server.split(' on ')[0], check.tables ? `${nf.format(check.tables)} ${tr('tabelas', 'tables')}` : ''].filter(Boolean).join(' · ')}</small>{/if}</p>
         {#each check.findings as f (f.title)}
           <div class="find {f.kind}"><Icon name={f.kind === 'handled' ? 'check' : 'warn'} size={14} /><span><b>{f.title}</b> {f.advice}</span></div>
         {:else}
@@ -292,7 +297,7 @@
           {:else}
             <div class="go">
               <button class="btn primary" onclick={connect}><Icon name="plug" size={14} />{tr('Abrir para conferir', 'Open it to check')}</button>
-              {#if conn?.driver === 'postgres' && !p.problem && !conn.readOnly}<button class="btn" onclick={swap}>{tr('Colocar no lugar do atual…', 'Replace the current one…')}</button>{/if}
+              {#if conn && traits(conn.driver).richDump && !p.problem && !conn.readOnly}<button class="btn" onclick={swap}>{tr('Colocar no lugar do atual…', 'Replace the current one…')}</button>{/if}
             </div>
           {/if}
         </div>

@@ -1,23 +1,26 @@
 /** Runs what the "create" window and the MCP wrote, and finds the options of its fields. */
+import { traits } from '../../lib/traits';
 import { rpc } from '../../api';
 import type { Cell, SavedConnection } from '../../api/types';
-import { app } from '../../state/app.svelte';
-import type { Field } from './newObject';
+import { catalog } from '../../state/catalog.svelte';
+import { journal } from '../../state/journal.svelte';
+import type { Field } from '../../lib/sql/newObject';
 
 /** All of them or none, where the database allows it. */
 export async function runAll(c: SavedConnection, statements: string[]): Promise<void> {
   const session = `create-${Date.now()}`;
-  const together = statements.length > 1 && ['postgres', 'sqlite', 'sqlserver'].includes(c.driver);
+  const begin = traits(c.driver).undoesStructure;
+  const together = statements.length > 1 && !!begin;
   const run = async (sql: string) => {
     const at = Date.now();
     const rs = (await rpc('query', { id: c.id, session, sql, mode: 'exact', limit: 1 })).results[0];
     return { rs, at };
   };
   try {
-    if (together) await run(c.driver === 'sqlserver' ? 'BEGIN TRANSACTION' : 'BEGIN');
+    if (together) await run(begin);
     for (const sql of statements) {
       const { rs, at } = await run(sql);
-      app.remember({ sql, connId: c.id, at, ms: rs?.durationMs ?? 0, ok: !rs?.error });
+      journal.remember({ sql, connId: c.id, at, ms: rs?.durationMs ?? 0, ok: !rs?.error });
       if (rs?.error) {
         if (together) await run('ROLLBACK').catch(() => {});
         throw new Error(rs.error.message);
@@ -50,14 +53,14 @@ const text = (t: string) => `'${t.replace(/'/g, "''")}'`;
 export async function optionsOf(c: SavedConnection, schema: string, from: Field['from']): Promise<string[]> {
   switch (from) {
     case 'tables': {
-      await app.loadObjects(c.id, schema);
-      const l = app.objects[`${c.id}|${schema}`];
+      await catalog.loadObjects(c.id, schema);
+      const l = catalog.objects[`${c.id}|${schema}`];
       return Array.isArray(l) ? l.filter((o) => ['table', 'partitioned', 'view', 'foreign'].includes(o.kind)).map((o) => o.name) : [];
     }
     case 'schemas':
-      return (app.schemas[c.id] ?? []).map((s) => s.name);
+      return (catalog.schemas[c.id] ?? []).map((s) => s.name);
     case 'roles':
-      return c.driver === 'postgres' ? column(c, "SELECT rolname FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY 1") : [];
+      return traits(c.driver).rowSecurity ? column(c, "SELECT rolname FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY 1") : [];
     case 'extensions':
       return column(c, 'SELECT name FROM pg_available_extensions WHERE installed_version IS NULL ORDER BY 1');
     case 'tablespaces':

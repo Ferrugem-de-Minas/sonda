@@ -85,13 +85,10 @@ impl Store {
     }
 
     fn write(&self, f: &File) -> Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(f)?)?;
-        std::fs::rename(&tmp, &self.path)?;
-        Ok(())
+        crate::infrastructure::persistence::replace_file::replace_file(
+            &self.path,
+            &serde_json::to_string_pretty(f)?,
+        )
     }
 
     pub fn config(&self) -> AiConfig {
@@ -789,7 +786,7 @@ fn joined_rules(joined: &[JoinedDatabase]) -> String {
     )
 }
 
-/// How to answer when the person asks for a report. `features/reports/page.ts` reads it.
+/// How to answer when the person asks for a report. `lib/reportPage.ts` reads it.
 /// What a page of a report follows, whoever wrote its queries.
 const PAGE_RULES: &str = r#"  - never type a number, a name or a conclusion that came from the data: read everything from sonda.data in the script, and write sentences that stay true when the numbers change. Handle no rows and null.
   - no network, libraries, storage or attributes such as onclick: draw charts with SVG made by the script, use system fonts and addEventListener. Put values in with textContent, or escape them.

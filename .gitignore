@@ -2,6 +2,7 @@ target/
 node_modules/
 frontend/dist/
 frontend/dist-demo/
+frontend/test-results/
 src-tauri/gen/
 *.sqlite-journal
 dev/loja.sqlite

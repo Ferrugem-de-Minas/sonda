@@ -3,7 +3,8 @@ import { rpc } from '../api';
 import type { GitStatus } from '../api/generated/GitStatus';
 import type { GitPrefer } from '../api/generated/GitPrefer';
 import type { GitSync } from '../api/generated/GitSync';
-import { app } from './app.svelte';
+import { library } from './library.svelte';
+import { workspace } from './workspace.svelte';
 
 class Git {
   /** By project; '' is the whole folder of scripts. */
@@ -11,7 +12,7 @@ class Git {
 
   /** What was typed a moment ago is in the files before Git looks at them. */
   private async settle() {
-    for (const t of app.tabs) if (t.kind === 'sql' && !t.filePath) await app.flushScript(t);
+    for (const t of workspace.tabs) if (t.kind === 'sql' && !t.filePath) await library.flushScript(t);
   }
   async refresh(project: string): Promise<GitStatus> {
     await this.settle();
@@ -20,8 +21,8 @@ class Git {
 
   /** The files changed under the open editors: they show what is there now. */
   private async reread() {
-    await app.loadScripts();
-    for (const t of app.tabs) {
+    await library.loadScripts();
+    for (const t of workspace.tabs) {
       if (t.kind !== 'sql' || !t.scriptPath) continue;
       const text = await rpc('readScript', { path: t.scriptPath }).catch(() => null);
       // A script that is gone stays open, and is saved again when it is edited.
@@ -77,4 +78,4 @@ class Git {
 export const git = new Git();
 
 /** A file of the repository, as the scripts panel knows it. */
-export const scriptOf = (s: GitStatus, path: string) => app.scripts.find((x) => x.path === (s.folder ? `${s.folder}/${path}` : path));
+export const scriptOf = (s: GitStatus, path: string) => library.scripts.find((x) => x.path === (s.folder ? `${s.folder}/${path}` : path));

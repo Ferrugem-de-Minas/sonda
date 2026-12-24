@@ -319,11 +319,16 @@ navegador e protótipo usam o mesmo código de tela. Em `frontend/src`:
 | Pasta | O que tem |
 |---|---|
 | `api/` | As chamadas ao núcleo; `api/generated` tem os tipos TypeScript e a lista de métodos gerados a partir do Rust com `npm run types` (o CI falha se ficarem desatualizados) |
-| `state/` | O estado do app: conexões, abas e configurações |
+| `state/` | O estado do app, um arquivo por assunto: conexões, abas, objetos lidos, scripts salvos, tarefas, configurações e assim por diante |
 | `features/` | Uma pasta por assunto: `sql`, `table`, `sidebar`, `admin`, `assistant`, `compare`, `transfer`, `tasks` e assim por diante |
 | `components/` | Peças usadas por várias telas: a grade de resultados, menus, ícones |
-| `lib/` | Ajudantes pequenos, sem tela: traduções, formatos, temas |
+| `lib/` | O que não precisa de tela: traduções, formatos, o que cada banco sabe fazer (`traits.ts`) e o SQL que o app escreve (`sql/`) |
 | `mcp/` | As ferramentas do terminal (MCP) |
+
+Aqui as dependências também têm um sentido só: `features` → `components` → `state` → `lib`. Só `lib/` conhece
+os bancos pelo nome, e um arquivo que cresce demais precisa ser dividido; `src/architecture.test.ts` confere.
+`frontend/e2e` abre o app de verdade no Chrome e usa como uma pessoa usaria:
+`npm run build && cargo build -p sonda-server` e depois `npm run test:e2e`.
 
 ## Limites conhecidos
 

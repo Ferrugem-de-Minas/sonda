@@ -1,6 +1,10 @@
 <script lang="ts">
   import { locale, tr } from '../../lib/i18n';
-  import { app, type CompareTab } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import { runner } from '../../state/runner.svelte';
+  import type { CompareTab } from '../../state/types';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc } from '../../api';
   import type { SchemaDiff } from '../../api/generated/SchemaDiff';
   import type { DataDiff } from '../../api/generated/DataDiff';
@@ -9,31 +13,31 @@
 
   let { tab }: { tab: CompareTab } = $props();
 
-  const src = $derived(app.conn(tab.connId));
-  const dst = $derived(app.conn(tab.targetId));
+  const src = $derived(connections.get(tab.connId));
+  const dst = $derived(connections.get(tab.targetId));
 
   // Schemas of both sides, connecting where needed.
   function ensure(id: string) {
-    if (!id || app.schemas[id]) return;
-    void app.ensureConnected(id).then((ok) => {
-      if (ok) void app.loadSchemas(id);
+    if (!id || catalog.schemas[id]) return;
+    void connections.ensureConnected(id).then((ok) => {
+      if (ok) void catalog.loadSchemas(id);
     });
   }
   $effect(() => ensure(tab.connId));
   $effect(() => ensure(tab.targetId));
-  const userSchemas = (id: string) => (app.schemas[id] ?? []).filter((s) => !s.system);
+  const userSchemas = (id: string) => (catalog.schemas[id] ?? []).filter((s) => !s.system);
   $effect(() => {
-    if (!tab.targetSchema && app.schemas[tab.targetId]) {
+    if (!tab.targetSchema && catalog.schemas[tab.targetId]) {
       const list = userSchemas(tab.targetId);
-      tab.targetSchema = list.find((s) => s.name === tab.sourceSchema)?.name ?? app.sqlSchema({ connId: tab.targetId }) ?? list[0]?.name ?? '';
+      tab.targetSchema = list.find((s) => s.name === tab.sourceSchema)?.name ?? runner.sqlSchema({ connId: tab.targetId }) ?? list[0]?.name ?? '';
     }
   });
   // Tables to pick for the rows comparison.
   $effect(() => {
-    if (tab.sourceSchema && app.servers[tab.connId]) void app.loadObjects(tab.connId, tab.sourceSchema);
+    if (tab.sourceSchema && connections.servers[tab.connId]) void catalog.loadObjects(tab.connId, tab.sourceSchema);
   });
   const tables = $derived.by(() => {
-    const v = app.objects[`${tab.connId}|${tab.sourceSchema}`];
+    const v = catalog.objects[`${tab.connId}|${tab.sourceSchema}`];
     return Array.isArray(v) ? v.filter((o) => o.kind === 'table' || o.kind === 'partitioned').map((o) => o.name) : [];
   });
 
@@ -59,7 +63,7 @@
     busy = true;
     error = null;
     try {
-      for (const id of [tab.connId, tab.targetId]) if (!(await app.ensureConnected(id))) throw new Error(tr('Conecte as duas conexões primeiro.', 'Connect both connections first.'));
+      for (const id of [tab.connId, tab.targetId]) if (!(await connections.ensureConnected(id))) throw new Error(tr('Conecte as duas conexões primeiro.', 'Connect both connections first.'));
       const arg = { sourceId: tab.connId, sourceSchema: tab.sourceSchema, targetId: tab.targetId, targetSchema: tab.targetSchema, table: tab.table || null, filter: tab.filter.trim() || null };
       if (tab.mode === 'schema') {
         schema = await rpc('compareSchemas', arg);
@@ -94,7 +98,7 @@
     return out.join('\n');
   }
   function openScript(text: string) {
-    app.newSqlTab(tab.targetId, text, tab.targetSchema);
+    workspace.newSqlTab(tab.targetId, text, tab.targetSchema);
   }
   const hasSql = $derived((schema?.tables ?? []).some((t) => t.statements.length && t.status !== 'onlyTarget'));
 
@@ -127,7 +131,7 @@
       <span class="lab">{tr('Origem', 'Source')} <small>{tr('como deve ficar', 'how it should be')}</small></span>
       <div class="row">
         <select class="input" bind:value={tab.connId} onchange={() => { tab.sourceSchema = ''; schema = null; data = null; }} aria-label={tr('Conexão de origem', 'Source connection')}>
-          {#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+          {#each connections.all as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
         </select>
         <select class="input" bind:value={tab.sourceSchema} aria-label={tr('Esquema de origem', 'Source schema')}>
           {#each userSchemas(tab.connId) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
@@ -139,7 +143,7 @@
       <span class="lab">{tr('Destino', 'Target')} <small>{tr('o que vai mudar', 'what will change')}</small></span>
       <div class="row">
         <select class="input" bind:value={tab.targetId} onchange={() => { tab.targetSchema = ''; schema = null; data = null; }} aria-label={tr('Conexão de destino', 'Target connection')}>
-          {#each app.connections as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+          {#each connections.all as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
         </select>
         <select class="input" bind:value={tab.targetSchema} aria-label={tr('Esquema de destino', 'Target schema')}>
           {#each userSchemas(tab.targetId) as s (s.name)}<option value={s.name}>{s.name}</option>{/each}

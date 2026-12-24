@@ -1,8 +1,9 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app, type AdminView, type SessionsTab } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import type { AdminView, SessionsTab } from '../../state/types';
   import { databaseLabel } from '../../lib/dialects.svelte';
-  import { engineOf, hasAccounts, hasHeavy, hasLocks, hasSessions } from './serverSql';
+  import { engineOf, hasAccounts, hasHeavy, hasLocks, hasSessions } from '../../lib/sql/serverSql';
   import Icon from '../../components/Icon.svelte';
   import SessionsTabView from './SessionsTabView.svelte';
   import AdminPanel from './AdminPanel.svelte';
@@ -10,12 +11,12 @@
   import AdminHeavy from './AdminHeavy.svelte';
   import AdminUsers from './AdminUsers.svelte';
   import AdminSpaces from './AdminSpaces.svelte';
-  import { hasSpaces } from './spaces';
+  import { hasSpaces } from '../../lib/sql/spaces';
   import AdminBackup from './AdminBackup.svelte';
 
   let { tab }: { tab: SessionsTab } = $props();
 
-  const conn = $derived(app.conn(tab.connId));
+  const conn = $derived(connections.get(tab.connId));
   const engine = $derived(engineOf(conn));
 
   const SECTIONS: { id: AdminView; label: string; icon: string; hint: string }[] = [

@@ -1,14 +1,18 @@
 <script lang="ts">
+  import { traits } from '../../lib/traits';
   import { locale, tr } from '../../lib/i18n';
-  import { app, type SessionsTab } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import type { SessionsTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc } from '../../api';
-  import { SESSIONS, canCancelQuery, canEndSession, endSessionSql, engineOf, hasSessions, onlyRunning } from './serverSql';
+  import { SESSIONS, canCancelQuery, canEndSession, endSessionSql, engineOf, hasSessions, onlyRunning } from '../../lib/sql/serverSql';
   import type { ResultSet } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
 
   let { tab, embedded = false }: { tab: SessionsTab; embedded?: boolean } = $props();
 
-  const conn = $derived(app.conn(tab.connId));
+  const conn = $derived(connections.get(tab.connId));
   const dialect = $derived(engineOf(conn));
   const canKill = $derived(!conn?.readOnly);
 
@@ -70,7 +74,7 @@
     tab.loading = true;
     error = null;
     try {
-      await app.ensureConnected(tab.connId);
+      await connections.ensureConnected(tab.connId);
       const r = await rpc('query', { id: tab.connId, session: tab.id, sql: SESSIONS[dialect], mode: 'exact', limit: 2000 });
       const rs = r.results[0];
       if (rs?.error) error = rs.error.message;
@@ -89,7 +93,7 @@
     if (!tab.data && !error) void load();
   });
   $effect(() => {
-    if (!auto || app.activeTabId !== tab.id) return;
+    if (!auto || workspace.activeTabId !== tab.id) return;
     const t = setInterval(() => void load(), 3000);
     return () => clearInterval(t);
   });
@@ -97,7 +101,7 @@
   function kill(s: Session, whole: boolean) {
     const sql = endSessionSql(dialect, s.id, whole);
     const who = [s.user, s.app || s.client].filter(Boolean).join(' · ');
-    app.confirm({
+    ui.confirm({
       title: whole ? tr('Encerrar a sessão?', 'End the session?') : tr('Cancelar a consulta?', 'Cancel the query?'),
       body: whole
         ? tr(`A conexão ${s.id}${who ? ` (${who})` : ''} cai, e o que estiver numa transação aberta é desfeito. O programa do outro lado vai receber um erro.`, `Connection ${s.id}${who ? ` (${who})` : ''} is dropped, and anything in an open transaction is undone. The program on the other side will get an error.`)
@@ -113,11 +117,11 @@
               const rs = r.results[0];
               if (rs?.error) throw new Error(rs.error.message);
               const v = rs?.rows[0]?.[0];
-              if (v === false || v === 'f' || v === 0) app.notify(tr(`A sessão ${s.id} já tinha terminado.`, `Session ${s.id} had already ended.`), 'info');
-              else app.notify(whole ? tr(`Sessão ${s.id} encerrada.`, `Session ${s.id} ended.`) : tr(`Consulta da sessão ${s.id} cancelada.`, `Query in session ${s.id} canceled.`), 'ok');
+              if (v === false || v === 'f' || v === 0) ui.notify(tr(`A sessão ${s.id} já tinha terminado.`, `Session ${s.id} had already ended.`), 'info');
+              else ui.notify(whole ? tr(`Sessão ${s.id} encerrada.`, `Session ${s.id} ended.`) : tr(`Consulta da sessão ${s.id} cancelada.`, `Query in session ${s.id} canceled.`), 'ok');
               await load();
             } catch (e) {
-              app.notify(String((e as Error).message ?? e), 'error');
+              ui.notify(String((e as Error).message ?? e), 'error');
             }
           },
         },
@@ -170,7 +174,7 @@
   </div>
 
   {#if !hasSessions(dialect)}
-    <div class="empty"><p>{dialect === 'sqlite' ? tr('O SQLite é um arquivo no seu computador e não tem sessões de servidor para listar.', 'SQLite is a file on your computer and has no server sessions to list.') : tr('O Sonda ainda não sabe listar as sessões deste banco.', "Sonda doesn't know how to list this database's sessions yet.")}</p></div>
+    <div class="empty"><p>{traits(dialect).file ? tr('O SQLite é um arquivo no seu computador e não tem sessões de servidor para listar.', 'SQLite is a file on your computer and has no server sessions to list.') : tr('O Sonda ainda não sabe listar as sessões deste banco.', "Sonda doesn't know how to list this database's sessions yet.")}</p></div>
   {:else if error}
     <div class="empty err"><Icon name="warn" size={16} /><p>{error}</p></div>
   {:else if !tab.data}
@@ -217,8 +221,8 @@
               <pre class="sql">{s.query || tr('Sem consulta registrada.', 'No query recorded.')}</pre>
               <div class="dacts">
                 {#if s.query}
-                  <button class="btn" onclick={() => app.newSqlTab(tab.connId, s.query)}><Icon name="sql" size={14} />{tr('Abrir no editor', 'Open in editor')}</button>
-                  <button class="btn ghost" onclick={() => (navigator.clipboard?.writeText(s.query), app.notify(tr('Consulta copiada.', 'Query copied.'), 'ok'))}>{tr('Copiar', 'Copy')}</button>
+                  <button class="btn" onclick={() => workspace.newSqlTab(tab.connId, s.query)}><Icon name="sql" size={14} />{tr('Abrir no editor', 'Open in editor')}</button>
+                  <button class="btn ghost" onclick={() => (navigator.clipboard?.writeText(s.query), ui.notify(tr('Consulta copiada.', 'Query copied.'), 'ok'))}>{tr('Copiar', 'Copy')}</button>
                 {/if}
                 {#if !canKill}<span class="ro">{tr('Conexão somente leitura: cancelar e encerrar estão desligados.', 'Read-only connection: canceling and ending are turned off.')}</span>{/if}
               </div>

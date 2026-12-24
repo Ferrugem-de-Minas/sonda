@@ -1,15 +1,18 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { locale, tr } from '../../lib/i18n';
-  import { app, type SessionsTab } from '../../state/app.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import type { SessionsTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc } from '../../api';
-  import { HELD, WAITS, canCancelQuery, canEndSession, endSessionSql, engineOf, hasLocks } from './serverSql';
+  import { HELD, WAITS, canCancelQuery, canEndSession, endSessionSql, engineOf, hasLocks, hasMutations, locksProblem } from '../../lib/sql/serverSql';
   import type { ResultSet } from '../../api/types';
   import Icon from '../../components/Icon.svelte';
 
   let { tab }: { tab: SessionsTab } = $props();
 
-  const conn = $derived(app.conn(tab.connId));
+  const conn = $derived(connections.get(tab.connId));
   const dialect = $derived(engineOf(conn));
   const canKill = $derived(!conn?.readOnly);
 
@@ -65,13 +68,6 @@
     const ix = names.map((x) => rs.columns.findIndex((c) => c.name.toLowerCase() === x));
     return rs.rows.map((r) => ix.map((i) => (i < 0 ? null : r[i])));
   }
-  function friendly(msg: string) {
-    if (dialect === 'mysql' && /PROCESS|performance_schema|denied/i.test(msg)) {
-      return tr('Esta conta não pode ver as travas. O MySQL pede o privilégio PROCESS e leitura no performance_schema.', "This account can't see the locks. MySQL requires the PROCESS privilege and read access to performance_schema.");
-    }
-    return msg;
-  }
-
   async function run(sql: string) {
     const r = await rpc('query', { id: tab.connId, session: tab.id, sql, mode: 'exact', limit: 2000 });
     const rs = r.results[0];
@@ -84,8 +80,8 @@
     if (loading || !hasLocks(dialect)) return;
     loading = true;
     try {
-      await app.ensureConnected(tab.connId);
-      if (dialect === 'clickhouse') {
+      await connections.ensureConnected(tab.connId);
+      if (hasMutations(dialect)) {
         const rs = await run(HELD.clickhouse);
         mutations = pick(rs, ['database', 'table', 'mutation_id', 'command', 'created', 'secs', 'parts_to_do', 'latest_fail_reason']).map((r) => ({
           db: s(r[0]),
@@ -116,7 +112,7 @@
           }));
           error = null;
         } catch (e) {
-          error = friendly(String((e as Error).message ?? e));
+          error = locksProblem(dialect, String((e as Error).message ?? e));
         }
         try {
           const rs = HELD[dialect] ? await run(HELD[dialect]) : null;
@@ -133,20 +129,20 @@
           }));
           heldError = null;
         } catch (e) {
-          heldError = friendly(String((e as Error).message ?? e));
+          heldError = locksProblem(dialect, String((e as Error).message ?? e));
         }
       }
       lastRead = new Date();
       loaded = true;
     } catch (e) {
-      error = friendly(String((e as Error).message ?? e));
+      error = locksProblem(dialect, String((e as Error).message ?? e));
     } finally {
       loading = false;
     }
   }
 
   $effect(() => {
-    if (app.activeTabId !== tab.id) return;
+    if (workspace.activeTabId !== tab.id) return;
     // Following what the reading changes would read without end.
     untrack(() => void load());
     if (!auto) return;
@@ -183,7 +179,7 @@
   }
 
   function act(title: string, body: string, sql: string, label: string, done: string) {
-    app.confirm({
+    ui.confirm({
       title,
       body,
       sql,
@@ -194,10 +190,10 @@
           action: async () => {
             try {
               await run(sql);
-              app.notify(done, 'ok');
+              ui.notify(done, 'ok');
               await load();
             } catch (e) {
-              app.notify(String((e as Error).message ?? e), 'error');
+              ui.notify(String((e as Error).message ?? e), 'error');
             }
           },
         },
@@ -238,7 +234,7 @@
 </script>
 
 <div class="locks">
-  {#if dialect === 'clickhouse'}
+  {#if hasMutations(dialect)}
     <div class="bar">
       <p class="lead">{tr('O ClickHouse não trava linhas. O que fica na fila são as alterações (ALTER … UPDATE/DELETE), que reescrevem partes da tabela em segundo plano.', "ClickHouse doesn't lock rows. What gets queued are the mutations (ALTER … UPDATE/DELETE), which rewrite parts of the table in the background.")}</p>
       <span class="grow"></span>
@@ -301,7 +297,7 @@
             </div>
             <pre class="q mono">{c.blocker.bQuery || tr('Sem consulta registrada.', 'No query recorded.')}</pre>
             <div class="acts">
-              {#if c.blocker.bQuery}<button class="btn sm ghost" onclick={() => app.newSqlTab(tab.connId, c.blocker.bQuery)}>{tr('Abrir no editor', 'Open in editor')}</button>{/if}
+              {#if c.blocker.bQuery}<button class="btn sm ghost" onclick={() => workspace.newSqlTab(tab.connId, c.blocker.bQuery)}>{tr('Abrir no editor', 'Open in editor')}</button>{/if}
               {#if canKill}<button class="btn sm danger" onclick={() => endBlocker(c.blocker)}><Icon name="close" size={13} />{tr('Encerrar sessão', 'End session')}</button>{/if}
             </div>
           </div>

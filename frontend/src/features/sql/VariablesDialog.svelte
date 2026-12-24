@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { ui } from '../../state/ui.svelte';
   import Icon from '../../components/Icon.svelte';
 
   let { names, values, resolve }: { names: string[]; values: Record<string, string>; resolve: (v: Record<string, string> | null) => void } = $props();
@@ -15,7 +15,7 @@
   function close(v: Record<string, string> | null) {
     // Closing clears the props, so take resolve first.
     const done = resolve;
-    app.dialog = null;
+    ui.dialog = null;
     done(v);
   }
 </script>

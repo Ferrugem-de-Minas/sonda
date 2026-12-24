@@ -1,10 +1,10 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
-  import { app } from '../../state/app.svelte';
+  import { prefs } from '../../state/prefs.svelte';
   import { keyNames, keysOf, PLACES, pressed, problem, SHORTCUTS, type Shortcut } from '../../lib/shortcuts';
   import Icon from '../../components/Icon.svelte';
 
-  const custom = $derived(app.settings.shortcuts);
+  const custom = $derived(prefs.settings.shortcuts);
   let find = $state('');
   let listening = $state<string | null>(null);
   let wrong = $state<{ id: string; keys: string; text: string; clash?: string } | null>(null);
@@ -18,7 +18,7 @@
   function set(id: string, keys: string, free?: string) {
     const next = { ...custom, [id]: keys, ...(free ? { [free]: '' } : {}) };
     for (const s of SHORTCUTS) if (next[s.id] === s.keys) delete next[s.id];
-    app.setSettings({ shortcuts: next });
+    prefs.setSettings({ shortcuts: next });
     listening = null;
     wrong = null;
   }
@@ -37,7 +37,7 @@
   function back(s: Shortcut) {
     const { [s.id]: _, ...rest } = custom;
     const bad = problem(s.id, s.keys, rest);
-    app.setSettings({ shortcuts: bad?.clash ? { ...rest, [bad.clash]: '' } : rest });
+    prefs.setSettings({ shortcuts: bad?.clash ? { ...rest, [bad.clash]: '' } : rest });
   }
 </script>
 
@@ -45,7 +45,7 @@
 
 <div class="top">
   <input class="input" placeholder={tr('Procurar atalho…', 'Search shortcuts…')} aria-label={tr('Procurar atalho', 'Search shortcuts')} bind:value={find} />
-  <button class="btn" disabled={!changed} onclick={() => app.setSettings({ shortcuts: {} })}>{tr('Voltar todos ao padrão', 'Reset all')}</button>
+  <button class="btn" disabled={!changed} onclick={() => prefs.setSettings({ shortcuts: {} })}>{tr('Voltar todos ao padrão', 'Reset all')}</button>
 </div>
 <p class="how">{tr('Clique nas teclas e aperte as novas. Backspace desliga o atalho e Esc desiste.', 'Click the keys and press the new ones. Backspace turns the shortcut off and Esc gives up.')}</p>
 {#each groups as g (g.p)}

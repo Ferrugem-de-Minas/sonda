@@ -594,7 +594,7 @@ mod tests {
     /// The screens offer the accounts of exactly these databases.
     #[test]
     fn the_interface_knows_them() {
-        let ts = include_str!("../../../../frontend/src/features/admin/serverSql.ts");
+        let ts = include_str!("../../../../frontend/src/lib/sql/serverSql.ts");
         let line = ts.lines().find(|l| l.contains("const ACCOUNTS")).unwrap();
         for id in BOOK.iter().flat_map(|a| a.drivers) {
             assert!(line.contains(&format!("'{id}'")), "{id}");

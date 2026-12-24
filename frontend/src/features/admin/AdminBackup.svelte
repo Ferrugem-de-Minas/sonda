@@ -1,6 +1,12 @@
 <script lang="ts">
+  import { databaseLabel } from '../../lib/dialects.svelte';
+  import { traits } from '../../lib/traits';
   import { locale, tr } from '../../lib/i18n';
-  import { app, type SessionsTab } from '../../state/app.svelte';
+  import { catalog } from '../../state/catalog.svelte';
+  import { connections } from '../../state/connections.svelte';
+  import type { SessionsTab } from '../../state/types';
+  import { ui } from '../../state/ui.svelte';
+  import { workspace } from '../../state/workspace.svelte';
   import { rpc, dumpToFile, openSqlFile, type DumpResult } from '../../api';
   import type { Dialect } from '../../api/generated/Dialect';
   import SafeBackup from './SafeBackup.svelte';
@@ -9,7 +15,7 @@
 
   let { tab }: { tab: SessionsTab } = $props();
 
-  const conn = $derived(app.conn(tab.connId));
+  const conn = $derived(connections.get(tab.connId));
   const dialect = $derived((conn?.driver ?? 'postgres') as Dialect);
   const readOnly = $derived(!!conn?.readOnly);
 
@@ -23,21 +29,21 @@
 
   // ------------------------------------------------------------ backup
 
-  const schemas = $derived((app.schemas[tab.connId] ?? []).filter((s) => !s.system));
+  const schemas = $derived((catalog.schemas[tab.connId] ?? []).filter((s) => !s.system));
   let schema = $state<string>('');
   $effect(() => {
-    if (!app.schemas[tab.connId]) void app.ensureConnected(tab.connId).then(() => app.loadSchemas(tab.connId));
+    if (!catalog.schemas[tab.connId]) void connections.ensureConnected(tab.connId).then(() => catalog.loadSchemas(tab.connId));
   });
   $effect(() => {
     if (schema || !schemas.length) return;
-    const want = tab.schema ?? app.servers[tab.connId]?.database;
+    const want = tab.schema ?? connections.servers[tab.connId]?.database;
     schema = schemas.find((s) => s.name === want)?.name ?? schemas.find((s) => s.name === 'public')?.name ?? schemas[0].name;
   });
   $effect(() => {
-    if (schema) void app.loadObjects(tab.connId, schema);
+    if (schema) void catalog.loadObjects(tab.connId, schema);
   });
   const objects = $derived.by(() => {
-    const v = app.objects[`${tab.connId}|${schema}`];
+    const v = catalog.objects[`${tab.connId}|${schema}`];
     return Array.isArray(v) ? v : null;
   });
   const TABLES = ['table', 'partitioned'];
@@ -84,14 +90,14 @@
     saved = null;
     saveError = null;
     try {
-      await app.ensureConnected(tab.connId);
+      await connections.ensureConnected(tab.connId);
       const r = await dumpToFile(
         { id: tab.connId, schema, tables: all ? [] : picked, structure, data, drop, code: withCode },
         tr(`${(conn?.name ?? tr('banco', 'database')).replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${schema}-${stamp()}.sql`, `${(conn?.name ?? 'database').replace(/[^\p{L}\p{N}_-]+/gu, '-')}-${schema}-${stamp()}.sql`),
       );
       if (r) {
         saved = r;
-        app.notify(tr(`Backup de ${schema} salvo.`, `Backup of ${schema} saved.`), 'ok');
+        ui.notify(tr(`Backup de ${schema} salvo.`, `Backup of ${schema} saved.`), 'ok');
       }
     } catch (e) {
       saveError = String((e as Error).message ?? e);
@@ -116,7 +122,9 @@
   let target = $state('');
   let run = $state<{ done: number; failed: { at: number; sql: string; error: string }[]; state: 'running' | 'stopping' | 'ok' | 'failed' | 'stopped' | 'undone'; ms: number } | null>(null);
   let stopFlag = false;
-  const canTx = $derived(dialect === 'postgres' || dialect === 'sqlite');
+  /** A file goes into the database chosen here. */
+  const byDatabase = $derived(traits(dialect).schemaIsDatabase && traits(dialect).transactions);
+  const canTx = $derived(traits(dialect).undoesScripts);
 
   async function pick() {
     const f = await openSqlFile();
@@ -127,9 +135,9 @@
       const statements = (await rpc('split', { sql: f.text, dialect })).map((s) => ({ start: s.start, end: s.end }));
       const drops = statements.filter((s) => /^\s*(?:--[^\n]*\n\s*)*DROP\s/i.test(f.text.slice(s.start, s.end))).length;
       file = { name: f.name, text: f.text, statements, drops };
-      if (!target) target = app.servers[tab.connId]?.database ?? schema;
+      if (!target) target = connections.servers[tab.connId]?.database ?? schema;
     } catch (e) {
-      app.notify(String((e as Error).message ?? e), 'error');
+      ui.notify(String((e as Error).message ?? e), 'error');
     } finally {
       reading = false;
     }
@@ -138,8 +146,8 @@
   function askRestore() {
     if (!file) return;
     const f = file;
-    const where = dialect === 'mysql' && target ? `${conn?.name} · ${target}` : conn?.name;
-    app.confirm({
+    const where = byDatabase && target ? `${conn?.name} · ${target}` : conn?.name;
+    ui.confirm({
       title: tr(`Carregar ${f.name}?`, `Load ${f.name}?`),
       body:
         tr(`Vão rodar ${nf.format(f.statements.length)} comandos em ${where}.`, `${nf.format(f.statements.length)} commands will run in ${where}.`) +
@@ -157,7 +165,7 @@
     run = { done: 0, failed: [], state: 'running', ms: 0 };
     let broke = false;
     try {
-      await app.ensureConnected(tab.connId);
+      await connections.ensureConnected(tab.connId);
       // Sends the script in pieces so the page can show progress and stop between them.
       let i = 0;
       while (i < f.statements.length) {
@@ -179,7 +187,7 @@
           limit: 1,
           continueOnError: keepGoing && !tx,
           manualCommit: tx,
-          schema: dialect === 'mysql' && target ? target : null,
+          schema: byDatabase && target ? target : null,
         });
         let ran = 0;
         for (const rs of r.results) {
@@ -204,11 +212,11 @@
         run.state = broke ? 'failed' : stopFlag ? 'stopped' : run.failed.length ? 'failed' : 'ok';
       }
       run.ms = performance.now() - t0;
-      if (run.state === 'ok') app.notify(tr(`${f.name} carregado.`, `${f.name} loaded.`), 'ok');
-      void app.loadSchemas(tab.connId);
+      if (run.state === 'ok') ui.notify(tr(`${f.name} carregado.`, `${f.name} loaded.`), 'ok');
+      void catalog.loadSchemas(tab.connId);
       // Tables the file made show up in the tree and in the save list without a manual refresh.
-      for (const k of Object.keys(app.objects)) {
-        if (k.startsWith(`${tab.connId}|`)) void app.loadObjects(tab.connId, k.slice(tab.connId.length + 1));
+      for (const k of Object.keys(catalog.objects)) {
+        if (k.startsWith(`${tab.connId}|`)) void catalog.loadObjects(tab.connId, k.slice(tab.connId.length + 1));
       }
     } catch (e) {
       run.state = 'failed';
@@ -239,12 +247,12 @@
       <span class="ic"><Icon name="save" size={16} /></span>
       <div>
         <h3>{tr('Salvar backup', 'Save backup')}</h3>
-        <p>{tr('Um arquivo .sql com a estrutura e os dados, que volta em qualquer', 'An .sql file with the structure and the data, which can be restored in any')} {dialect === 'postgres' ? 'PostgreSQL' : dialect === 'mysql' ? 'MySQL' : dialect === 'clickhouse' ? 'ClickHouse' : 'SQLite'}.</p>
+        <p>{tr('Um arquivo .sql com a estrutura e os dados, que volta em qualquer', 'An .sql file with the structure and the data, which can be restored in any')} {databaseLabel({ driver: dialect })}.</p>
       </div>
     </header>
 
     <label class="f">
-      {dialect === 'mysql' || dialect === 'clickhouse' ? tr('Banco', 'Database') : tr('Esquema', 'Schema')}
+      {traits(dialect).schemaIsDatabase ? tr('Banco', 'Database') : tr('Esquema', 'Schema')}
       <select class="input" bind:value={schema} onchange={() => (picked = [])}>
         {#each schemas as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
       </select>
@@ -292,7 +300,7 @@
         disabled={!schema || (!structure && !data) || (!all && picked.length === 0)}
         title={tr('Guarda este backup para rodar de novo em Tarefas', 'Saves this backup to run again from Tasks')}
         onclick={() =>
-          app.openTasks({
+          workspace.openTasks({
             id: '',
             name: tr(`Backup de ${schema}`, `Backup of ${schema}`),
             job: { export: null, backup: { id: tab.connId, schema, tables: all ? [] : [...picked], structure, data, drop, code: withCode }, copy: null },
@@ -348,7 +356,7 @@
 
       {#if file}
         <pre class="peek mono">{preview}</pre>
-        {#if dialect === 'mysql'}
+        {#if byDatabase}
           <label class="f">
             {tr('Carregar no banco', 'Load into the database')}
             <select class="input" bind:value={target}>
@@ -363,8 +371,8 @@
           {#if !(asOne && canTx)}
             <label class="ck"><input type="checkbox" bind:checked={keepGoing} />{tr('Seguir depois de erro', 'Continue after an error')} <small>{tr('pula o comando com erro e continua', 'skips the failed command and continues')}</small></label>
           {/if}
-          {#if dialect === 'mysql'}<p class="hint">{tr('No MySQL, CREATE e DROP confirmam sozinhos, então não dá para desfazer tudo no fim.', 'In MySQL, CREATE and DROP commit on their own, so not everything can be undone at the end.')}</p>{/if}
-          {#if dialect === 'clickhouse'}<p class="hint">{tr('O ClickHouse não tem transação: o que rodou fica.', 'ClickHouse has no transactions: what has run stays.')}</p>{/if}
+          {#if byDatabase}<p class="hint">{tr('No MySQL, CREATE e DROP confirmam sozinhos, então não dá para desfazer tudo no fim.', 'In MySQL, CREATE and DROP commit on their own, so not everything can be undone at the end.')}</p>{/if}
+          {#if !traits(dialect).transactions}<p class="hint">{tr('O ClickHouse não tem transação: o que rodou fica.', 'ClickHouse has no transactions: what has run stays.')}</p>{/if}
         </div>
 
         {#if run}
@@ -397,7 +405,7 @@
       {/if}
     {/if}
   </section>
-  {#if (dialect === 'postgres' || dialect === 'mysql') && !conn?.jdbc}<NativeBackup {tab} schemas={schemas.map((s) => s.name)} />{/if}
+  {#if traits(dialect).ownDump && !conn?.jdbc}<NativeBackup {tab} schemas={schemas.map((s) => s.name)} />{/if}
   {/if}
 </div>
 
