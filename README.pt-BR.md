@@ -20,7 +20,8 @@ A interface segue o idioma do sistema: português ou inglês.
 - **JOIN entre bancos.** "Juntar bancos diferentes" transforma conexões que você já tem em uma só: uma tabela do
   PostgreSQL, outra do Oracle e uma pasta de arquivos CSV no mesmo SELECT. Usa o
   [Trevo](https://github.com/Ferrugem-de-Minas/trevo), nosso driver federado, que já vem com o
-  Sonda; os dados se cruzam no seu computador.
+  Sonda; os dados se cruzam no seu computador. Use Ctrl+clique nas conexões da árvore e escolha
+  **Consultar juntos**.
 - **Qualquer driver JDBC.** Informe o `.jar`, a coordenada do Maven ou um endereço, e o Sonda descobre a classe.
 - **Vindo do DBeaver?** O Sonda lê dele as conexões, as pastas e as senhas salvas, no seu computador.
 - **Produção protegida.** Marque a conexão como produção e cada alteração mostra o SQL e pergunta antes. O que atinge uma tabela inteira (`DROP`, `TRUNCATE`, `DELETE` ou `UPDATE` sem `WHERE`) também pede para digitar o nome dela.
@@ -86,7 +87,8 @@ A interface segue o idioma do sistema: português ou inglês.
   colunas do esquema escolhido, sublinha o ponto do erro e guarda histórico.
   Formata o SQL (Ctrl+Shift+F), abre e salva arquivos `.sql` (Ctrl+O, Ctrl+S),
   pergunta o valor de variáveis `:nome` e `${nome}` e tem modelos de código
-  (`sel`, `join`, `upd`, `cte`…).
+  (`sel`, `join`, `upd`, `cte`…). Depois de `JOIN … ON` sugere a condição, pelas chaves do banco ou pelos nomes das
+  colunas, também entre bancos. Uma tabela arrastada da árvore entra com o nome completo.
 - Transações: modo automático ou manual por editor. No manual, as alterações
   esperam Confirmar ou Desfazer, e o Sonda avisa antes de fechar a aba.
 - Plano de execução (Ctrl+E): no PostgreSQL vira uma árvore com o tempo de

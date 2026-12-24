@@ -20,7 +20,8 @@ The interface follows the system language: Portuguese or English.
 - **Joins between databases.** "Join different databases" turns connections you already have into one: a table of
   PostgreSQL, another of Oracle and a folder of CSV files in the same SELECT. It uses
   [Trevo](https://github.com/Ferrugem-de-Minas/trevo), our federated driver, which
-  comes with Sonda; the data is crossed on your computer.
+  comes with Sonda; the data is crossed on your computer. Ctrl+click the connections in the tree and choose
+  **Query together**.
 - **Any JDBC driver.** Give the `.jar`, the Maven coordinates or an address, and Sonda finds the driver class.
 - **Coming from DBeaver?** Sonda reads your connections, folders and saved passwords from it, on your computer.
 - **Production is protected.** Mark a connection as production and every change shows its SQL and asks first. What reaches a whole table (`DROP`, `TRUNCATE`, `DELETE` or `UPDATE` without `WHERE`) also asks you to type its name.
@@ -86,7 +87,8 @@ The interface follows the system language: Portuguese or English.
   columns of the chosen schema, underlines the error position and keeps history.
   Formats SQL (Ctrl+Shift+F), opens and saves `.sql` files (Ctrl+O, Ctrl+S),
   asks for the value of `:name` and `${name}` variables and has code snippets
-  (`sel`, `join`, `upd`, `cte`…).
+  (`sel`, `join`, `upd`, `cte`…). After `JOIN … ON` it suggests the condition, from the keys of the database or from
+  the names of the columns, also between databases. A table dragged from the tree enters with its full name.
 - Transactions: automatic or manual mode per editor. In manual mode, changes
   wait for Commit or Roll back, and Sonda warns you before closing the tab.
 - Execution plan (Ctrl+E): in PostgreSQL it becomes a tree with the time of

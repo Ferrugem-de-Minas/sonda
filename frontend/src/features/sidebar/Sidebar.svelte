@@ -6,6 +6,7 @@
   import { placeOf, recipes } from '../objects/newObject';
   import { engineOf, hasAccounts, hasSessions } from '../admin/serverSql';
   import { colorOf } from '../connections/databases';
+  import { isJoined, queryTogether } from '../connections/together';
   import { environmentOf } from '../connections/environments';
   import { tr } from '../../lib/i18n';
   import { app, formatCount, quoteIdent } from '../../state/app.svelte';
@@ -46,7 +47,30 @@
     app.expanded[key] = open ?? !app.expanded[key];
   }
 
-  async function clickConnection(c: SavedConnection) {
+  // Connections picked with Ctrl, to be queried together.
+  let chosen = $state<string[]>([]);
+  const chosenOnes = $derived(chosen.flatMap((id) => app.conn(id) ?? []));
+  function choose(c: SavedConnection) {
+    if (isJoined(c)) return app.notify(tr(`${c.name} já junta bancos; escolha as conexões de cada um.`, `${c.name} already joins databases; pick the connection of each one.`), 'info');
+    // As in a file manager, the one that was already selected counts.
+    const active = app.mine.find((x) => x.id === app.activeConnId);
+    if (!chosen.length && active && active.id !== c.id && !isJoined(active)) chosen = [active.id];
+    chosen = chosen.includes(c.id) ? chosen.filter((x) => x !== c.id) : [...chosen, c.id];
+  }
+  function together() {
+    const list = chosenOnes;
+    chosen = [];
+    void queryTogether(list);
+  }
+  function dragTable(e: DragEvent, connId: string, schema: string, name: string) {
+    app.draggedTable = { connId, schema, name };
+    e.dataTransfer?.setData('text/plain', name);
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+  }
+
+  async function clickConnection(c: SavedConnection, e?: MouseEvent) {
+    if (e?.ctrlKey || e?.metaKey) return choose(c);
+    chosen = [];
     const key = `c:${c.id}`;
     app.activeConnId = c.id;
     if (!app.servers[c.id]) {
@@ -265,6 +289,7 @@
         ...(on && hasSessions(engineOf(c)) ? [{ label: tr('Sessões do servidor', 'Server sessions'), icon: 'activity', action: () => app.openSessions(c.id) }] : []),
         ...(on ? [{ label: tr('Backup e restauração', 'Backup and restore'), icon: 'save', action: () => app.openAdmin(c.id, 'backup') }] : []),
         ...extensions.menu('connection', c.id, () => ({})),
+        ...(isJoined(c) || app.mine.length < 2 ? [] : [{ label: chosen.includes(c.id) ? tr('Tirar da consulta em conjunto', 'Take out of the joint query') : tr('Escolher para consultar junto', 'Pick to query together'), icon: 'link', hint: 'Ctrl+' + tr('clique', 'click'), action: () => choose(c) }]),
         '-',
         { label: tr('Mover para o projeto…', 'Move to project…'), icon: 'folder', action: () => toProject(e, c) },
         { label: tr('Mover para pasta…', 'Move to folder…'), icon: 'folder', action: () => moveTo(c) },
@@ -526,8 +551,8 @@
       {@const on = !!app.servers[c.id]}
       {@const open = on && app.expanded[`c:${c.id}`]}
       <div class="branch" style:--d={r.depth}>
-      <div class="node lvl0" class:active={app.activeConnId === c.id} role="treeitem" aria-selected={app.activeConnId === c.id} aria-expanded={open}>
-        <button class="row" draggable="true" ondragstart={() => (dragged = c)} ondragend={() => (dragged = over = null)} onclick={() => clickConnection(c)} ondblclick={() => on && app.newSqlTab(c.id)} oncontextmenu={(e) => connMenu(e, c)}>
+      <div class="node lvl0" class:active={app.activeConnId === c.id} class:chosen={chosen.includes(c.id)} role="treeitem" aria-selected={app.activeConnId === c.id} aria-expanded={open}>
+        <button class="row" draggable="true" ondragstart={() => (dragged = c)} ondragend={() => (dragged = over = null)} onclick={(e) => clickConnection(c, e)} ondblclick={(e) => on && !e.ctrlKey && !e.metaKey && app.newSqlTab(c.id)} oncontextmenu={(e) => connMenu(e, c)}>
           <span class="chev" class:open><Icon name="chevron" size={12} /></span>
           <span class="badge" style:--b={colorOf(c.jdbc?.driver, c.driver)} style:--tag={c.color ?? 'transparent'}>{badge(c)}</span>
           <span class="name">{c.name}</span>
@@ -591,6 +616,9 @@
                       <div class="node lvl3" class:picked={on} role="treeitem" aria-selected={on} aria-expanded={hasColumns(o.kind) ? !!oOpen : undefined}>
                         <button
                           class="row"
+                          draggable={hasColumns(o.kind)}
+                          ondragstart={(e) => dragTable(e, c.id, s.name, o.name)}
+                          ondragend={() => (app.draggedTable = null)}
                           onclick={() => clickObject(c.id, s.name, o)}
                           ondblclick={() => app.openTable(c.id, s.name, o.name, o.kind)}
                           oncontextmenu={(e) => objectMenu(e, c, s.name, o)}
@@ -664,6 +692,13 @@
       {/if}
     {/each}
   </div>
+  {#if chosenOnes.length}
+    <div class="chosenbar">
+      <span>{chosenOnes.length === 1 ? tr('Ctrl+clique em outra conexão', 'Ctrl+click another connection') : tr(`${chosenOnes.length} conexões escolhidas`, `${chosenOnes.length} connections picked`)}</span>
+      {#if chosenOnes.length > 1}<button class="btn sm primary" onclick={together}><Icon name="link" size={13} />{tr('Consultar juntos', 'Query together')}</button>{/if}
+      <button class="btn sm icon ghost" aria-label={tr('Desmarcar', 'Clear the selection')} title={tr('Desmarcar', 'Clear the selection')} onclick={() => (chosen = [])}><Icon name="close" size={12} /></button>
+    </div>
+  {/if}
   {/if}
 </aside>
 
@@ -689,7 +724,7 @@
         {@const o = objectsOf(c.id, f.schema)?.find((x) => x.name === f.name)}
         {@const on = picked === idOf(c.id, f.schema, f.kind, f.name)}
         <div class="node lvl2" class:picked={on} role="treeitem" aria-selected={on}>
-          <button class="row" onclick={() => app.openTable(c.id, f.schema, f.name, f.kind)} oncontextmenu={(e) => objectMenu(e, c, f.schema, o ?? { name: f.name, kind: f.kind, comment: null, rowEstimate: null, detail: null })} title="{f.schema}.{f.name}">
+          <button class="row" draggable={hasColumns(f.kind)} ondragstart={(e) => dragTable(e, c.id, f.schema, f.name)} ondragend={() => (app.draggedTable = null)} onclick={() => app.openTable(c.id, f.schema, f.name, f.kind)} oncontextmenu={(e) => objectMenu(e, c, f.schema, o ?? { name: f.name, kind: f.kind, comment: null, rowEstimate: null, detail: null })} title="{f.schema}.{f.name}">
             <span class="chev hide"><Icon name="chevron" size={12} /></span>
             <span class="ico k-{f.kind}"><Icon name={f.kind === 'system' ? 'table' : f.kind} size={14} /></span>
             <span class="name">{f.name}<span class="note">{f.schema}</span></span>
@@ -912,6 +947,25 @@
     background: none;
     color: var(--ink);
     font-weight: 500;
+  }
+  .lvl0.chosen .row,
+  .lvl0.chosen.active .row {
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .chosenbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 8px 8px 12px;
+    border-top: 1px solid var(--line);
+    background: var(--panel-2);
+    font-size: 12.5px;
+  }
+  .chosenbar span {
+    flex: 1;
+    min-width: 0;
   }
   .lvl0.active .row {
     background: var(--accent-soft);

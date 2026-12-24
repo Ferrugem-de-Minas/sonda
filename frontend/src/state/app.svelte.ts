@@ -21,6 +21,7 @@ import { CODE_KINDS, explainSql, qualified, quoteIdent } from '../lib/dialects.s
 import type { ComputedColumn } from '../lib/formula';
 import { DEFAULT_THEME } from '../lib/themes.svelte';
 import { SvelteMap } from 'svelte/reactivity';
+import type { DraggedTable } from '../features/connections/together';
 import type { CellPick } from '../features/details/pick';
 
 export type RightPanel = 'details' | 'assistant' | null;
@@ -336,6 +337,8 @@ class AppState {
   objects = $state<Record<string, ObjectInfo[] | 'loading' | { error: string }>>({});
   tableCache = $state<Record<string, TableDetails>>({});
   completion = $state<Record<string, Record<string, string[]>>>({});
+  /** The table being dragged from the tree. */
+  draggedTable: DraggedTable | null = null;
   expanded = $state<Record<string, boolean>>({});
   showSystem = $state(false);
   filter = $state('');
