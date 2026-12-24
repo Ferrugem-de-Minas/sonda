@@ -95,6 +95,32 @@ it('heavy queries are only read, and say what the server is missing', async () =
   await expect(go('list_heavy_queries', { connection: 'file' })).rejects.toThrow('SQLite');
 });
 
+it('a dashboard changes one widget at a time, and keeps the charts of the others', async () => {
+  const { dashboards } = await import('../state/dashboards.svelte');
+  dashboards.list = [];
+  db.rows = [[1, 'x'], [2, 'y']];
+  const sql = (n: number) => `select id, api_token from t${n}`;
+  await go('save_dashboard', { name: 'Sales', widgets: [1, 2].map((n) => ({ title: `W${n}`, connection: 'shop', sql: sql(n), chart: { type: n === 1 ? 'area' : 'bar', x: 'api_token', y: ['id'] } })) });
+  const board = () => dashboards.list[0];
+  const [one, two] = board().widgets.map((w) => ({ ...w }));
+  expect([one.chart?.kind, two.chart?.kind]).toEqual(['area', 'bar']);
+
+  await go('save_dashboard', { dashboard: 'Sales', change_widgets: [{ widget: 'W1', chart: { type: 'line' } }] });
+  expect(board().widgets).toEqual([{ ...one, chart: { ...one.chart, kind: 'line' } }, two]);
+  await go('save_dashboard', { dashboard: 'Sales', change_widgets: [{ widget: two.id, title: 'Two', sql: sql(3) }], add_widgets: [{ title: 'W3', connection: 'shop', sql: sql(4), view: 'number' }], remove_widgets: ['W1'] });
+  expect(board().widgets.map((w) => [w.title, w.sql, w.view, w.chart?.kind])).toEqual([['Two', sql(3), 'chart', 'bar'], ['W3', sql(4), 'number', undefined]]);
+  // Sending everything again doesn't lose what was chosen on the screen.
+  await go('save_dashboard', { dashboard: 'Sales', widgets: [{ title: 'New', connection: 'shop', sql: sql(3) }] });
+  expect(board().widgets).toMatchObject([{ id: two.id, title: 'New', chart: { kind: 'bar' } }]);
+
+  const before = JSON.stringify(board());
+  await expect(go('save_dashboard', { dashboard: 'Sales', change_widgets: [{ widget: 'New', title: 'X' }], add_widgets: [{ title: 'Bad', connection: 'shop', sql: 'delete from t' }] })).rejects.toThrow('only queries that read');
+  await expect(go('save_dashboard', { dashboard: 'Sales', change_widgets: [{ widget: 'New', chart: { y: ['price'] } }] })).rejects.toThrow('price');
+  await expect(go('save_dashboard', { dashboard: 'Sales', widgets: [], remove_widgets: ['New'] })).rejects.toThrow('replaces all');
+  expect(JSON.stringify(board())).toBe(before);
+  expect(await go('list_dashboards', { dashboard: 'Sales' })).toContain('chart, bar chart');
+});
+
 it('reads run in a read-only transaction, without asking, and hide secrets', async () => {
   db.rows = [[1, 'abc123']];
   const call = testCall();

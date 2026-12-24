@@ -49,6 +49,33 @@ export function guess(columns: ColumnInfo[], rows: Cell[][]): ChartSpec | null {
   return { kind: time >= 0 ? 'line' : text >= 0 ? (rows.length > 14 ? 'bar' : 'column') : 'scatter', x, ys, summary: repeats && !(time < 0 && text < 0) ? 'sum' : 'none' };
 }
 
+/** What someone asked of a chart, by the names of the columns; what is missing is guessed. */
+export interface ChartWish {
+  kind?: ChartKind;
+  x?: string;
+  y?: string[];
+  summary?: Summary;
+}
+export function wished(columns: ColumnInfo[], rows: Cell[][], wish: ChartWish, old: ChartSpec | null = null): ChartSpec {
+  const place = (name: string) => {
+    const exact = columns.findIndex((c) => c.name === name);
+    const i = exact >= 0 ? exact : columns.findIndex((c) => c.name.toLowerCase() === name.toLowerCase());
+    if (i < 0) throw new Error(`there is no column "${name}" in the result; there are: ${columns.map((c) => c.name).join(', ')}`);
+    return i;
+  };
+  // Without rows yet, the types of the columns say enough.
+  const numbers = columns.map((_, i) => i).filter((i) => columns[i].kind === 'number');
+  const first = Math.max(0, columns.findIndex((c) => c.kind !== 'number'));
+  const base = old ?? guess(columns, rows) ?? { kind: isTime(columns[first]) ? 'line' : 'column', x: first, ys: numbers.filter((i) => i !== first).slice(0, 3), summary: 'none' };
+  const x = wish.x === undefined ? base.x : place(wish.x);
+  const ys = wish.y?.length ? wish.y.map(place) : base.ys.filter((i) => i !== x || base.x === x);
+  const wrong = ys.find((i) => columns[i]?.kind !== 'number');
+  if (wrong !== undefined) throw new Error(`the column "${columns[wrong]?.name}" is not a number, so it can't be drawn`);
+  if (!ys.length) throw new Error('the result has no column of numbers to draw; use the view "table"');
+  if (ys.length > MAX_SERIES) throw new Error(`a chart draws up to ${MAX_SERIES} columns`);
+  return { kind: wish.kind ?? base.kind, x, ys, summary: wish.summary ?? base.summary };
+}
+
 export function build(columns: ColumnInfo[], rows: Cell[][], spec: ChartSpec): ChartData {
   const most = spec.kind === 'scatter' ? 5000 : spec.kind === 'line' || spec.kind === 'area' ? 2000 : 60;
   const ys = spec.ys.slice(0, MAX_SERIES);
