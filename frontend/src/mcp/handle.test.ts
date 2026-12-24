@@ -120,6 +120,28 @@ it('an open transaction is seen by the next reads, and committing asks', async (
   await expect(go('end_transaction', { connection: 'shop', commit: false })).rejects.toThrow('no transaction');
 });
 
+it('free SQL reloads the open tables, but not over what the person is editing', async () => {
+  await go('connect', { connection: 'shop' });
+  app.openTable('shop', 'public', 'orders', 'table');
+  app.openTable('shop', 'public', 'users', 'table');
+  const reads = (table: string) => called('query').filter((q) => q.session.startsWith('data-') && q.sql.includes(table)).length;
+  await vi.waitFor(() => expect([reads('orders'), reads('users')]).toEqual([1, 1]));
+  await vi.waitFor(() => expect(app.tabs.every((t) => t.kind === 'table' && !t.loading)).toBe(true));
+  const users = app.tabs.find((t) => t.kind === 'table' && t.name === 'users')!;
+  if (users.kind === 'table') users.edits.deleted.push(0);
+
+  await go('run_sql', { connection: 'shop', sql: 'update orders set id = 2' });
+  await vi.waitFor(() => expect(reads('orders')).toBe(2));
+  await go('run_sql', { connection: 'shop', sql: 'select 1' });
+  await go('run_sql', { connection: 'shop', sql: 'delete from orders where id = 1', keep_open: true });
+  await new Promise((r) => setTimeout(r, 20));
+  expect([reads('orders'), reads('users')]).toEqual([2, 1]);
+
+  await go('end_transaction', { connection: 'shop', commit: true });
+  await vi.waitFor(() => expect(reads('orders')).toBe(3));
+  expect(reads('users')).toBe(1);
+});
+
 it('a filter can only read', async () => {
   await expect(go('view_rows', { connection: 'shop', schema: 'public', table: 'orders', where: '1=1; delete from orders' })).rejects.toThrow('only read');
   await go('view_rows', { connection: 'shop', schema: 'public', table: 'orders', where: 'id > 1' });

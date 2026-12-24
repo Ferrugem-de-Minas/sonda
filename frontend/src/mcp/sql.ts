@@ -11,7 +11,7 @@ import type { IndexDesign } from '../api/generated/IndexDesign';
 import type { RowChange } from '../api/generated/RowChange';
 import type { TableDesign } from '../api/generated/TableDesign';
 import { type Args, type Call, type Handler } from './bridge';
-import { change, columnsOf, confirmChange, errorText, fullName, label, noHidden, object, open, plural, read, readOne, refresh, resultText, rowsText, sqlItem, writable } from './common';
+import { change, columnsOf, confirmChange, errorText, fullName, label, noHidden, object, open, plural, read, readOne, refresh, refreshTables, resultText, rowsText, sqlItem, writable } from './common';
 
 /** The session that keeps a transaction open between calls. */
 const SESSION = 'terminal';
@@ -96,6 +96,8 @@ export const sql: Record<string, Handler> = {
         // The open schemas too: the new table shows up in the tree.
         for (const key of Object.keys(app.objects)) if (key.startsWith(`${c.id}|`)) void app.loadObjects(c.id, key.slice(c.id.length + 1), true);
       }
+      // What is still in an open transaction only shows up after the commit.
+      if (!r.inTransaction) refreshTables(c);
     }
     const ran = r.results.length < statements.length ? `\n\n${statements.length - r.results.length} statement(s) did not run` : '';
     const out = `${text(r.results.map(resultText))}${ran}${r.inTransaction ? '\n\nThe transaction is open: use end_transaction.' : ''}`;
@@ -109,6 +111,7 @@ export const sql: Record<string, Handler> = {
     if (a.commit) await call.confirm(tr('Confirmar as alterações da transação aberta?', 'Commit the changes of the open transaction?'), [where(c)], tr('Confirmar', 'Commit'));
     await rpc('endTransaction', { id: c.id, session: SESSION, commit: a.commit });
     openTransactions.delete(c.id);
+    if (a.commit) refreshTables(c);
     call.done(a.commit ? tr(`Transação confirmada em "${c.name}"`, `Transaction committed in "${c.name}"`) : tr(`Transação desfeita em "${c.name}"`, `Transaction rolled back in "${c.name}"`));
     return a.commit ? 'committed' : 'rolled back';
   },
