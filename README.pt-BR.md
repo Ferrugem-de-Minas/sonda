@@ -52,6 +52,11 @@ A interface segue o idioma do sistema: português ou inglês.
   Escolha um estilo (Executivo, Editorial, Escuro para telão, Minimalista) ou deixe com o Claude, e troque depois.
   Salve num arquivo HTML único, que abre em qualquer navegador sem internet, e gere o PDF a partir dele. A página roda
   isolada: não alcança a internet, os seus bancos nem o app.
+- **Relatórios com as suas consultas**: clique em “Criar relatório” embaixo de um resultado ou num painel, marque as
+  consultas que entram (dos editores abertos, painéis e scripts salvos, até de bancos diferentes) e diga o que cada uma
+  mostra. O Claude só desenha a página: ele fica sem acesso ao banco, e o SQL que roda é sempre o seu, responda ele o que
+  responder. Você escolhe se ele vê até 10 linhas de cada uma ou só o SQL e as colunas, e pode editar as consultas de um
+  relatório pronto sem a IA.
 - Histórico de todos os comandos, de todas as conexões, com busca (Ctrl+H).
 - No editor SQL, Ctrl+clique ou F12 abre a tabela ou função sob o cursor, passar o mouse mostra as colunas, os
   comandos se dobram, e Ctrl+Shift+O lista os do script.

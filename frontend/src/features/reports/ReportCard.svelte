@@ -1,22 +1,18 @@
 <script lang="ts">
   import { tr } from '../../lib/i18n';
   import { app } from '../../state/app.svelte';
-  import { reports } from '../../state/reports.svelte';
+  import { reports, type Given } from '../../state/reports.svelte';
   import Icon from '../../components/Icon.svelte';
   import type { Draft } from './page';
 
   /** A report in the conversation: what matters is the page, not its code. */
-  let { draft, connId, actions, writing }: { draft: Draft | null; connId: string | null; actions: boolean; writing: boolean } = $props();
-  const old = $derived(draft && reports.list.find((r) => r.name === draft.title && r.queries.some((q) => q.connId === connId)));
+  let { draft, connId, given, actions, writing }: { draft: Draft | null; connId: string | null; given?: Given; actions: boolean; writing: boolean } = $props();
+  const old = $derived(draft && reports.oldOf(draft, connId, given));
 
   function open() {
     if (!draft || !connId) return;
-    const schema = app.currentSchema(connId) ?? null;
     try {
-      const id = old?.id ?? crypto.randomUUID().slice(0, 8);
-      // A query that was already there keeps its connection: a report may read several.
-      reports.put({ id, name: draft.title, html: draft.html, queries: draft.queries.map((q) => ({ connId, schema, ...old?.queries.find((o) => o.name === q.name), ...q })) });
-      app.openReport(id);
+      app.openReport(reports.adopt(draft, connId, app.currentSchema(connId) ?? null, $state.snapshot(given)));
     } catch (e) {
       app.notify(String((e as Error).message ?? e), 'error');
     }
@@ -28,7 +24,7 @@
   {#if writing || !draft}
     <span>{writing ? tr('Escrevendo o relatório…', 'Writing the report…') : tr('O relatório veio incompleto. Peça de novo.', 'The report came incomplete. Ask again.')}</span>
   {:else}
-    <span><b>{draft.title}</b><small>{draft.queries.length} {draft.queries.length === 1 ? tr('consulta', 'query') : tr('consultas', 'queries')}</small></span>
+    <span><b>{draft.title}</b><small>{draft.queries.length} {given || old?.locked ? (draft.queries.length === 1 ? tr('consulta sua', 'query of yours') : tr('consultas suas', 'queries of yours')) : draft.queries.length === 1 ? tr('consulta', 'query') : tr('consultas', 'queries')}</small></span>
     {#if actions}<button class="btn sm primary" onclick={open}>{old ? tr('Atualizar relatório', 'Update report') : tr('Abrir relatório', 'Open report')}</button>{/if}
   {/if}
 </div>

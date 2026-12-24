@@ -6,6 +6,10 @@ export type AiAskArg = { id: string, schema?: string, prompt: string,
  */
 sessionId?: string, 
 /**
+ * Draw a page for queries the person wrote: no tools, so nothing is read from the database.
+ */
+pageOnly?: boolean, 
+/**
  * Answer with SQL only (the editor's `@ai`).
  */
 sqlOnly?: boolean, };

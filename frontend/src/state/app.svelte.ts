@@ -1,6 +1,6 @@
 import type { Query } from '../features/builder/build';
 import { dashboards } from './dashboards.svelte';
-import { reports } from './reports.svelte';
+import { reports, type Given, type ReportQuery } from './reports.svelte';
 import { writeDraft } from '../features/reports/page';
 import { drivers } from './drivers.svelte';
 import type { ChartSpec } from '../features/sql/chartData';
@@ -37,6 +37,8 @@ export interface AiMessage {
   events?: AiEvent[];
   running?: boolean;
   at: number;
+  /** The person's queries this message asks a page for. */
+  given?: Given;
 }
 
 /** A conversation with the assistant about one connection. */
@@ -44,6 +46,8 @@ export interface AiChat {
   messages: AiMessage[];
   /** Claude Code's conversation, to continue it. */
   sessionId: string | null;
+  /** About a page for the person's queries: it goes on without access to the database. */
+  pageOnly?: boolean;
   jobId: string | null;
 }
 
@@ -309,13 +313,13 @@ export interface ConfirmDialog {
 }
 
 /** The looks of a report that the assistant knows by name (see REPORT_RULES in claude_code.rs). */
-const reportStyles = () => [
+export const reportStyles = () => [
   { id: 'Executive', label: tr('Executivo', 'Executive'), hint: tr('sóbrio, para a diretoria', 'sober, for a board') },
   { id: 'Editorial', label: 'Editorial', hint: tr('como uma revista de negócios', 'like a business magazine') },
   { id: 'Dark', label: tr('Escuro', 'Dark'), hint: tr('números enormes, para o telão', 'huge numbers, for a big screen') },
   { id: 'Minimal', label: tr('Minimalista', 'Minimal'), hint: tr('só o essencial, com muito espaço', 'only the essential, with a lot of space') },
 ];
-const inStyle = (id: string) => (id ? tr(`\nEstilo: ${id}`, `\nStyle: ${id}`) : '');
+export const inStyle = (id: string) => (id ? tr(`\nEstilo: ${id}`, `\nStyle: ${id}`) : '');
 
 export const noEdits = (): PendingEdits => ({ changed: {}, deleted: [], added: [] });
 export const editCount = (e: PendingEdits) => Object.keys(e.changed).length + e.deleted.length + e.added.length;
@@ -398,6 +402,8 @@ class AppState {
     | { kind: 'settings'; pane?: string }
     | { kind: 'drivers'; add?: boolean; name?: string }
     | { kind: 'importConnections' }
+    | { kind: 'report'; connId: string; picks: ReportQuery[] }
+    | { kind: 'reportQueries'; report: string }
     | { kind: 'mock'; connId: string; schema: string; table: string }
     | { kind: 'newObject'; connId: string; schema: string; what?: string; values?: Record<string, string | boolean | string[]>; done?: () => void }
     | { kind: 'rowSecurity'; connId: string; schema: string; table: string }
@@ -1285,22 +1291,16 @@ class AppState {
     this.activeTabId = tab.id;
   }
 
-  /** Asks the assistant for a page; the report opens from its answer. */
-  newReport(connId = this.aiConnId ?? this.activeConnId ?? this.mine[0]?.id) {
-    const c = this.conn(connId);
-    if (!c) return void (this.dialog = { kind: 'connection', config: null });
-    this.confirm({
-      title: tr('Novo relatório', 'New report'),
-      body: tr(`O Claude desenha a página e o Sonda põe os números de ${c.name}. Diga o que ela deve mostrar e para quem é.`, `Claude draws the page and Sonda puts in the numbers of ${c.name}. Say what it should show and who it is for.`),
-      input: { label: tr('O que o relatório deve mostrar', 'What the report should show'), value: '', long: true },
-      choice: { label: tr('Estilo', 'Style'), value: '', options: [{ id: '', label: tr('Claude escolhe', 'Claude picks'), hint: tr('o que combina com o assunto', 'what fits the subject') }, ...reportStyles()] },
-      buttons: [{ label: tr('Pedir ao Claude', 'Ask Claude'), tone: 'primary', action: (what, style) => this.askReport(c.id, tr(`Faça um relatório em página HTML para apresentar: ${what}`, `Make a report as an HTML page to present: ${what}`) + inStyle(style)) }],
-    });
+  /** Asks for a page: for the person's queries, or for ones Claude writes. */
+  newReport(connId = this.aiConnId ?? this.activeConnId ?? this.mine[0]?.id, picks: ReportQuery[] = []) {
+    const c = this.conn(connId ?? picks[0]?.connId);
+    this.dialog = c ? { kind: 'report', connId: c.id, picks } : { kind: 'connection', config: null };
   }
-  private askReport(connId: string, text: string) {
+  askReport(connId: string, text: string, page?: { prompt: string; given: Given }) {
     this.activeConnId = connId;
+    if (this.aiChat(connId).jobId) return this.notify(tr('O assistente ainda está respondendo. Espere ou pare a resposta.', 'The assistant is still answering. Wait, or stop the answer.'), 'error');
     this.toggleAi(true);
-    void this.askAi(connId, text);
+    void this.askAi(connId, text, page);
   }
   changeReport(id: string) {
     const r = reports.get(id);
@@ -1308,10 +1308,22 @@ class AppState {
     if (!r || !connId) return;
     this.confirm({
       title: tr(`Mudar ${r.name}`, `Change ${r.name}`),
-      body: tr('Diga ao Claude o que mudar. O relatório de agora só muda quando você aceitar a resposta.', 'Tell Claude what to change. The current report only changes when you accept the answer.'),
+      body: tr('Diga ao Claude o que mudar. O relatório de agora só muda quando você aceitar a resposta.', 'Tell Claude what to change. The current report only changes when you accept the answer.') + (r.locked ? tr(' As suas consultas não mudam.', " Your queries don't change.") : ''),
       input: { label: tr('O que mudar', 'What to change'), value: '', long: true },
       choice: { label: tr('Estilo', 'Style'), value: '', alone: true, options: [{ id: '', label: tr('Manter', 'Keep'), hint: tr('o visual de agora', 'the current look') }, ...reportStyles()] },
-      buttons: [{ label: tr('Pedir ao Claude', 'Ask Claude'), tone: 'primary', action: (what, style) => this.askReport(connId, `${tr(`Mude a página HTML deste relatório: ${what || 'só o visual'}`, `Change the HTML page of this report: ${what || 'only the look'}`)}${inStyle(style)}\n\n\`\`\`html\n${writeDraft({ title: r.name, queries: r.queries, html: r.html })}\n\`\`\``) }],
+      buttons: [
+        {
+          label: tr('Pedir ao Claude', 'Ask Claude'),
+          tone: 'primary',
+          action: (what, style) => {
+            const ask = tr(`Mude a página HTML deste relatório: ${what || 'só o visual'}`, `Change the HTML page of this report: ${what || 'only the look'}`) + inStyle(style);
+            const page = (queries: { name: string; sql: string }[]) => `\n\n\`\`\`html\n${writeDraft({ title: r.name, queries, html: r.html })}\n\`\`\``;
+            if (!r.locked) return this.askReport(connId, ask + page(r.queries));
+            const queries = $state.snapshot(r.queries);
+            this.askReport(connId, ask, { prompt: `${ask}\n\n${queries.map((q) => `${q.name}: ${q.title ?? q.name}\n\`\`\`sql\n${q.sql}\n\`\`\``).join('\n\n')}${page(queries.map((q) => ({ name: q.name, sql: '' })))}`, given: { queries, report: r.id } });
+          },
+        },
+      ],
     });
   }
 
@@ -1836,7 +1848,7 @@ class AppState {
     // Keep the last messages of each conversation, without the work in progress.
     const out: Record<string, AiChat> = {};
     for (const [id, c] of Object.entries(this.aiChats)) {
-      out[id] = { messages: c.messages.filter((m) => !m.running).slice(-60), sessionId: c.sessionId, jobId: null };
+      out[id] = { messages: c.messages.filter((m) => !m.running).slice(-60), sessionId: c.sessionId, pageOnly: c.pageOnly, jobId: null };
     }
     persist('sonda.aiChats', out);
   }
@@ -1853,13 +1865,13 @@ class AppState {
     connId: string,
     prompt: string,
     msg: AiMessage,
-    opts: { sqlOnly?: boolean; sessionId?: string | null; schema?: string | null } = {},
+    opts: { sqlOnly?: boolean; pageOnly?: boolean; sessionId?: string | null; schema?: string | null } = {},
   ): Promise<{ sessionId: string | null; failed: boolean }> {
     const schema = opts.schema ?? this.currentSchema(connId);
     if (this.servers[connId] === undefined) await this.ensureConnected(connId);
     let jobId: string;
     try {
-      ({ jobId } = await rpc('aiAsk', { id: connId, schema: schema ?? undefined, prompt, sessionId: opts.sessionId ?? undefined, sqlOnly: opts.sqlOnly }));
+      ({ jobId } = await rpc('aiAsk', { id: connId, schema: schema ?? undefined, prompt, sessionId: opts.sessionId ?? undefined, sqlOnly: opts.sqlOnly, pageOnly: opts.pageOnly }));
     } catch (e) {
       msg.events = [{ kind: 'error', text: String((e as Error).message ?? e) }];
       msg.running = false;
@@ -1901,14 +1913,17 @@ class AppState {
   }
 
   /** Sends a message in the panel's conversation. */
-  async askAi(connId: string, text: string) {
+  /** With `page`, the message says more than what is shown, and is about the person's own queries. */
+  async askAi(connId: string, text: string, page?: { prompt: string; given: Given }) {
     const prompt = text.trim();
     const chat = this.aiChat(connId);
     if (!prompt || chat.jobId) return;
-    chat.messages.push({ role: 'user', text: prompt, at: Date.now() });
+    chat.messages.push({ role: 'user', text: prompt, at: Date.now(), ...(page && { given: page.given }) });
     chat.messages.push({ role: 'assistant', events: [], running: true, at: Date.now() });
     const msg = chat.messages[chat.messages.length - 1];
-    const r = await this.aiRun(connId, prompt, msg, { sessionId: chat.sessionId });
+    // A page for given queries starts apart: what the conversation read before stays out of it.
+    const r = await this.aiRun(connId, page?.prompt ?? prompt, msg, page ? { pageOnly: true } : { sessionId: chat.sessionId, pageOnly: chat.pageOnly });
+    if (page) chat.pageOnly = true;
     // A conversation Claude Code no longer has starts over.
     if (r.failed && chat.sessionId && (msg.events ?? []).some((e) => e.text.includes(tr('Comece uma conversa nova', 'Start a new conversation')))) chat.sessionId = null;
     else chat.sessionId = r.sessionId;

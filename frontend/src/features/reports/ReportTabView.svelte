@@ -56,7 +56,7 @@
   }
   function more(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    menu = { x: r.left, y: r.bottom + 4, items: [{ label: tr('Renomear…', 'Rename…'), icon: 'edit', action: rename }, { label: tr('Excluir…', 'Delete…'), icon: 'trash', danger: true, action: remove }] };
+    menu = { x: r.left, y: r.bottom + 4, items: [{ label: tr('Consultas…', 'Queries…'), icon: 'sql', action: () => (app.dialog = { kind: 'reportQueries', report: tab.report }) }, { label: tr('Renomear…', 'Rename…'), icon: 'edit', action: rename }, { label: tr('Excluir…', 'Delete…'), icon: 'trash', danger: true, action: remove }] };
   }
   function rename() {
     if (!report) return;

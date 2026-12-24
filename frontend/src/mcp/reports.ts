@@ -49,10 +49,10 @@ export const reportTools: Record<string, Handler> = {
     for (const q of a.queries ?? []) {
       const c = connection(q.connection);
       if (!(await rpc('onlyReads', { sql: q.sql, dialect: c.driver }))) throw new Error(`"${q.name}": only queries that read can be in a report`);
-      queries.push({ name: q.name, connId: c.id, schema: q.schema ?? null, sql: q.sql });
+      queries.push({ name: q.name, ...(q.title && { title: q.title }), connId: c.id, schema: q.schema ?? null, sql: q.sql });
     }
     const before = plain(reports.list);
-    const r: Report = { id: old?.id ?? crypto.randomUUID().slice(0, 8), name, html: a.html ?? old!.html, queries: a.queries ? queries : plain(old!.queries) };
+    const r: Report = { id: old?.id ?? crypto.randomUUID().slice(0, 8), name, html: a.html ?? old!.html, queries: a.queries ? queries : plain(old!.queries), ...(old?.locked && { locked: true }) };
     reports.put(r);
     call.done(tr(`Relatório "${name}" salvo`, `Report "${name}" saved`), undo(before));
     const live = await fill(r, call);

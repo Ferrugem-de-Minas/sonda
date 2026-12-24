@@ -20,6 +20,7 @@
   import Grid from '../../components/Grid.svelte';
   import Keys from '../../components/Keys.svelte';
   import Icon from '../../components/Icon.svelte';
+  import { titleOf } from '../reports/given';
   import PlanView from './PlanView.svelte';
   import StatsBar from '../../components/StatsBar.svelte';
   import ContextMenu, { type MenuItem } from '../../components/ContextMenu.svelte';
@@ -243,6 +244,11 @@
         { label: tr('Novo painel…', 'New dashboard…'), icon: 'plus', action: () => app.confirm({ title: tr('Novo painel', 'New dashboard'), body: '', input: { label: tr('Nome', 'Name'), value: '' }, buttons: [{ label: tr('Criar', 'Create'), tone: 'primary', action: (name) => add(dashboards.create(name)) }] }) },
       ],
     };
+  }
+  function toReport(r: ShownResult) {
+    const at = tab.sql.indexOf(r.statement.trim());
+    const title = titleOf(r.statement, at > 0 ? tab.sql.slice(0, at) : '') ?? tab.title;
+    app.newReport(tab.connId, [{ name: 'q', title, connId: tab.connId, schema: schemaName ?? null, sql: r.statement.trim() }]);
   }
   const VIEWS = [['grid', 'table', tr('Grade', 'Grid')], ['chart', 'chart', tr('Gráfico', 'Chart')], ['text', 'script', tr('Texto', 'Text')]] as const;
 
@@ -541,6 +547,7 @@
             {#each VIEWS as [v, icon, label] (v)}<button class:on={(rs.view ?? 'grid') === v} title={label} aria-label={label} aria-pressed={(rs.view ?? 'grid') === v} onclick={() => (rs.view = v)}><Icon name={icon} size={14} /></button>{/each}
           </span>
           <button class="btn sm ghost" onclick={(e) => toBoard(e, rs)} title={tr('Mostra este resultado num painel que se atualiza sozinho', 'Shows this result on a dashboard that refreshes by itself')}><Icon name="chart" size={13} />{tr('Pôr no painel', 'Add to dashboard')}</button>
+          <button class="btn sm ghost" onclick={() => toReport(rs)} title={tr('Uma página para apresentar, com esta e outras consultas suas', 'A page to present, with this and other queries of yours')}><Icon name="report" size={13} />{tr('Criar relatório', 'Create report')}</button>
           <button class="btn sm ghost" class:on={!!rs.pinned} onclick={() => pin(rs)} title={tr('Guarda este resultado quando você rodar outra consulta', 'Keeps this result when you run another query')}><Icon name="pin" size={13} /><span class="lb">{rs.pinned ? tr('Soltar', 'Unpin') : tr('Fixar', 'Pin')}</span></button>
           <button class="btn sm ghost" class:on={recordView} onclick={() => (recordView = !recordView)} title={tr('Ver uma linha por vez', 'View one row at a time')}><Icon name="record" size={13} /><span class="lb">{tr('Registro', 'Record')}</span></button>
           <button class="btn sm" onclick={(e) => exportMenu(e, rs)} title={tr('Exporta o resultado completo, não só as linhas carregadas', 'Exports the complete result, not just the loaded rows')}><Icon name="download" size={14} />{tr('Exportar', 'Export')}</button>

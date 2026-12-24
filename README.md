@@ -52,6 +52,11 @@ The interface follows the system language: Portuguese or English.
   (Executive, Editorial, Dark for a big screen, Minimal) or let Claude choose, and change it later. Save it as a
   single HTML file that opens in any browser without internet, and make a PDF from it. The page runs isolated: it can't
   reach the network, your databases or the app.
+- **Reports from your own queries**: click “Create report” under a result or in a dashboard, tick the queries that go in
+  (open editors, dashboards and saved scripts, even from different databases) and say what each one shows. Claude only
+  designs the page: it gets no access to the database, and the SQL that runs is always yours, whatever it answers. You
+  choose whether it sees up to 10 rows of each or only the SQL and the columns, and you can edit the queries of a finished
+  report without the AI.
 - History of every command, of all connections, with search (Ctrl+H).
 - In the SQL editor, Ctrl+click or F12 opens the table or function under the cursor, hovering shows the columns,
   statements fold, and Ctrl+Shift+O lists the ones of the script.
