@@ -79,7 +79,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: O Trevo que vai no instalador
         run: node src-tauri/bundle-trevo.mjs
-      - run: docker compose -f dev/docker-compose.yml --profile jdbc up -d --wait oracle sqlserver company
+      - run: |
+          sh dev/tls/make.sh
+          docker compose -f dev/docker-compose.yml --profile jdbc up -d --wait oracle sqlserver company postgres mysql
       - run: cargo test --locked -p sonda-core --test jdbc -- --test-threads=1
         env:
           SONDA_TEST_JDBC: servers

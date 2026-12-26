@@ -1,0 +1,65 @@
+# Once a day, looks for a new version of Trevo. When it passes the tests with
+# Sonda, it goes to main and ci.yml publishes a new Sonda with it. When it
+# doesn't, nothing changes and this run fails, which GitHub tells by e-mail.
+# Now, without waiting: gh workflow run trevo.yml
+name: trevo
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: trevo
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - id: trevo
+        run: node .github/scripts/update-trevo.mjs
+      - if: steps.trevo.outputs.version
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - if: steps.trevo.outputs.version
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - if: steps.trevo.outputs.version
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.trevo.outputs.version
+        uses: Swatinem/rust-cache@v2
+      - name: Test Sonda with it
+        if: steps.trevo.outputs.version
+        run: |
+          node src-tauri/bundle-trevo.mjs
+          sh dev/tls/make.sh
+          docker compose -f dev/docker-compose.yml up -d --wait postgres mysql
+          cargo test --locked -p sonda-core --lib
+          cargo test --locked -p sonda-core --test jdbc -- --test-threads=1 trevo
+        env:
+          SONDA_TEST_JDBC: "1"
+          SONDA_TEST_DATABASES: "1"
+          LC_ALL: pt_BR.UTF-8
+      # A push made with this token doesn't start ci.yml, so it is started by hand.
+      - name: Send it to main and publish
+        if: steps.trevo.outputs.version
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "feat: Trevo $VERSION, which joins different databases, comes with Sonda" \
+            -m "What changed in it: https://github.com/Ferrugem-de-Minas/trevo/releases/tag/v$VERSION" \
+            -- crates/core/src/domain/trevo.json
+          git pull --rebase origin main
+          git push origin HEAD:main
+          gh workflow run ci.yml --ref main
+        env:
+          VERSION: ${{ steps.trevo.outputs.version }}
