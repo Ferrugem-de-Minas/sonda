@@ -471,6 +471,44 @@ async fn trevo_joins_saved_connections() {
     all.done();
 }
 
+/// A transaction of the editor across two databases: both save, or neither does.
+#[tokio::test]
+async fn trevo_saves_in_every_database_or_in_none() {
+    if !enabled() || !(servers() || std::env::var_os("SONDA_TEST_DATABASES").is_some()) {
+        return;
+    }
+    let server = |driver: &str, port: u16| json!({ "name": driver, "driver": driver, "host": "localhost", "port": port, "database": "loja", "user": "sonda", "password": "sonda", "savePassword": true });
+    let db = Db::open(server("postgres", 55432)).await;
+    let mysql = db.add(server("mysql", 53306)).await;
+    let table = "drop table if exists trevo_goals; create table trevo_goals (id int primary key, goal int); insert into trevo_goals values (1, 50)";
+    db.rows(table).await;
+    let q = json!({ "id": mysql, "session": "m", "mode": "all", "schema": "loja", "sql": table });
+    db.svc.call("query", q).await.unwrap();
+    let joined = db.add(json!({ "name": "all", "driver": "ansi", "noPassword": true, "jdbc": { "driver": "trevo", "sources": [
+        { "alias": "pg", "connectionId": db.id, "writable": true },
+        { "alias": "my", "connectionId": mysql, "writable": true }
+    ] } })).await;
+    let all = Db { id: joined, ..db };
+    let both = "select p.goal, m.goal from pg.trevo_goals p join my.trevo_goals m on m.id = p.id";
+    let change = "update pg.trevo_goals set goal = 99 where id = 1; update my.trevo_goals set goal = 99 where id = 1";
+    let before = all.rows(both).await;
+    for (end, saved) in [("rollback", false), ("commit", true)] {
+        let changed = all.run(change, json!({ "manualCommit": true })).await;
+        assert!(changed.iter().all(|r| r["error"].is_null()), "{changed:?}");
+        // Another connection only sees what was saved.
+        let other = json!({ "session": "other" });
+        assert_eq!(all.run(both, other.clone()).await[0]["rows"], before);
+        all.call("endTransaction", json!({ "session": "t", "commit": saved }))
+            .await;
+        let now = all.run(both, other).await[0]["rows"].clone();
+        assert_eq!(now != before, saved, "{end}: {now}");
+        assert_eq!(now[0][0], now[0][1], "{end}: {now}");
+    }
+    all.rows("execute on pg drop table trevo_goals; execute on my drop table trevo_goals")
+        .await;
+    all.done();
+}
+
 #[tokio::test]
 async fn a_running_query_can_be_cancelled_and_mistakes_are_explained() {
     if !enabled() {

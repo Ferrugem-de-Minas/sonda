@@ -39,3 +39,4 @@ Don't rewrite old commits or translate existing code comments just to change the
 - Commit messages follow Conventional Commits: `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:` and so on, with `!` for breaking changes (`feat!:`). After the type, say what changed for users, because this line opens the release notes: `feat: open the folder picker where you added the last project`.
 - For a change that doesn't affect the app (a license, for example), add `[skip ci]` to the commit message.
 - Never commit tokens, passwords, keys or real server names, including in screenshots and examples.
+- `.github/workflows/trevo.yml` looks for a new Trevo every day and, when it passes the tests, commits it to `main` and publishes. Now, without waiting: `gh workflow run trevo.yml`.
